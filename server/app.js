@@ -1,0 +1,907 @@
+'use strict';
+// HTTP-Server: statische Seiten, JSON-API, Live-Updates per Server-Sent Events.
+// Keine externen Abhängigkeiten (nur Node.js >= 20).
+
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const { Store } = require('./store');
+const D = require('./domain');
+const qrcode = require('./vendor/qrcode-generator');
+
+qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
+
+const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.vtt': 'text/vtt; charset=utf-8',
+  '.ico': 'image/x-icon',
+  '.webmanifest': 'application/manifest+json',
+};
+const UPLOAD_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.mp4', '.webm', '.vtt']);
+const PAGES = {
+  '/': 'index.html',
+  '/kiosk': 'guest.html',
+  '/m': 'guest.html',
+  '/bar': 'bar.html',
+  '/monitor': 'monitor.html',
+  '/admin': 'admin.html',
+  '/login': 'login.html',
+  '/poster': 'poster.html',
+};
+const STAFF_PAGES = new Set(['/bar', '/admin', '/poster']);
+const SESSION_COOKIE = 'cb_staff';
+const SESSION_DAYS = 14;
+
+class HttpError extends Error {
+  constructor(status, message, extra) {
+    super(message);
+    this.status = status;
+    this.extra = extra;
+  }
+}
+
+function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
+  const store = new Store(dataDir);
+  const db = store.data;
+  if (staffPin) db.config.staffPin = String(staffPin);
+  if (!db.config.staffPin) {
+    db.config.staffPin = String(crypto.randomInt(100000, 999999));
+    log(`Neue Team-PIN erzeugt: ${db.config.staffPin} (änderbar in der Administration)`);
+  }
+  store.save();
+
+  const sseClients = new Set();
+  const rateBuckets = new Map();
+
+  // -------------------------------------------------------------------------
+  // Hilfsfunktionen
+
+  function send(res, status, body, headers = {}) {
+    const json = JSON.stringify(body);
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
+    res.end(json);
+  }
+
+  function readBody(req, limit = 1_000_000) {
+    return new Promise((resolve, reject) => {
+      const chunks = [];
+      let size = 0;
+      req.on('data', (c) => {
+        size += c.length;
+        if (size > limit) {
+          reject(new HttpError(413, 'Anfrage zu groß'));
+          req.destroy();
+          return;
+        }
+        chunks.push(c);
+      });
+      req.on('end', () => resolve(Buffer.concat(chunks)));
+      req.on('error', reject);
+    });
+  }
+
+  async function readJson(req) {
+    const buf = await readBody(req);
+    if (!buf.length) return {};
+    try {
+      return JSON.parse(buf.toString('utf8'));
+    } catch {
+      throw new HttpError(400, 'Ungültiges JSON');
+    }
+  }
+
+  function parseCookies(req) {
+    const out = {};
+    for (const part of String(req.headers.cookie || '').split(';')) {
+      const i = part.indexOf('=');
+      if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    }
+    return out;
+  }
+
+  function staffSession(req) {
+    const token = parseCookies(req)[SESSION_COOKIE];
+    if (!token) return null;
+    const s = db.sessions[token];
+    if (!s) return null;
+    if (Date.parse(s.expiresAt) < Date.now()) return null;
+    return s;
+  }
+
+  function requestHost(req) {
+    return String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
+  }
+
+  // Über die öffentliche HTTPS-Adresse sind nur Gästeseiten erreichbar.
+  function isPublicHost(req) {
+    const ev = store.activeEvent();
+    const pub = ev && ev.settings.guestAccess.publicUrl;
+    const extra = (process.env.PUBLIC_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+    const hosts = new Set(extra);
+    if (pub) {
+      try { hosts.add(new URL(pub).host.toLowerCase()); } catch { /* ignorieren */ }
+    }
+    return hosts.has(requestHost(req));
+  }
+
+  function requireStaff(req) {
+    if (isPublicHost(req)) throw new HttpError(404, 'Nicht gefunden');
+    const s = staffSession(req);
+    if (!s) throw new HttpError(401, 'Bitte mit der Team-PIN anmelden.');
+    return s;
+  }
+
+  function clientIp(req) {
+    if (isPublicHost(req)) {
+      const fwd = req.headers['cf-connecting-ip'] || String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+      if (fwd) return fwd;
+    }
+    return req.socket.remoteAddress || 'unbekannt';
+  }
+
+  function rateLimit(key, max, windowMs) {
+    const now = Date.now();
+    const bucket = (rateBuckets.get(key) || []).filter((t) => now - t < windowMs);
+    if (bucket.length >= max) {
+      rateBuckets.set(key, bucket);
+      return false;
+    }
+    bucket.push(now);
+    rateBuckets.set(key, bucket);
+    return true;
+  }
+
+  function broadcast(topic, eventId) {
+    const msg = `event: change\ndata: ${JSON.stringify({ topic, eventId, at: Date.now() })}\n\n`;
+    for (const c of sseClients) c.write(msg);
+  }
+
+  function getEventOr404(id) {
+    const ev = store.getEvent(id);
+    if (!ev) throw new HttpError(404, 'Veranstaltung nicht gefunden');
+    return ev;
+  }
+
+  function touch(ev) {
+    ev.updatedAt = D.nowIso();
+    ev.rev = (ev.rev || 0) + 1;
+  }
+
+  // -------------------------------------------------------------------------
+  // Bestellungen
+
+  function guestOrderView(order) {
+    return {
+      id: order.id,
+      eventId: order.eventId,
+      number: order.number,
+      status: order.status,
+      callName: order.callName,
+      channel: order.channel,
+      test: !!order.test,
+      createdAt: order.createdAt,
+      readyAt: order.readyAt,
+      pickedUpAt: order.pickedUpAt,
+      idempotencyKey: order.idempotencyKey,
+      lines: order.lines.map((l) => ({ itemId: l.itemId, name: l.name, kind: l.kind, quantity: l.quantity, sponsors: l.sponsors.map((s) => ({ orgId: s.orgId, name: s.name, logoUrl: s.logoUrl })), sponsorText: l.sponsorText })),
+    };
+  }
+
+  function monitorView(order, showNames) {
+    return { number: order.number, status: order.status, readyAt: order.readyAt, createdAt: order.createdAt, callName: showNames ? order.callName : undefined };
+  }
+
+  function createOrder(ev, input, { channel, test, clientId, ip }) {
+    const key = String(input.idempotencyKey || '').slice(0, 100);
+    if (!key) throw new HttpError(400, 'Es fehlt ein Bestellschlüssel.');
+    const existing = db.orders.find((o) => o.eventId === ev.id && o.idempotencyKey === key);
+    if (existing) return { order: existing, replay: true };
+
+    if (ev.status === 'closed') throw new HttpError(409, 'Die Veranstaltung ist beendet.', { code: 'closed' });
+    if (ev.status === 'draft' && !test) throw new HttpError(409, 'Die Veranstaltung ist noch nicht geöffnet.', { code: 'not_open' });
+    if (!ev.settings.acceptingOrders && channel !== 'counter') {
+      throw new HttpError(409, D.fillTemplate(ev.settings.texts.pauseMessage || D.DEFAULT_TEXTS.pauseMessage, {}), { code: 'paused' });
+    }
+    if (channel === 'mobile') {
+      if (!ev.settings.mobileOrdering) throw new HttpError(409, 'Die Handybestellung ist gerade nicht aktiv. Bitte bestell am iPad am Stand.', { code: 'mobile_off' });
+      if (!rateLimit(`ip:${ip}`, 20, 10 * 60 * 1000)) throw new HttpError(429, 'Zu viele Bestellungen in kurzer Zeit. Bitte wende dich an die Theke.', { code: 'rate' });
+      if (clientId) {
+        const max = Number(ev.settings.mobileMaxActiveOrders) || 1;
+        const active = db.orders.filter((o) => o.eventId === ev.id && o.clientId === clientId && D.ACTIVE_ORDER_STATUSES.includes(o.status));
+        if (active.length >= max) {
+          throw new HttpError(409, `Du hast schon eine offene Bestellung (${active[0].number}). Hol sie zuerst ab, dann kannst du erneut bestellen.`, { code: 'limit', order: guestOrderView(active[0]) });
+        }
+      }
+    }
+    const drink = ev.drinks.find((d) => d.id === input.itemId);
+    if (!drink || drink.status !== 'published') throw new HttpError(409, 'Dieser Drink ist gerade nicht auf der Karte.', { code: 'unavailable' });
+    if (drink.soldOut || drink.stock === 0) throw new HttpError(409, `${drink.name} ist leider gerade ausverkauft.`, { code: 'sold_out' });
+
+    const sponsors = D.sponsorSnapshot(ev, drink);
+    if (!sponsors.length) throw new HttpError(409, 'Für diesen Drink ist kein Sponsor zugeordnet. Bitte an der Theke melden.', { code: 'no_sponsor' });
+    const callName = String(input.callName || '').replace(/\s+/g, ' ').trim().slice(0, 30);
+    const names = sponsors.map((s) => s.name);
+    const seqKey = test ? 'nextTestSeq' : 'nextOrderSeq';
+    const seq = ev.counters[seqKey] || 1;
+    ev.counters[seqKey] = seq + 1;
+    const now = D.nowIso();
+    const order = {
+      id: D.newId('ord'),
+      eventId: ev.id,
+      seq,
+      number: D.formatOrderNumber(test ? 'T' : ev.settings.orderPrefix, seq),
+      test: !!test,
+      idempotencyKey: key,
+      channel,
+      clientId: clientId || null,
+      callName,
+      status: 'new',
+      createdAt: now,
+      startedAt: null,
+      readyAt: null,
+      pickedUpAt: null,
+      cancelledAt: null,
+      cancelReason: '',
+      claimedBy: '',
+      history: [{ status: 'new', at: now, by: channel }],
+      payment: { status: 'free' },
+      lines: [
+        {
+          lineId: D.newId('lin'),
+          itemId: drink.id,
+          kind: drink.kind || 'drink',
+          station: drink.station || 'bar',
+          name: drink.name,
+          quantity: 1,
+          categoryId: drink.categoryId,
+          alcoholFree: !!drink.alcoholFree,
+          recipe: { ...drink.recipe },
+          ingredients: [...drink.ingredients],
+          sponsors,
+          sponsorText: D.sponsorLine(ev, 'confirmSponsorLine', drink.name, names, callName),
+          price: drink.price,
+        },
+      ],
+    };
+    if (typeof drink.stock === 'number' && drink.stock > 0 && !test) drink.stock -= 1;
+    db.orders.push(order);
+    store.save();
+    return { order, replay: false };
+  }
+
+  const TRANSITIONS = {
+    new: ['in_progress', 'ready', 'cancelled'],
+    in_progress: ['new', 'ready', 'cancelled'],
+    ready: ['in_progress', 'picked_up', 'cancelled'],
+    picked_up: ['ready'],
+    cancelled: ['new'],
+  };
+
+  function changeStatus(order, next, by, reason) {
+    if (!D.ORDER_STATUSES.includes(next)) throw new HttpError(400, 'Unbekannter Status');
+    if (order.status === next) return order;
+    if (!TRANSITIONS[order.status].includes(next)) throw new HttpError(409, `Statuswechsel von ${order.status} nach ${next} ist nicht möglich.`);
+    const now = D.nowIso();
+    if (next === 'in_progress') { order.startedAt = order.startedAt || now; order.claimedBy = by || order.claimedBy; }
+    if (next === 'new') { order.claimedBy = ''; order.cancelledAt = null; }
+    if (next === 'ready') order.readyAt = now;
+    if (next === 'picked_up') order.pickedUpAt = now;
+    if (next === 'cancelled') { order.cancelledAt = now; order.cancelReason = String(reason || '').slice(0, 200); }
+    if (order.status === 'picked_up' && next === 'ready') order.pickedUpAt = null;
+    order.history.push({ status: next, at: now, by: by || '' });
+    order.status = next;
+    store.save();
+    return order;
+  }
+
+  // -------------------------------------------------------------------------
+  // Event-Bearbeitung
+
+  const EDITABLE_EVENT_FIELDS = ['name', 'organizations', 'sponsorRule', 'categories', 'drinks', 'offers'];
+
+  function sanitizeEventInput(current, input) {
+    const next = JSON.parse(JSON.stringify(current));
+    for (const f of EDITABLE_EVENT_FIELDS) if (f in input) next[f] = input[f];
+    if (input.settings) {
+      const keep = { acceptingOrders: current.settings.acceptingOrders };
+      next.settings = { ...current.settings, ...input.settings, ...keep };
+      next.settings.texts = { ...D.DEFAULT_TEXTS, ...(input.settings.texts || current.settings.texts) };
+      next.settings.intro = { ...current.settings.intro, ...(input.settings.intro || {}) };
+      next.settings.guestAccess = { ...current.settings.guestAccess, ...(input.settings.guestAccess || {}) };
+      next.settings.kioskResetSeconds = Number(next.settings.kioskResetSeconds);
+      next.settings.idleResetSeconds = Number(next.settings.idleResetSeconds) || 120;
+      next.settings.mobileMaxActiveOrders = Math.max(1, Number(next.settings.mobileMaxActiveOrders) || 1);
+      next.settings.orderPrefix = String(next.settings.orderPrefix || '').toUpperCase().trim();
+    }
+    // Verfügbarkeit wird live an der Bar gesteuert und hier nicht überschrieben.
+    const currentDrinks = new Map(current.drinks.map((d) => [d.id, d]));
+    next.drinks = (next.drinks || []).map((d) => {
+      const base = { ...D.emptyDrink(), ...d };
+      const cur = currentDrinks.get(d.id);
+      if (cur) { base.soldOut = cur.soldOut; base.stock = cur.stock; }
+      base.ingredients = (base.ingredients || []).map((x) => String(x).trim()).filter(Boolean);
+      base.sponsorOrgIds = [...new Set(base.sponsorOrgIds || [])];
+      base.recipe = { amounts: '', steps: '', garnish: '', glass: '', ...(base.recipe || {}) };
+      return base;
+    });
+    next.organizations = (next.organizations || []).map((o) => ({ ...D.emptyOrganization(), ...o, name: String(o.name || '').trim() }));
+    next.offers = (next.offers || []).map((o) => ({ ...D.emptyOffer(), ...o }));
+    next.categories = (next.categories || []).filter((c) => c && c.id && String(c.name || '').trim());
+    next.sponsorRule = { mode: null, singleOrgId: null, jointOrgIds: [], ...(next.sponsorRule || {}) };
+    next.sponsorRule.jointOrgIds = [...new Set(next.sponsorRule.jointOrgIds || [])];
+    // Entfernte Organisationen dürfen nirgends mehr verwendet werden.
+    const removed = current.organizations.filter((o) => !next.organizations.some((n) => n.id === o.id));
+    const blocked = [];
+    for (const org of removed) {
+      const refs = D.organizationReferences(next, org.id);
+      if (refs.length) blocked.push({ orgId: org.id, name: org.name, references: refs });
+    }
+    if (blocked.length) {
+      throw new HttpError(409, 'Mindestens eine entfernte Organisation wird noch verwendet. Bitte die Verweise zuerst umstellen.', { code: 'org_in_use', blocked });
+    }
+    next.slug = D.slugify(next.name);
+    return next;
+  }
+
+  function adminEventView(ev) {
+    const orders = store.ordersFor(ev.id);
+    const issues = D.validateEvent(ev);
+    return {
+      ...ev,
+      isActive: db.activeEventId === ev.id,
+      orderCount: orders.filter((o) => !o.test).length,
+      testOrderCount: orders.filter((o) => o.test).length,
+      issues,
+      effectiveSponsors: Object.fromEntries(ev.drinks.map((d) => [d.id, D.resolveSponsors(ev, d).map((o) => o.id)])),
+    };
+  }
+
+  function networkInfo() {
+    const addrs = [];
+    for (const [name, list] of Object.entries(os.networkInterfaces())) {
+      for (const a of list || []) if (a.family === 'IPv4' && !a.internal) addrs.push({ interface: name, address: a.address, url: `http://${a.address}:${port}` });
+    }
+    return { port, addresses: addrs, hostname: os.hostname() };
+  }
+
+  function qrSvg(text, { margin = 2 } = {}) {
+    const qr = qrcode(0, 'M');
+    qr.addData(String(text));
+    qr.make();
+    const n = qr.getModuleCount();
+    const size = n + margin * 2;
+    let d = '';
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += `M${c + margin} ${r + margin}h1v1h-1z`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+  }
+
+  function csvEscape(v) {
+    const s = v == null ? '' : String(v);
+    return /[",;\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }
+
+  // -------------------------------------------------------------------------
+  // Routing
+
+  const routes = [];
+  const route = (method, pattern, handler) => {
+    const keys = [];
+    const re = new RegExp(`^${pattern.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; })}$`);
+    routes.push({ method, re, keys, handler });
+  };
+
+  // --- Sitzung
+  route('POST', '/api/login', async (req, res) => {
+    if (isPublicHost(req)) throw new HttpError(404, 'Nicht gefunden');
+    const ip = req.socket.remoteAddress;
+    if (!rateLimit(`login:${ip}`, 10, 5 * 60 * 1000)) throw new HttpError(429, 'Zu viele Versuche. Bitte kurz warten.');
+    const body = await readJson(req);
+    const given = Buffer.from(String(body.pin || ''));
+    const expected = Buffer.from(String(db.config.staffPin));
+    if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) throw new HttpError(401, 'Die PIN ist falsch.');
+    const token = crypto.randomBytes(24).toString('hex');
+    const expiresAt = new Date(Date.now() + SESSION_DAYS * 864e5).toISOString();
+    db.sessions[token] = { createdAt: D.nowIso(), expiresAt, device: String(body.device || '').slice(0, 40) };
+    for (const [t, s] of Object.entries(db.sessions)) if (Date.parse(s.expiresAt) < Date.now()) delete db.sessions[t];
+    store.save();
+    send(res, 200, { ok: true }, { 'Set-Cookie': `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}` });
+  });
+  route('POST', '/api/logout', async (req, res) => {
+    const token = parseCookies(req)[SESSION_COOKIE];
+    if (token && db.sessions[token]) { delete db.sessions[token]; store.save(); }
+    send(res, 200, { ok: true }, { 'Set-Cookie': `${SESSION_COOKIE}=; Path=/; Max-Age=0` });
+  });
+  route('GET', '/api/session', async (req, res) => {
+    send(res, 200, { staff: !isPublicHost(req) && !!staffSession(req), publicHost: isPublicHost(req) });
+  });
+
+  // --- Gäste
+  route('GET', '/api/guest/event', async (req, res, { query }) => {
+    let ev = store.activeEvent();
+    let preview = false;
+    if (query.get('eventId')) {
+      ev = store.getEvent(query.get('eventId'));
+      if (ev && ev.id !== db.activeEventId) {
+        requireStaff(req);
+      }
+      preview = true;
+    }
+    if (!ev) return send(res, 200, { event: null });
+    const view = D.publicEventView(ev);
+    view.preview = preview && ev.status === 'draft';
+    send(res, 200, { event: view });
+  });
+
+  route('POST', '/api/guest/orders', async (req, res) => {
+    const body = await readJson(req);
+    const channel = body.channel === 'mobile' ? 'mobile' : 'kiosk';
+    const ev = store.getEvent(body.eventId) || null;
+    if (!ev) throw new HttpError(404, 'Veranstaltung nicht gefunden.');
+    if (ev.id !== db.activeEventId && !staffSession(req)) throw new HttpError(409, 'Diese Veranstaltung ist gerade nicht aktiv.', { code: 'not_active' });
+    const test = ev.status === 'draft' && !!staffSession(req) && !isPublicHost(req);
+    const { order, replay } = createOrder(ev, body, { channel, test, clientId: String(body.clientId || '').slice(0, 64) || null, ip: clientIp(req) });
+    if (!replay) broadcast('orders', ev.id);
+    send(res, replay ? 200 : 201, { order: guestOrderView(order), replay });
+  });
+
+  route('GET', '/api/guest/orders/by-key/:key', async (req, res, { params, query }) => {
+    const order = db.orders.find((o) => o.idempotencyKey === params.key && (!query.get('eventId') || o.eventId === query.get('eventId')));
+    if (!order) return send(res, 404, { error: 'Keine Bestellung zu diesem Schlüssel.', code: 'not_found' });
+    send(res, 200, { order: guestOrderView(order) });
+  });
+
+  route('GET', '/go/:offerId', async (req, res, { params }) => {
+    for (const ev of db.events) {
+      const offer = ev.offers.find((o) => o.id === params.offerId);
+      if (offer && D.isHttpUrl(offer.url)) {
+        db.offerClicks[ev.id] = db.offerClicks[ev.id] || {};
+        db.offerClicks[ev.id][offer.id] = (db.offerClicks[ev.id][offer.id] || 0) + 1;
+        store.save();
+        res.writeHead(302, { Location: offer.url, 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+    }
+    throw new HttpError(404, 'Angebot nicht gefunden');
+  });
+
+  route('GET', '/api/qr.svg', async (req, res, { query }) => {
+    const data = String(query.get('data') || '').slice(0, 1000);
+    if (!data) throw new HttpError(400, 'data fehlt');
+    res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=3600' });
+    res.end(qrSvg(data));
+  });
+
+  // --- Monitor (öffentlich, nur Nummern und Status)
+  route('GET', '/api/monitor', async (req, res) => {
+    const ev = store.activeEvent();
+    if (!ev) return send(res, 200, { event: null, orders: [] });
+    const includeTest = ev.status === 'draft';
+    const since = Date.now() - 3 * 60 * 1000;
+    const orders = store.ordersFor(ev.id)
+      .filter((o) => (includeTest || !o.test) && (D.ACTIVE_ORDER_STATUSES.includes(o.status) || (o.status === 'picked_up' && Date.parse(o.pickedUpAt) > since)))
+      .map((o) => monitorView(o, ev.settings.monitorShowNames));
+    send(res, 200, {
+      event: { id: ev.id, name: ev.name, status: ev.status, acceptingOrders: ev.settings.acceptingOrders, hostLabel: ev.settings.hostLabel, pauseMessage: ev.settings.texts.pauseMessage, readyMinutes: ev.settings.monitorReadyMinutes, organizations: ev.organizations.map((o) => ({ name: o.name, logoUrl: o.logoUrl })) },
+      orders,
+      serverTime: D.nowIso(),
+    });
+  });
+
+  // --- Live-Updates
+  route('GET', '/api/stream', async (req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    res.write(`retry: 2000\nevent: hello\ndata: ${JSON.stringify({ at: Date.now() })}\n\n`);
+    sseClients.add(res);
+    req.on('close', () => sseClients.delete(res));
+  });
+
+  route('GET', '/api/health', async (req, res) => {
+    send(res, 200, { ok: true, time: D.nowIso() });
+  });
+
+  // --- Bar / Ausgabe
+  route('GET', '/api/bar/state', async (req, res, { query }) => {
+    requireStaff(req);
+    const ev = query.get('eventId') ? store.getEvent(query.get('eventId')) : store.activeEvent();
+    if (!ev) return send(res, 200, { event: null, orders: [] });
+    const since = Date.now() - 6 * 3600 * 1000;
+    const orders = store.ordersFor(ev.id).filter((o) => D.ACTIVE_ORDER_STATUSES.includes(o.status) || Date.parse(o.pickedUpAt || o.cancelledAt || o.createdAt) > since);
+    send(res, 200, {
+      event: {
+        id: ev.id,
+        name: ev.name,
+        status: ev.status,
+        acceptingOrders: ev.settings.acceptingOrders,
+        mobileOrdering: ev.settings.mobileOrdering,
+        drinks: ev.drinks.map((d) => ({ id: d.id, name: d.name, status: d.status, soldOut: d.soldOut, stock: d.stock, station: d.station, kind: d.kind, recipe: d.recipe, sponsors: D.resolveSponsors(ev, d).map((o) => o.name) })),
+        categories: ev.categories,
+      },
+      orders,
+      serverTime: D.nowIso(),
+    });
+  });
+
+  route('POST', '/api/bar/orders/:id/status', async (req, res, { params }) => {
+    requireStaff(req);
+    const body = await readJson(req);
+    const order = db.orders.find((o) => o.id === params.id);
+    if (!order) throw new HttpError(404, 'Bestellung nicht gefunden');
+    if (body.expectedStatus && body.expectedStatus !== order.status) {
+      throw new HttpError(409, `Die Bestellung ${order.number} wurde inzwischen an einem anderen Gerät geändert.`, { code: 'stale', order });
+    }
+    changeStatus(order, body.status, String(body.station || '').slice(0, 30), body.reason);
+    broadcast('orders', order.eventId);
+    send(res, 200, { order });
+  });
+
+  route('POST', '/api/bar/orders', async (req, res) => {
+    requireStaff(req);
+    const body = await readJson(req);
+    const ev = store.getEvent(body.eventId) || store.activeEvent();
+    if (!ev) throw new HttpError(404, 'Keine aktive Veranstaltung');
+    const test = ev.status === 'draft';
+    const { order, replay } = createOrder(ev, body, { channel: 'counter', test, clientId: null, ip: clientIp(req) });
+    if (!replay) broadcast('orders', ev.id);
+    send(res, replay ? 200 : 201, { order });
+  });
+
+  route('PATCH', '/api/bar/drinks/:id', async (req, res, { params }) => {
+    requireStaff(req);
+    const body = await readJson(req);
+    const ev = db.events.find((e) => e.drinks.some((d) => d.id === params.id));
+    if (!ev) throw new HttpError(404, 'Drink nicht gefunden');
+    const drink = ev.drinks.find((d) => d.id === params.id);
+    if ('soldOut' in body) drink.soldOut = !!body.soldOut;
+    if ('stock' in body) {
+      drink.stock = body.stock === null || body.stock === '' ? null : Math.max(0, Math.floor(Number(body.stock)));
+      if (Number.isNaN(drink.stock)) drink.stock = null;
+      if (drink.stock > 0 && drink.soldOut && body.soldOut === undefined) drink.soldOut = false;
+    }
+    touch(ev);
+    store.save();
+    broadcast('event', ev.id);
+    send(res, 200, { drink });
+  });
+
+  route('POST', '/api/bar/accepting', async (req, res) => {
+    requireStaff(req);
+    const body = await readJson(req);
+    const ev = store.getEvent(body.eventId) || store.activeEvent();
+    if (!ev) throw new HttpError(404, 'Keine aktive Veranstaltung');
+    ev.settings.acceptingOrders = !!body.acceptingOrders;
+    if (typeof body.mobileOrdering === 'boolean') ev.settings.mobileOrdering = body.mobileOrdering;
+    touch(ev);
+    store.save();
+    broadcast('event', ev.id);
+    send(res, 200, { acceptingOrders: ev.settings.acceptingOrders, mobileOrdering: ev.settings.mobileOrdering });
+  });
+
+  // --- Administration
+  route('GET', '/api/admin/events', async (req, res) => {
+    requireStaff(req);
+    send(res, 200, {
+      activeEventId: db.activeEventId,
+      events: db.events.map((e) => ({ id: e.id, name: e.name, status: e.status, createdAt: e.createdAt, updatedAt: e.updatedAt, openedAt: e.openedAt, closedAt: e.closedAt, isActive: e.id === db.activeEventId, orderCount: store.ordersFor(e.id).filter((o) => !o.test).length, duplicatedFrom: e.duplicatedFrom })),
+    });
+  });
+
+  route('POST', '/api/admin/events', async (req, res) => {
+    requireStaff(req);
+    const body = await readJson(req);
+    const ev = D.emptyEvent(String(body.name || '').trim() || 'Neue Veranstaltung');
+    ev.rev = 1;
+    db.events.push(ev);
+    if (!db.activeEventId) db.activeEventId = ev.id;
+    store.save();
+    send(res, 201, { event: adminEventView(ev) });
+  });
+
+  route('POST', '/api/admin/events/import', async (req, res) => {
+    requireStaff(req);
+    const body = await readJson(req);
+    if (!body || !body.event || !Array.isArray(body.event.drinks)) throw new HttpError(400, 'Keine gültige Exportdatei.');
+    const ev = D.duplicateEvent({ ...D.emptyEvent(), ...body.event, settings: { ...D.emptyEvent().settings, ...body.event.settings } }, body.name || `${body.event.name} (Import)`);
+    ev.rev = 1;
+    db.events.push(ev);
+    store.save();
+    send(res, 201, { event: adminEventView(ev) });
+  });
+
+  route('GET', '/api/admin/events/:id', async (req, res, { params }) => {
+    requireStaff(req);
+    send(res, 200, { event: adminEventView(getEventOr404(params.id)) });
+  });
+
+  route('PUT', '/api/admin/events/:id', async (req, res, { params }) => {
+    requireStaff(req);
+    const ev = getEventOr404(params.id);
+    const body = await readJson(req);
+    if (body.rev != null && body.rev !== ev.rev) {
+      throw new HttpError(409, 'Die Veranstaltung wurde inzwischen an einem anderen Gerät geändert. Bitte neu laden.', { code: 'rev_conflict' });
+    }
+    const next = sanitizeEventInput(ev, body);
+    if (ev.status === 'open') {
+      const blocking = D.blockingIssues(D.validateEvent(next));
+      if (blocking.length) throw new HttpError(422, 'Die Veranstaltung ist geöffnet. Diese Änderung würde sie ungültig machen und wurde nicht gespeichert.', { code: 'invalid', issues: blocking });
+    }
+    Object.assign(ev, next);
+    touch(ev);
+    store.save();
+    broadcast('event', ev.id);
+    send(res, 200, { event: adminEventView(ev) });
+  });
+
+  route('DELETE', '/api/admin/events/:id', async (req, res, { params }) => {
+    requireStaff(req);
+    const ev = getEventOr404(params.id);
+    if (ev.status === 'open') throw new HttpError(409, 'Eine geöffnete Veranstaltung kann nicht gelöscht werden. Bitte zuerst beenden.');
+    db.events = db.events.filter((e) => e.id !== ev.id);
+    db.orders = db.orders.filter((o) => o.eventId !== ev.id);
+    store.data = db;
+    if (db.activeEventId === ev.id) db.activeEventId = null;
+    store.save();
+    send(res, 200, { ok: true });
+  });
+
+  route('GET', '/api/admin/events/:id/validate', async (req, res, { params }) => {
+    requireStaff(req);
+    send(res, 200, { issues: D.validateEvent(getEventOr404(params.id)) });
+  });
+
+  route('POST', '/api/admin/events/:id/sponsor-preview', async (req, res, { params }) => {
+    requireStaff(req);
+    const ev = getEventOr404(params.id);
+    const body = await readJson(req);
+    const base = body.draft ? { ...ev, ...body.draft } : ev;
+    send(res, 200, D.previewSponsorRule(base, body.rule || {}));
+  });
+
+  route('GET', '/api/admin/events/:id/orgs/:orgId/references', async (req, res, { params }) => {
+    requireStaff(req);
+    send(res, 200, { references: D.organizationReferences(getEventOr404(params.id), params.orgId) });
+  });
+
+  route('POST', '/api/admin/events/:id/orgs/:orgId/reassign', async (req, res, { params }) => {
+    requireStaff(req);
+    const ev = getEventOr404(params.id);
+    const body = await readJson(req);
+    const replacement = body.replacementId || null;
+    if (replacement && !ev.organizations.some((o) => o.id === replacement)) throw new HttpError(400, 'Die Ersatzorganisation gehört nicht zur Veranstaltung.');
+    const next = D.reassignOrganization(JSON.parse(JSON.stringify(ev)), params.orgId, replacement);
+    if (ev.status === 'open') {
+      const blocking = D.blockingIssues(D.validateEvent(next));
+      if (blocking.length) throw new HttpError(422, 'Nach dem Umstellen wäre die geöffnete Veranstaltung ungültig.', { code: 'invalid', issues: blocking });
+    }
+    Object.assign(ev, next);
+    touch(ev);
+    store.save();
+    broadcast('event', ev.id);
+    send(res, 200, { event: adminEventView(ev) });
+  });
+
+  route('POST', '/api/admin/events/:id/activate', async (req, res, { params }) => {
+    requireStaff(req);
+    const ev = getEventOr404(params.id);
+    db.activeEventId = ev.id;
+    store.save();
+    broadcast('event', ev.id);
+    send(res, 200, { event: adminEventView(ev) });
+  });
+
+  route('POST', '/api/admin/events/:id/open', async (req, res, { params }) => {
+    requireStaff(req);
+    const ev = getEventOr404(params.id);
+    const issues = D.validateEvent(ev);
+    const blocking = D.blockingIssues(issues);
+    if (blocking.length) throw new HttpError(422, 'Die Veranstaltung kann noch nicht geöffnet werden.', { code: 'invalid', issues: blocking });
+    const body = await readJson(req);
+    if (body.deleteTestOrders !== false) db.orders = db.orders.filter((o) => !(o.eventId === ev.id && o.test));
+    store.data = db;
+    ev.status = 'open';
+    ev.openedAt = ev.openedAt || D.nowIso();
+    ev.closedAt = null;
+    ev.settings.acceptingOrders = true;
+    db.activeEventId = ev.id;
+    touch(ev);
+    store.save();
+    broadcast('event', ev.id);
+    broadcast('orders', ev.id);
+    send(res, 200, { event: adminEventView(ev), warnings: issues.filter((i) => i.severity === 'warning') });
+  });
+
+  route('POST', '/api/admin/events/:id/close', async (req, res, { params }) => {
+    requireStaff(req);
+    const ev = getEventOr404(params.id);
+    ev.status = 'closed';
+    ev.closedAt = D.nowIso();
+    touch(ev);
+    store.save();
+    broadcast('event', ev.id);
+    send(res, 200, { event: adminEventView(ev) });
+  });
+
+  route('POST', '/api/admin/events/:id/reopen-draft', async (req, res, { params }) => {
+    requireStaff(req);
+    const ev = getEventOr404(params.id);
+    if (ev.status === 'open') throw new HttpError(409, 'Bitte die Veranstaltung zuerst beenden.');
+    ev.status = 'draft';
+    touch(ev);
+    store.save();
+    broadcast('event', ev.id);
+    send(res, 200, { event: adminEventView(ev) });
+  });
+
+  route('POST', '/api/admin/events/:id/duplicate', async (req, res, { params }) => {
+    requireStaff(req);
+    const ev = getEventOr404(params.id);
+    const body = await readJson(req);
+    const copy = D.duplicateEvent(ev, String(body.name || '').trim() || undefined);
+    copy.rev = 1;
+    db.events.push(copy);
+    store.save();
+    send(res, 201, { event: adminEventView(copy) });
+  });
+
+  route('DELETE', '/api/admin/events/:id/test-orders', async (req, res, { params }) => {
+    requireStaff(req);
+    const ev = getEventOr404(params.id);
+    const before = db.orders.length;
+    db.orders = db.orders.filter((o) => !(o.eventId === ev.id && o.test));
+    store.data = db;
+    ev.counters.nextTestSeq = 1;
+    store.save();
+    broadcast('orders', ev.id);
+    send(res, 200, { deleted: before - db.orders.length });
+  });
+
+  route('GET', '/api/admin/events/:id/stats', async (req, res, { params }) => {
+    requireStaff(req);
+    const ev = getEventOr404(params.id);
+    send(res, 200, { stats: D.computeStats(ev, store.ordersFor(ev.id), db.offerClicks[ev.id]) });
+  });
+
+  route('GET', '/api/admin/events/:id/export.json', async (req, res, { params }) => {
+    requireStaff(req);
+    const ev = getEventOr404(params.id);
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="veranstaltung-${ev.slug}.json"` });
+    res.end(JSON.stringify({ exportedAt: D.nowIso(), event: ev }, null, 2));
+  });
+
+  route('GET', '/api/admin/events/:id/orders.csv', async (req, res, { params }) => {
+    requireStaff(req);
+    const ev = getEventOr404(params.id);
+    const header = ['Nummer', 'Status', 'Test', 'Kanal', 'Rufname', 'Drink', 'Sponsoren', 'Sponsortext', 'Bestellt', 'Abholbereit', 'Ausgegeben', 'Storniert', 'Stornogrund'];
+    const rows = store.ordersFor(ev.id).map((o) => [o.number, o.status, o.test ? 'ja' : 'nein', o.channel, o.callName, o.lines.map((l) => l.name).join(' + '), o.lines.map((l) => l.sponsors.map((s) => s.name).join(' & ')).join(' | '), o.lines.map((l) => l.sponsorText).join(' | '), o.createdAt, o.readyAt, o.pickedUpAt, o.cancelledAt, o.cancelReason]);
+    const csv = '﻿' + [header, ...rows].map((r) => r.map(csvEscape).join(';')).join('\r\n');
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="bestellungen-${ev.slug}.csv"` });
+    res.end(csv);
+  });
+
+  route('GET', '/api/admin/network', async (req, res) => {
+    requireStaff(req);
+    send(res, 200, networkInfo());
+  });
+
+  route('POST', '/api/admin/pin', async (req, res) => {
+    requireStaff(req);
+    const body = await readJson(req);
+    const pin = String(body.pin || '').trim();
+    if (!/^\d{4,12}$/.test(pin)) throw new HttpError(400, 'Die PIN muss aus 4 bis 12 Ziffern bestehen.');
+    db.config.staffPin = pin;
+    store.save();
+    send(res, 200, { ok: true });
+  });
+
+  route('POST', '/api/admin/media', async (req, res, { query }) => {
+    requireStaff(req);
+    const original = path.basename(String(query.get('name') || 'datei'));
+    const ext = path.extname(original).toLowerCase();
+    if (!UPLOAD_EXT.has(ext)) throw new HttpError(400, `Dateityp ${ext || '(ohne Endung)'} wird nicht unterstützt.`);
+    const buf = await readBody(req, 300 * 1024 * 1024);
+    if (!buf.length) throw new HttpError(400, 'Leere Datei');
+    const name = `${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}-${D.slugify(path.basename(original, ext))}${ext}`;
+    fs.writeFileSync(path.join(store.mediaDir, name), buf);
+    send(res, 201, { url: `/media/${name}` });
+  });
+
+  // -------------------------------------------------------------------------
+  // Statische Dateien
+
+  function serveFile(req, res, file, extraHeaders = {}) {
+    fs.stat(file, (err, st) => {
+      if (err || !st.isFile()) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end('Nicht gefunden');
+      }
+      const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
+      const headers = { 'Content-Type': type, 'Last-Modified': st.mtime.toUTCString(), 'X-Content-Type-Options': 'nosniff', ...extraHeaders };
+      const range = req.headers.range;
+      if (range && /^bytes=\d*-\d*$/.test(range)) {
+        let [start, end] = range.slice(6).split('-').map((x) => (x === '' ? undefined : Number(x)));
+        if (start === undefined) { start = st.size - end; end = st.size - 1; }
+        if (end === undefined || end >= st.size) end = st.size - 1;
+        if (start > end || start < 0) { res.writeHead(416, { 'Content-Range': `bytes */${st.size}` }); return res.end(); }
+        res.writeHead(206, { ...headers, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': end - start + 1 });
+        return fs.createReadStream(file, { start, end }).pipe(res);
+      }
+      res.writeHead(200, { ...headers, 'Accept-Ranges': 'bytes', 'Content-Length': st.size });
+      if (req.method === 'HEAD') return res.end();
+      fs.createReadStream(file).pipe(res);
+    });
+  }
+
+  const PAGE_CSP = "default-src 'self'; img-src 'self' data: https: http:; media-src 'self' https: http:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'self'";
+
+  async function handle(req, res) {
+    const url = new URL(req.url, 'http://localhost');
+    const pathname = decodeURIComponent(url.pathname);
+    try {
+      if (pathname.startsWith('/api/') || pathname.startsWith('/go/')) {
+        for (const r of routes) {
+          if (r.method !== req.method) continue;
+          const m = pathname.match(r.re);
+          if (!m) continue;
+          const params = Object.fromEntries(r.keys.map((k, i) => [k, m[i + 1]]));
+          await r.handler(req, res, { params, query: url.searchParams });
+          return;
+        }
+        throw new HttpError(404, 'Unbekannte Schnittstelle');
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Methode nicht erlaubt');
+      const page = PAGES[pathname.replace(/\/+$/, '') || '/'];
+      if (page) {
+        const publicHost = isPublicHost(req);
+        if (publicHost && pathname !== '/m') {
+          res.writeHead(302, { Location: '/m' });
+          return res.end();
+        }
+        if (STAFF_PAGES.has(pathname.replace(/\/+$/, '')) && !staffSession(req)) {
+          res.writeHead(302, { Location: `/login?next=${encodeURIComponent(pathname)}` });
+          return res.end();
+        }
+        return serveFile(req, res, path.join(PUBLIC_DIR, page), { 'Cache-Control': 'no-store', 'Content-Security-Policy': PAGE_CSP });
+      }
+      if (pathname.startsWith('/media/')) {
+        const file = path.join(store.mediaDir, path.basename(pathname));
+        return serveFile(req, res, file, { 'Cache-Control': 'public, max-age=86400', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:" });
+      }
+      const file = path.normalize(path.join(PUBLIC_DIR, pathname));
+      if (!file.startsWith(PUBLIC_DIR + path.sep)) throw new HttpError(404, 'Nicht gefunden');
+      return serveFile(req, res, file, { 'Cache-Control': 'no-cache' });
+    } catch (err) {
+      if (err instanceof HttpError) {
+        return send(res, err.status, { error: err.message, ...(err.extra || {}) });
+      }
+      console.error(err);
+      return send(res, 500, { error: 'Interner Fehler. Bitte erneut versuchen.' });
+    }
+  }
+
+  const server = http.createServer((req, res) => { handle(req, res); });
+  server.keepAliveTimeout = 65_000;
+  const heartbeat = setInterval(() => {
+    for (const c of sseClients) c.write(`: ping ${Date.now()}\n\n`);
+  }, 15_000);
+  heartbeat.unref();
+  server.on('close', () => {
+    clearInterval(heartbeat);
+    for (const c of sseClients) c.end();
+  });
+  return { server, store, networkInfo, closeStreams: () => { for (const c of sseClients) c.end(); sseClients.clear(); } };
+}
+
+module.exports = { createApp };

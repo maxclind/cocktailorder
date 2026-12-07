@@ -1,0 +1,512 @@
+'use strict';
+// Fachlogik ohne I/O: Sponsorauflösung, Validierung, Texte, Bestellnummern, Duplizieren.
+// Alles hier ist rein funktional und wird in test/domain.test.js geprüft.
+
+const crypto = require('node:crypto');
+
+const SPONSOR_MODES = ['single', 'joint', 'perDrink'];
+const INTRO_TYPES = ['none', 'text', 'image', 'video'];
+const DRINK_STATUSES = ['published', 'hidden'];
+const ORDER_STATUSES = ['new', 'in_progress', 'ready', 'picked_up', 'cancelled'];
+const ACTIVE_ORDER_STATUSES = ['new', 'in_progress', 'ready'];
+
+const DEFAULT_TEXTS = {
+  // {drink} = Drinkname, {sponsoren} = Sponsornamen ("A", "A und B", "A, B und C"), {name} = Rufname
+  menuSponsorLine: 'Ein Drink von {sponsoren}',
+  confirmSponsorLine: 'Dein {drink} geht aufs Haus. Gesponsert von {sponsoren}.',
+  pickupHint: 'Wir rufen deine Nummer an der Theke auf. Auf dem Monitor siehst du, wann dein Drink bereit ist.',
+  confirmGreeting: 'Danke, {name}!',
+  pauseMessage: 'Die Bar macht gerade eine kurze Pause. Bitte versuch es gleich noch einmal.',
+};
+
+function newId(prefix) {
+  return `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
+}
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function slugify(s) {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40) || 'event';
+}
+
+function emptyEvent(name) {
+  const createdAt = nowIso();
+  return {
+    id: newId('evt'),
+    name: name || 'Neue Veranstaltung',
+    slug: slugify(name),
+    status: 'draft', // draft | open | closed
+    createdAt,
+    updatedAt: createdAt,
+    openedAt: null,
+    closedAt: null,
+    duplicatedFrom: null,
+    settings: {
+      orderPrefix: 'A',
+      acceptingOrders: true,
+      kioskResetSeconds: 45,
+      idleResetSeconds: 120,
+      mobileOrdering: false,
+      mobileMaxActiveOrders: 1,
+      monitorShowNames: false,
+      monitorReadyMinutes: 10,
+      hostLabel: '',
+      texts: { ...DEFAULT_TEXTS },
+      intro: { type: 'none', title: '', text: '', mediaUrl: '', posterUrl: '', captionsUrl: '', orgIds: [] },
+      guestAccess: { localUrl: '', publicUrl: '', wifiSsid: '', wifiPassword: '', wifiSecurity: 'WPA' },
+    },
+    organizations: [],
+    sponsorRule: { mode: null, singleOrgId: null, jointOrgIds: [] },
+    categories: [
+      { id: newId('cat'), name: 'Cocktail' },
+      { id: newId('cat'), name: 'Longdrink' },
+      { id: newId('cat'), name: 'Alkoholfrei' },
+    ],
+    drinks: [],
+    offers: [],
+    counters: { nextOrderSeq: 1 },
+  };
+}
+
+function emptyDrink() {
+  return {
+    id: newId('drk'),
+    name: '',
+    categoryId: null,
+    shortDescription: '',
+    ingredients: [],
+    allergens: '',
+    alcoholFree: false,
+    alcoholNote: '',
+    imageUrl: '',
+    story: '',
+    recipe: { amounts: '', steps: '', garnish: '', glass: '' },
+    status: 'hidden',
+    soldOut: false,
+    sponsorOrgIds: [],
+    // Erweiterbarkeit (Snacks, Stationen, Bestand, spätere Bezahlung):
+    kind: 'drink', // drink | snack | ...
+    station: 'bar', // Thekenfilter: welche Station bereitet den Artikel zu
+    stock: null, // null = unbegrenzt, Zahl = Restbestand; bei 0 automatisch ausverkauft
+    price: null, // null = kostenlos (Bezahlung ist noch nicht umgesetzt)
+  };
+}
+
+function emptyOrganization() {
+  return { id: newId('org'), name: '', shortName: '', logoUrl: '', description: '', website: '' };
+}
+
+function emptyOffer() {
+  return { id: newId('off'), orgId: null, label: '', description: '', url: '', active: true };
+}
+
+// ---------------------------------------------------------------------------
+// Sponsoring
+
+/**
+ * Zentrale Funktion: effektive Sponsoren eines Drinks aus der gewählten Regel.
+ * Gibt immer eine (evtl. leere) Liste von Organisationsobjekten in Anzeigereihenfolge zurück.
+ * Kein stiller Standardwert: unvollständige Regeln führen zu einer leeren Liste.
+ */
+function resolveSponsors(event, drink) {
+  const rule = event.sponsorRule || {};
+  const orgsById = new Map((event.organizations || []).map((o) => [o.id, o]));
+  let ids = [];
+  if (rule.mode === 'single') ids = rule.singleOrgId ? [rule.singleOrgId] : [];
+  else if (rule.mode === 'joint') ids = rule.jointOrgIds || [];
+  else if (rule.mode === 'perDrink') ids = (drink && drink.sponsorOrgIds) || [];
+  const seen = new Set();
+  const out = [];
+  for (const id of ids) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const org = orgsById.get(id);
+    if (org) out.push(org);
+  }
+  return out;
+}
+
+function joinNames(names) {
+  if (names.length === 0) return '';
+  if (names.length === 1) return names[0];
+  return `${names.slice(0, -1).join(', ')} und ${names[names.length - 1]}`;
+}
+
+function fillTemplate(template, vars) {
+  return String(template || '').replace(/\{(\w+)\}/g, (m, key) => (key in vars ? vars[key] : m));
+}
+
+function sponsorLine(event, kind, drinkName, sponsorNames, callName) {
+  const texts = { ...DEFAULT_TEXTS, ...((event.settings && event.settings.texts) || {}) };
+  const tpl = texts[kind] || DEFAULT_TEXTS[kind];
+  return fillTemplate(tpl, { drink: drinkName, sponsoren: joinNames(sponsorNames), name: callName || '' });
+}
+
+/** Snapshot, der bei Annahme einer Bestellung dauerhaft in der Bestellung gespeichert wird. */
+function sponsorSnapshot(event, drink) {
+  return resolveSponsors(event, drink).map((o, idx) => ({
+    orgId: o.id,
+    name: o.name,
+    shortName: o.shortName || '',
+    logoUrl: o.logoUrl || '',
+    position: idx + 1,
+  }));
+}
+
+/** Vorschau eines Moduswechsels: was würde je Drink angezeigt? */
+function previewSponsorRule(event, newRule) {
+  const simulated = { ...event, sponsorRule: { ...event.sponsorRule, ...newRule } };
+  const issues = validateSponsorRule(simulated);
+  const drinks = (event.drinks || []).map((d) => ({
+    drinkId: d.id,
+    name: d.name,
+    status: d.status,
+    before: resolveSponsors(event, d).map((o) => o.name),
+    after: resolveSponsors(simulated, d).map((o) => o.name),
+  }));
+  return { drinks, issues };
+}
+
+/** Wo wird eine Organisation verwendet? */
+function organizationReferences(event, orgId) {
+  const refs = [];
+  const rule = event.sponsorRule || {};
+  if (rule.singleOrgId === orgId) refs.push({ type: 'rule', field: 'singleOrgId', label: 'Sponsorregel: Alle Drinks von einer Organisation', active: rule.mode === 'single' });
+  if ((rule.jointOrgIds || []).includes(orgId)) refs.push({ type: 'rule', field: 'jointOrgIds', label: 'Sponsorregel: Alle Drinks gemeinsam', active: rule.mode === 'joint' });
+  for (const d of event.drinks || []) {
+    if ((d.sponsorOrgIds || []).includes(orgId)) refs.push({ type: 'drink', id: d.id, label: `Drink „${d.name || 'ohne Namen'}“`, active: rule.mode === 'perDrink' });
+  }
+  for (const o of event.offers || []) {
+    if (o.orgId === orgId) refs.push({ type: 'offer', id: o.id, label: `Angebot „${o.label || 'ohne Titel'}“`, active: true });
+  }
+  if (((event.settings && event.settings.intro && event.settings.intro.orgIds) || []).includes(orgId)) {
+    refs.push({ type: 'intro', label: 'Einstieg: vorgestellte Organisation', active: true });
+  }
+  return refs;
+}
+
+/**
+ * Ersetzt bzw. entfernt alle Verweise auf eine Organisation.
+ * replacementId = null entfernt den Verweis (Angebot wird dann ohne Organisation zurückgelassen und muss neu zugeordnet werden).
+ */
+function reassignOrganization(event, orgId, replacementId) {
+  const swap = (list) => {
+    const out = [];
+    for (const id of list || []) {
+      const next = id === orgId ? replacementId : id;
+      if (next && !out.includes(next)) out.push(next);
+    }
+    return out;
+  };
+  const rule = event.sponsorRule;
+  if (rule.singleOrgId === orgId) rule.singleOrgId = replacementId || null;
+  rule.jointOrgIds = swap(rule.jointOrgIds);
+  for (const d of event.drinks) d.sponsorOrgIds = swap(d.sponsorOrgIds);
+  for (const o of event.offers) if (o.orgId === orgId) o.orgId = replacementId || null;
+  if (event.settings.intro) event.settings.intro.orgIds = swap(event.settings.intro.orgIds);
+  return event;
+}
+
+// ---------------------------------------------------------------------------
+// Validierung
+
+function issue(path, message, severity = 'error') {
+  return { path, message, severity };
+}
+
+function validateSponsorRule(event) {
+  const issues = [];
+  const rule = event.sponsorRule || {};
+  const orgIds = new Set((event.organizations || []).map((o) => o.id));
+  const orgName = (id) => ((event.organizations || []).find((o) => o.id === id) || {}).name;
+  if (!SPONSOR_MODES.includes(rule.mode)) {
+    issues.push(issue('sponsorRule.mode', 'Es ist keine Sponsorregel gewählt. Bitte einen der drei Modi auswählen.'));
+    return issues;
+  }
+  if (rule.mode === 'single') {
+    if (!rule.singleOrgId) issues.push(issue('sponsorRule.singleOrgId', 'Modus „Alle Drinks von einer Organisation“: Es ist keine Organisation ausgewählt.'));
+    else if (!orgIds.has(rule.singleOrgId)) issues.push(issue('sponsorRule.singleOrgId', 'Die gewählte Sponsororganisation gehört nicht mehr zur Veranstaltung.'));
+  }
+  if (rule.mode === 'joint') {
+    const ids = rule.jointOrgIds || [];
+    const valid = [...new Set(ids)].filter((id) => orgIds.has(id));
+    if (ids.some((id) => !orgIds.has(id))) issues.push(issue('sponsorRule.jointOrgIds', 'Mindestens eine gewählte Sponsororganisation gehört nicht mehr zur Veranstaltung.'));
+    if (valid.length < 2) issues.push(issue('sponsorRule.jointOrgIds', 'Modus „Alle Drinks gemeinsam gesponsert“: Bitte mindestens zwei Organisationen auswählen.'));
+  }
+  if (rule.mode === 'perDrink') {
+    for (const d of event.drinks || []) {
+      if (d.status !== 'published') continue;
+      const ids = d.sponsorOrgIds || [];
+      const label = d.name ? `„${d.name}“` : 'ohne Namen';
+      if (ids.length === 0) issues.push(issue(`drinks.${d.id}.sponsorOrgIds`, `Drink ${label}: Es ist kein Sponsor zugeordnet.`));
+      const missing = ids.filter((id) => !orgIds.has(id));
+      if (missing.length) issues.push(issue(`drinks.${d.id}.sponsorOrgIds`, `Drink ${label}: Eine zugeordnete Organisation gehört nicht mehr zur Veranstaltung.`));
+    }
+  }
+  void orgName;
+  return issues;
+}
+
+function isHttpUrl(s) {
+  try {
+    const u = new URL(s);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function validateEvent(event) {
+  const issues = [];
+  if (!String(event.name || '').trim()) issues.push(issue('name', 'Die Veranstaltung braucht einen Namen.'));
+  const s = event.settings || {};
+  if (!/^[A-Z]{0,2}$/.test(s.orderPrefix || '')) issues.push(issue('settings.orderPrefix', 'Das Nummernpräfix darf höchstens zwei Großbuchstaben haben.'));
+  const orgs = event.organizations || [];
+  if (orgs.length === 0) issues.push(issue('organizations', 'Es ist noch keine Organisation angelegt.'));
+  orgs.forEach((o, i) => {
+    if (!String(o.name || '').trim()) issues.push(issue(`organizations.${o.id}.name`, `Organisation ${i + 1}: Der Anzeigename fehlt.`));
+    if (o.website && !isHttpUrl(o.website)) issues.push(issue(`organizations.${o.id}.website`, `Organisation „${o.name}“: Die Website ist keine gültige http(s)-Adresse.`));
+  });
+  issues.push(...validateSponsorRule(event));
+  const catIds = new Set((event.categories || []).map((c) => c.id));
+  const published = (event.drinks || []).filter((d) => d.status === 'published');
+  if (published.length === 0) issues.push(issue('drinks', 'Es ist noch kein Drink veröffentlicht.'));
+  for (const d of published) {
+    const label = d.name ? `„${d.name}“` : 'ohne Namen';
+    if (!String(d.name || '').trim()) issues.push(issue(`drinks.${d.id}.name`, 'Ein veröffentlichter Drink hat keinen Namen.'));
+    if (!String(d.shortDescription || '').trim()) issues.push(issue(`drinks.${d.id}.shortDescription`, `Drink ${label}: Die Kurzbeschreibung fehlt.`));
+    if (!(d.ingredients || []).filter((x) => String(x).trim()).length) issues.push(issue(`drinks.${d.id}.ingredients`, `Drink ${label}: Es sind keine Zutaten eingetragen.`));
+    if (!d.categoryId || !catIds.has(d.categoryId)) issues.push(issue(`drinks.${d.id}.categoryId`, `Drink ${label}: Keine gültige Kategorie gewählt.`));
+  }
+  const orgIdSet = new Set(orgs.map((o) => o.id));
+  for (const o of event.offers || []) {
+    if (!o.active) continue;
+    const label = o.label ? `„${o.label}“` : 'ohne Titel';
+    if (!String(o.label || '').trim()) issues.push(issue(`offers.${o.id}.label`, 'Ein aktives Angebot hat keinen Titel.'));
+    if (!isHttpUrl(o.url)) issues.push(issue(`offers.${o.id}.url`, `Angebot ${label}: Die Zieladresse fehlt oder ist keine http(s)-Adresse.`));
+    if (!o.orgId || !orgIdSet.has(o.orgId)) issues.push(issue(`offers.${o.id}.orgId`, `Angebot ${label}: Keine zuständige Organisation gewählt.`));
+  }
+  const intro = s.intro || {};
+  if (!INTRO_TYPES.includes(intro.type)) issues.push(issue('settings.intro.type', 'Unbekannte Art des Einstiegs.'));
+  if ((intro.type === 'image' || intro.type === 'video') && !intro.mediaUrl) issues.push(issue('settings.intro.mediaUrl', 'Für den Einstieg mit Bild oder Video fehlt die Mediendatei.'));
+  if (intro.type === 'video' && !String(intro.text || '').trim() && !intro.captionsUrl) {
+    issues.push(issue('settings.intro.text', 'Das Einstiegsvideo muss ohne Ton verständlich sein: Bitte Begleittext oder Untertiteldatei hinterlegen.'));
+  }
+  if (intro.type === 'text' && !String(intro.title || intro.text || '').trim() && !(intro.orgIds || []).length) {
+    issues.push(issue('settings.intro.text', 'Für den Text-Einstieg fehlt Titel, Text oder eine vorgestellte Organisation.'));
+  }
+  const external = [];
+  const checkMedia = (url, label) => { if (url && /^https?:\/\//.test(url)) external.push(label); };
+  checkMedia(intro.mediaUrl, 'Einstiegsmedium');
+  checkMedia(intro.posterUrl, 'Standbild des Einstiegs');
+  orgs.forEach((o) => checkMedia(o.logoUrl, `Logo von „${o.name}“`));
+  (event.drinks || []).forEach((d) => checkMedia(d.imageUrl, `Bild von „${d.name}“`));
+  if (external.length) issues.push(issue('media', `Extern geladene Medien funktionieren ohne Internet nicht: ${external.join(', ')}. Besser hochladen.`, 'warning'));
+  const texts = { ...DEFAULT_TEXTS, ...(s.texts || {}) };
+  for (const key of ['menuSponsorLine', 'confirmSponsorLine']) {
+    if (!String(texts[key]).includes('{sponsoren}')) issues.push(issue(`settings.texts.${key}`, `Der Sponsortext „${key}“ muss den Platzhalter {sponsoren} enthalten, damit der Sponsor genannt wird.`));
+  }
+  if (s.mobileOrdering && !s.guestAccess.localUrl && !s.guestAccess.publicUrl) {
+    issues.push(issue('settings.guestAccess', 'Handybestellung ist aktiv, aber es ist weder eine WLAN- noch eine öffentliche Adresse eingetragen.', 'warning'));
+  }
+  if (s.guestAccess && s.guestAccess.publicUrl && !/^https:\/\//.test(s.guestAccess.publicUrl)) {
+    issues.push(issue('settings.guestAccess.publicUrl', 'Der öffentliche Zugang muss eine https-Adresse sein.'));
+  }
+  const kr = Number(s.kioskResetSeconds);
+  if (!(kr >= 20 && kr <= 600)) issues.push(issue('settings.kioskResetSeconds', 'Der automatische Rücksprung muss zwischen 20 und 600 Sekunden liegen (genug Zeit zum Lesen und Scannen).'));
+  return issues;
+}
+
+function blockingIssues(issues) {
+  return issues.filter((i) => i.severity !== 'warning');
+}
+
+// ---------------------------------------------------------------------------
+// Bestellnummern
+
+function formatOrderNumber(prefix, seq) {
+  const n = String(seq).padStart(3, '0');
+  return prefix ? `${prefix}-${n}` : n;
+}
+
+// ---------------------------------------------------------------------------
+// Öffentliche Sicht für Gäste (ohne interne Rezepte)
+
+function publicEventView(event) {
+  const s = event.settings;
+  const sponsorsFor = (d) => resolveSponsors(event, d);
+  return {
+    id: event.id,
+    name: event.name,
+    status: event.status,
+    acceptingOrders: event.status !== 'closed' && s.acceptingOrders,
+    mobileOrdering: s.mobileOrdering,
+    kioskResetSeconds: s.kioskResetSeconds,
+    idleResetSeconds: s.idleResetSeconds,
+    hostLabel: s.hostLabel,
+    texts: { ...DEFAULT_TEXTS, ...s.texts },
+    intro: s.intro,
+    organizations: event.organizations.map((o) => ({ id: o.id, name: o.name, shortName: o.shortName, logoUrl: o.logoUrl, description: o.description, website: o.website })),
+    categories: event.categories,
+    drinks: event.drinks
+      .filter((d) => d.status === 'published')
+      .map((d) => {
+        const sp = sponsorsFor(d);
+        return {
+          id: d.id,
+          name: d.name,
+          categoryId: d.categoryId,
+          shortDescription: d.shortDescription,
+          ingredients: d.ingredients,
+          allergens: d.allergens,
+          alcoholFree: !!d.alcoholFree,
+          alcoholNote: d.alcoholNote,
+          imageUrl: d.imageUrl,
+          story: d.story,
+          soldOut: !!d.soldOut || d.stock === 0,
+          kind: d.kind || 'drink',
+          sponsors: sp.map((o) => ({ id: o.id, name: o.name, logoUrl: o.logoUrl })),
+          sponsorLine: sponsorLine(event, 'menuSponsorLine', d.name, sp.map((o) => o.name)),
+        };
+      }),
+    offers: event.offers
+      .filter((o) => o.active)
+      .map((o) => ({ id: o.id, label: o.label, description: o.description, url: o.url, orgId: o.orgId })),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Duplizieren für Folgeveranstaltung
+
+function duplicateEvent(event, newName) {
+  const copy = JSON.parse(JSON.stringify(event));
+  const map = new Map();
+  const remap = (old, prefix) => {
+    if (!map.has(old)) map.set(old, newId(prefix));
+    return map.get(old);
+  };
+  copy.id = newId('evt');
+  copy.name = newName || `${event.name} (Kopie)`;
+  copy.slug = slugify(copy.name);
+  copy.status = 'draft';
+  copy.createdAt = nowIso();
+  copy.updatedAt = copy.createdAt;
+  copy.openedAt = null;
+  copy.closedAt = null;
+  copy.duplicatedFrom = event.id;
+  copy.counters = { nextOrderSeq: 1 };
+  copy.settings.acceptingOrders = true;
+  copy.organizations.forEach((o) => { o.id = remap(o.id, 'org'); });
+  copy.categories.forEach((c) => { c.id = remap(c.id, 'cat'); });
+  const m = (id) => (id && map.has(id) ? map.get(id) : id);
+  copy.sponsorRule.singleOrgId = m(copy.sponsorRule.singleOrgId);
+  copy.sponsorRule.jointOrgIds = (copy.sponsorRule.jointOrgIds || []).map(m);
+  copy.drinks.forEach((d) => {
+    d.id = newId('drk');
+    d.categoryId = m(d.categoryId);
+    d.sponsorOrgIds = (d.sponsorOrgIds || []).map(m);
+    d.soldOut = false;
+  });
+  copy.offers.forEach((o) => { o.id = newId('off'); o.orgId = m(o.orgId); });
+  copy.settings.intro.orgIds = (copy.settings.intro.orgIds || []).map(m);
+  return copy;
+}
+
+// ---------------------------------------------------------------------------
+// Kennzahlen
+
+function median(nums) {
+  if (!nums.length) return null;
+  const s = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+function computeStats(event, orders, offerClicks) {
+  const real = orders.filter((o) => !o.test);
+  const byStatus = Object.fromEntries(ORDER_STATUSES.map((s) => [s, 0]));
+  const byDrink = new Map();
+  const bySponsor = new Map();
+  const byChannel = {};
+  const byHour = new Map();
+  const waitToReady = [];
+  const waitToPickup = [];
+  const named = { withName: 0, withoutName: 0 };
+  for (const o of real) {
+    byStatus[o.status] = (byStatus[o.status] || 0) + 1;
+    if (o.status === 'cancelled') continue;
+    for (const line of o.lines) {
+      const dk = line.itemId;
+      if (!byDrink.has(dk)) byDrink.set(dk, { drinkId: dk, name: line.name, kind: line.kind, count: 0, pickedUp: 0 });
+      const db = byDrink.get(dk);
+      db.count += line.quantity || 1;
+      if (o.status === 'picked_up') db.pickedUp += line.quantity || 1;
+      for (const sp of line.sponsors) {
+        if (!bySponsor.has(sp.orgId)) bySponsor.set(sp.orgId, { orgId: sp.orgId, name: sp.name, drinks: 0, sharedDrinks: 0 });
+        const b = bySponsor.get(sp.orgId);
+        b.drinks += line.quantity || 1;
+        if (line.sponsors.length > 1) b.sharedDrinks += line.quantity || 1;
+      }
+    }
+    byChannel[o.channel] = (byChannel[o.channel] || 0) + 1;
+    const hour = new Date(o.createdAt);
+    hour.setMinutes(0, 0, 0);
+    const hk = hour.toISOString();
+    byHour.set(hk, (byHour.get(hk) || 0) + 1);
+    if (o.readyAt) waitToReady.push((Date.parse(o.readyAt) - Date.parse(o.createdAt)) / 1000);
+    if (o.pickedUpAt && o.readyAt) waitToPickup.push((Date.parse(o.pickedUpAt) - Date.parse(o.readyAt)) / 1000);
+    if (o.callName) named.withName++; else named.withoutName++;
+  }
+  return {
+    totalOrders: real.length - byStatus.cancelled,
+    testOrders: orders.length - real.length,
+    byStatus,
+    byDrink: [...byDrink.values()].sort((a, b) => b.count - a.count),
+    bySponsor: [...bySponsor.values()].sort((a, b) => b.drinks - a.drinks),
+    byChannel,
+    byHour: [...byHour.entries()].sort().map(([hour, count]) => ({ hour, count })),
+    medianSecondsToReady: median(waitToReady),
+    medianSecondsReadyToPickup: median(waitToPickup),
+    named,
+    offerClicks: (event.offers || []).map((o) => ({ offerId: o.id, label: o.label, clicks: (offerClicks && offerClicks[o.id]) || 0 })),
+  };
+}
+
+module.exports = {
+  SPONSOR_MODES,
+  INTRO_TYPES,
+  DRINK_STATUSES,
+  ORDER_STATUSES,
+  ACTIVE_ORDER_STATUSES,
+  DEFAULT_TEXTS,
+  newId,
+  nowIso,
+  slugify,
+  emptyEvent,
+  emptyDrink,
+  emptyOrganization,
+  emptyOffer,
+  resolveSponsors,
+  joinNames,
+  fillTemplate,
+  sponsorLine,
+  sponsorSnapshot,
+  previewSponsorRule,
+  organizationReferences,
+  reassignOrganization,
+  validateSponsorRule,
+  validateEvent,
+  blockingIssues,
+  formatOrderNumber,
+  publicEventView,
+  duplicateEvent,
+  computeStats,
+  isHttpUrl,
+};

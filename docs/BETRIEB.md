@@ -1,0 +1,78 @@
+# Betriebshandbuch für den Messestand
+
+## Aufbau
+
+```
+                 Stand-WLAN / LAN (eigener Router)
+   ┌────────────┬─────────────┬─────────────┬──────────────┐
+ Laptop       Gäste-iPads   Bar-iPads     Monitor       Gästehandys (optional)
+ (Server)     /kiosk        /bar          /monitor      /m
+```
+
+* **Ein Laptop** führt den Server aus (`start.bat` bzw. `./start.sh`). Alle Daten liegen in `data/` auf diesem Laptop.
+* Der Laptop braucht im Stand-WLAN eine **feste IP-Adresse**. Am einfachsten reservierst du sie im Router (DHCP-Reservierung), damit sich die Adresse nicht ändert.
+* Energiesparmodus und automatische Updates auf dem Laptop für die Messetage ausschalten. Netzteil anschließen.
+* Windows fragt beim ersten Start, ob Node.js im Netzwerk erreichbar sein darf. Für **private Netzwerke** erlauben.
+
+## Geräte einrichten
+
+| Gerät | Adresse | Tipps |
+|---|---|---|
+| Gäste-iPad | `http://<laptop-ip>:8080/kiosk` | In Safari öffnen, „Teilen → Zum Home-Bildschirm“, dann von dort starten (Vollbild). Mit **Geführtem Zugriff** (Einstellungen → Bedienungshilfen) auf die App sperren. Automatische Sperre aus. |
+| Bar-/Ausgabe-iPad | `http://<laptop-ip>:8080/bar` | Einmal mit Team-PIN anmelden (bleibt 14 Tage). Oben einen Gerätenamen eintragen, z. B. „Bar links“. Ein iPad kann auf „Zubereitung“, ein anderes auf „Ausgabe“ stehen. |
+| Monitor | `http://<laptop-ip>:8080/monitor` | Browser im Vollbild (F11, oder einmal antippen bzw. klicken). Ruhezustand des Bildschirms aus. |
+| Administration | `http://<laptop-ip>:8080/admin` | Auf dem Laptop selbst oder einem Team-Gerät. |
+
+## Gästehandys per QR-Code
+
+In **Administration → Gästezugang & QR-Codes** die Handybestellung einschalten und mindestens eine Variante eintragen. Das **Stand-Poster** (`/poster`) druckt die passenden QR-Codes.
+
+### Variante A: lokales Gäste-WLAN
+
+* Gäste verbinden sich mit dem Stand-WLAN (der WLAN-QR-Code auf dem Poster hilft) und scannen danach den Bestell-QR-Code `http://<laptop-ip>:8080/m`.
+* Kein Internet nötig. Die Gäste teilen sich das Netz mit den Stand-Geräten. Ideal ist ein eigenes Gäste-WLAN mit **Client-Isolation**, das aber den Laptop erreichen darf. Sonst nutzen Gäste dasselbe WLAN wie die iPads. Bar und Admin sind trotzdem durch die Team-PIN geschützt.
+* Viele Handys verlassen ein WLAN ohne Internet automatisch. Den Gästen hilft der Hinweis „Mobile Daten ausschalten bzw. WLAN beibehalten“, oder ihr nutzt Variante B.
+
+### Variante B: öffentlicher HTTPS-Zugang (Mobilfunk/Internet)
+
+Separat einzurichten. Es braucht eine Internetverbindung am Laptop und einen Tunnel oder Reverse-Proxy mit HTTPS, der auf `http://localhost:8080` zeigt. Beispiele:
+
+* **Cloudflare Tunnel** (`cloudflared tunnel --url http://localhost:8080` für einen schnellen Test, für den Einsatz ein benannter Tunnel mit eigener Domain)
+* ein Reverse-Proxy (Caddy, nginx) auf einem Server, der per VPN den Laptop erreicht
+
+Dann in der Administration die **öffentliche Adresse** eintragen, z. B. `https://drinks.example.org/m`. Wichtig:
+
+* Über diesen Hostnamen liefert der Server **nur Gästeseiten**. `/bar`, `/admin`, `/login` und alle Team-Schnittstellen sind dort gesperrt bzw. werden auf `/m` umgeleitet. Weitere öffentliche Hostnamen lassen sich mit `PUBLIC_HOSTS=host1,host2` angeben.
+* Der Tunnel muss den ursprünglichen Host als `Host` oder `X-Forwarded-Host` weitergeben (Cloudflare macht das automatisch).
+* Schutz gegen Missbrauch: pro Handy höchstens eine offene Bestellung (einstellbar) und höchstens 20 Handybestellungen je IP in 10 Minuten. Bei Bedarf schaltet die Bar die Handybestellung unter „Verfügbarkeit“ sofort ab.
+
+Die **Stand-iPads bleiben immer der lokale Bestellweg**, auch wenn Internet oder Tunnel ausfallen.
+
+## Während der Messe
+
+* **Annahmepause**: Schalter „Annahme offen“ oben in der Bar. Gäste sehen den Pausentext, der Monitor zeigt ihn ebenfalls. Thekenbestellungen gehen weiter.
+* **Ausverkauft**: Bar → „Verfügbarkeit“. Wirkt sofort auf allen Gäste-Geräten, ohne neues Veröffentlichen. Optional einen Bestand eintragen; bei 0 ist der Drink automatisch ausverkauft.
+* **Thekenbestellung** (+ oben in der Bar): für Gäste ohne Gerät oder wenn ein Gäste-iPad ausfällt. Ergibt eine normale Nummer mit Sponsortext.
+* **Storno** und **Rückgängig**: Jede Karte hat „Stornieren“ (mit Rückfrage). „Doch nicht ausgegeben“ und „Storno zurücknehmen“ stehen im Verlauf.
+* **Zwei Geräte gleichzeitig**: Wenn ein anderes Gerät die Bestellung inzwischen geändert hat, erscheint ein Hinweis und die Ansicht lädt neu. Nichts wird doppelt verbucht.
+
+## Netzprobleme: was passiert und was tun
+
+| Situation | Was die App macht | Was das Team tut |
+|---|---|---|
+| WLAN fällt genau beim Absenden aus | Das iPad zeigt „Verbindung unterbrochen. Wir prüfen, ob deine Bestellung angekommen ist.“ und wiederholt mit **demselben Bestellschlüssel**. Der Server liefert eine bereits angenommene Bestellung unverändert zurück, es entsteht keine Doppelbestellung. Der automatische Rücksprung ist in diesem Zustand gesperrt. | Abwarten. Bricht der Gast ab, steht die Bestellung, falls angekommen, trotzdem an der Bar. |
+| Bar-iPad verliert kurz die Verbindung | Roter Hinweis „Keine Verbindung“, die Ansicht hält den letzten Stand und lädt nach Wiederverbindung automatisch neu. | Weiterarbeiten, sobald „Verbunden“ erscheint. |
+| Monitor verliert die Verbindung | Kleiner Hinweis „Verbindung unterbrochen · letzter Stand“, automatischer Neuaufbau. | Nichts. |
+| Laptop/Server stürzt ab oder wird neu gestartet | Jede Bestellung ist vor der Bestätigung dauerhaft gespeichert (`data/db.json`). Nach dem Neustart geht es mit denselben Daten und Nummern weiter. | `start.bat` erneut starten. Geräte verbinden sich selbst wieder. |
+| Router/WLAN fällt komplett aus | Keine Bestellung über Geräte möglich. | **Papierbetrieb**: Bestellungen auf Zetteln mit Nummern **P-01, P-02 …** notieren und dabei den Sponsor nennen. Nach der Störung optional als Thekenbestellung nachtragen, damit die Auswertung stimmt. |
+| Internet weg (Variante B) | Handybestellung über Mobilfunk geht nicht, alles andere läuft lokal weiter. | Gäste an die iPads verweisen; in der Bar ggf. Handybestellung ausschalten. |
+
+## Sicherung und Umzug
+
+* Alle 5 Minuten (bei Änderungen) entsteht eine Kopie in `data/backups/` (die letzten 60 bleiben).
+* **Auswertung & Export**: Bestellungen als CSV (Excel-tauglich, Semikolon) und die Veranstaltung als JSON.
+* Umzug auf einen anderen Rechner: entweder den ganzen Ordner `data/` kopieren (mit Bestellungen) oder die JSON-Exportdatei unter „Veranstaltungen → Exportdatei importieren“ einlesen (ohne Bestellungen, als neuer Entwurf).
+
+## Medien
+
+Logos, Drinkbilder und Einstiegsvideos am besten in der Administration **hochladen**. Sie liegen dann in `data/media/` und kommen ohne Internet vom Laptop. Externe Adressen funktionieren nur mit Internet; die Prüfung vor dem Öffnen weist darauf hin. Videos als MP4 (H.264) einbinden, stumm verständlich (Begleittext oder WebVTT-Untertitel). Blockiert ein Browser die automatische Wiedergabe, erscheint das Standbild mit Startknopf; die Schaltfläche „Zur Getränkekarte“ bleibt immer sichtbar.

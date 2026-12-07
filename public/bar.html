@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Bar & Ausgabe</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="bar">
+  <header class="bar-top">
+    <h1 id="evName">Bar</h1>
+    <nav class="tabs" id="tabs" aria-label="Ansicht">
+      <button data-tab="prep" aria-pressed="true">Zubereitung <span class="count" id="cPrep">0</span></button>
+      <button data-tab="pickup" aria-pressed="false">Ausgabe <span class="count" id="cPickup">0</span></button>
+      <button data-tab="all" aria-pressed="false">Alle offenen</button>
+      <button data-tab="avail" aria-pressed="false">Verfügbarkeit</button>
+      <button data-tab="history" aria-pressed="false">Verlauf</button>
+    </nav>
+    <span class="spacer"></span>
+    <label class="switch small" title="Neue Bestellungen annehmen"><input type="checkbox" id="accepting"> Annahme offen</label>
+    <button class="btn btn-sm" id="manualBtn">+ Thekenbestellung</button>
+    <input id="station" class="btn btn-sm" style="width:9rem;text-align:left" placeholder="Gerätename" aria-label="Name dieses Geräts">
+    <span id="conn" class="conn conn-ok">Verbunden</span>
+  </header>
+  <div id="banner"></div>
+  <main class="bar-main" id="main"></main>
+  <div id="modal"></div>
+  <script src="/js/common.js"></script>
+  <script src="/js/bar.js"></script>
+</body>
+</html>

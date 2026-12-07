@@ -1,0 +1,768 @@
+'use strict';
+// Administration: Veranstaltungen einrichten, testen, öffnen, betreiben, auswerten, duplizieren.
+
+(() => {
+  const { html, raw, api, esc } = CB;
+  const main = document.getElementById('main');
+  const nav = document.getElementById('nav');
+  const savebar = document.getElementById('savebar');
+
+  const MODES = [
+    { id: 'single', title: 'Alle Drinks von einer Organisation', help: 'Genau eine Organisation gibt jeden Drink aus.' },
+    { id: 'joint', title: 'Alle Drinks gemeinsam gesponsert', help: 'Mindestens zwei Organisationen, in der gewünschten Anzeigereihenfolge.' },
+    { id: 'perDrink', title: 'Sponsoren pro Drink festlegen', help: 'Jeder Drink bekommt eine oder mehrere Organisationen.' },
+  ];
+  const SECTIONS = [
+    { id: 'overview', label: 'Übersicht & Öffnen' },
+    { id: 'basics', label: 'Grunddaten & Einstieg' },
+    { id: 'orgs', label: '1. Organisationen' },
+    { id: 'sponsor', label: '2. Sponsorregel' },
+    { id: 'drinks', label: 'Drinks & Kategorien' },
+    { id: 'offers', label: 'Anschlussangebote' },
+    { id: 'access', label: 'Gästezugang & QR-Codes' },
+    { id: 'texts', label: 'Texte' },
+    { id: 'stats', label: 'Auswertung & Export' },
+  ];
+
+  const state = {
+    events: [],
+    activeEventId: null,
+    saved: null, // Server-Stand der gewählten Veranstaltung
+    draft: null, // lokale Bearbeitung
+    dirty: false,
+    section: 'events',
+    selectedId: localStorage.getItem('cb.admin.event') || null,
+    openDrink: null,
+    orgRemoval: null,
+    sponsorPreview: null,
+    stats: null,
+    network: null,
+    lastIssues: null,
+    previewOrientation: 'landscape',
+  };
+
+  const clone = (x) => JSON.parse(JSON.stringify(x));
+  const orgName = (id) => ((state.draft.organizations.find((o) => o.id === id) || {}).name || '(entfernte Organisation)');
+
+  // -------------------------------------------------------------------------
+  // Pfad-Bindung: data-bind="settings.intro.title" oder "drinks.#drk_x.name"
+
+  function walk(obj, path, create) {
+    const parts = path.split('.');
+    let cur = obj;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const p = parts[i];
+      if (p.startsWith('#')) cur = cur.find((x) => x.id === p.slice(1));
+      else { if (cur[p] == null && create) cur[p] = {}; cur = cur[p]; }
+      if (cur == null) return [null, null];
+    }
+    return [cur, parts[parts.length - 1]];
+  }
+  function getPath(obj, path) { const [o, k] = walk(obj, path); return o ? o[k] : undefined; }
+  function setPath(obj, path, value) { const [o, k] = walk(obj, path, true); if (o) o[k] = value; }
+
+  function readInput(el) {
+    const t = el.dataset.type || el.type;
+    if (t === 'checkbox') return el.checked;
+    if (t === 'number') return el.value === '' ? null : Number(el.value);
+    if (t === 'lines') return el.value.split(/\n|,/).map((s) => s.trim()).filter(Boolean);
+    if (t === 'nullable') return el.value || null;
+    return el.value;
+  }
+
+  function markDirty() {
+    state.dirty = true;
+    savebar.classList.remove('hidden');
+  }
+
+  // -------------------------------------------------------------------------
+  // Laden & Speichern
+
+  async function loadEvents() {
+    const data = await api('/api/admin/events');
+    state.events = data.events;
+    state.activeEventId = data.activeEventId;
+    if (state.selectedId && !state.events.some((e) => e.id === state.selectedId)) state.selectedId = null;
+    if (!state.selectedId) state.selectedId = data.activeEventId || (state.events[0] && state.events[0].id) || null;
+  }
+
+  async function loadEvent(id) {
+    if (!id) { state.saved = null; state.draft = null; return; }
+    const { event } = await api(`/api/admin/events/${id}`);
+    state.saved = event;
+    state.draft = clone(event);
+    state.dirty = false;
+    state.sponsorPreview = null;
+    state.orgRemoval = null;
+    savebar.classList.add('hidden');
+    localStorage.setItem('cb.admin.event', id);
+  }
+
+  async function save() {
+    const d = state.draft;
+    try {
+      const { event } = await api(`/api/admin/events/${d.id}`, {
+        method: 'PUT',
+        body: { rev: state.saved.rev, name: d.name, settings: d.settings, organizations: d.organizations, sponsorRule: d.sponsorRule, categories: d.categories, drinks: d.drinks, offers: d.offers },
+      });
+      state.saved = event;
+      state.draft = clone(event);
+      state.dirty = false;
+      state.sponsorPreview = null;
+      savebar.classList.add('hidden');
+      CB.toast('Gespeichert.', 'ok');
+      await loadEvents();
+      render();
+    } catch (err) {
+      if (err.data && err.data.issues) { state.lastIssues = err.data.issues; state.section = 'overview'; render(); }
+      if (err.data && err.data.blocked) { CB.toast(`${err.message} (${err.data.blocked.map((b) => b.name).join(', ')})`, 'error', 7000); return; }
+      CB.toast(err.message, 'error', 7000);
+    }
+  }
+
+  document.getElementById('save').addEventListener('click', save);
+  document.getElementById('discard').addEventListener('click', () => { state.draft = clone(state.saved); state.dirty = false; state.sponsorPreview = null; state.orgRemoval = null; savebar.classList.add('hidden'); render(); });
+  document.getElementById('logout').addEventListener('click', async () => { await api('/api/logout', { method: 'POST' }); location.href = '/login?next=/admin'; });
+  window.addEventListener('beforeunload', (e) => { if (state.dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+  // -------------------------------------------------------------------------
+  // Navigation
+
+  function renderNav() {
+    const d = state.draft;
+    nav.innerHTML = String(html`
+      <button data-section="events" aria-current="${state.section === 'events'}">Veranstaltungen</button>
+      ${d ? html`<div class="navsep">${d.name}</div>${SECTIONS.map((s) => html`<button data-section="${s.id}" aria-current="${state.section === s.id}">${s.label}</button>`)}` : ''}
+      <div class="navsep">System</div>
+      <button data-section="system" aria-current="${state.section === 'system'}">Team-PIN & Netzwerk</button>`);
+    document.getElementById('evTitle').textContent = d ? `${d.name} · ${statusText(d.status)}${state.saved.isActive ? ' · aktiv' : ''}` : '';
+  }
+  nav.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-section]');
+    if (!b) return;
+    state.section = b.dataset.section;
+    if (state.section === 'stats') await loadStats();
+    if (state.section === 'access' || state.section === 'system') await loadNetwork();
+    render();
+    window.scrollTo(0, 0);
+  });
+
+  function statusText(s) { return { draft: 'Entwurf', open: 'geöffnet', closed: 'beendet' }[s] || s; }
+
+  // -------------------------------------------------------------------------
+  // Bausteine
+
+  const f = (label, input, help = '', wide = false) => html`<label class="f ${wide ? 'wide' : ''}"><span>${label}</span>${input}${help ? html`<small>${help}</small>` : ''}</label>`;
+  const text = (path, attrs = '') => html`<input type="text" data-bind="${path}" value="${getPath(state.draft, path) || ''}" ${raw(attrs)}>`;
+  const url = (path, attrs = '') => html`<input type="url" data-bind="${path}" value="${getPath(state.draft, path) || ''}" placeholder="https://…" ${raw(attrs)}>`;
+  const num = (path, attrs = '') => html`<input type="number" data-bind="${path}" data-type="number" value="${getPath(state.draft, path) == null ? '' : getPath(state.draft, path)}" ${raw(attrs)}>`;
+  const area = (path, attrs = '') => html`<textarea data-bind="${path}" ${raw(attrs)}>${getPath(state.draft, path) || ''}</textarea>`;
+  const check = (path, label, attrs = '') => html`<label class="check"><input type="checkbox" data-bind="${path}" ${getPath(state.draft, path) ? 'checked' : ''} ${raw(attrs)}> ${label}</label>`;
+  const select = (path, options, { empty = '', rerender = false } = {}) => {
+    const v = getPath(state.draft, path);
+    return html`<select data-bind="${path}" data-type="nullable" ${rerender ? raw('data-rerender') : ''}>${empty !== false ? html`<option value="">${empty || '– bitte wählen –'}</option>` : ''}${options.map((o) => html`<option value="${o.value}" ${o.value === v ? 'selected' : ''}>${o.label}</option>`)}</select>`;
+  };
+  const media = (path, accept) => {
+    const v = getPath(state.draft, path) || '';
+    return html`<div class="row">${v && /\.(png|jpe?g|webp|gif|svg)$/i.test(v) ? html`<img class="thumb" src="${v}" alt="">` : ''}
+      <input type="text" data-bind="${path}" value="${v}" placeholder="/media/… oder https://…" style="flex:1;min-width:12rem;padding:.55rem .7rem;border:1px solid #cfd6cf;border-radius:10px">
+      <label class="btn btn-sm">Hochladen<input type="file" accept="${accept}" data-upload="${path}" class="hidden"></label>
+      ${v ? html`<button class="btn btn-sm btn-ghost" data-clear="${path}">Entfernen</button>` : ''}</div>`;
+  };
+  const issuesList = (issues) => (issues.length
+    ? html`<ul class="issues">${issues.map((i) => html`<li class="${i.severity === 'warning' ? 'warning' : ''}">${i.severity === 'warning' ? 'Hinweis: ' : ''}${i.message}</li>`)}</ul>`
+    : html`<ul class="issues"><li class="ok">Alles vollständig. Die Veranstaltung kann geöffnet werden.</li></ul>`);
+  const orgOptions = () => state.draft.organizations.map((o) => ({ value: o.id, label: o.name || '(ohne Namen)' }));
+
+  // Einheitliche Sponsorauflösung im Editor (spiegelt server/domain.js resolveSponsors)
+  function effectiveSponsorIds(ev, drink) {
+    const r = ev.sponsorRule || {};
+    const ids = r.mode === 'single' ? (r.singleOrgId ? [r.singleOrgId] : []) : r.mode === 'joint' ? r.jointOrgIds || [] : r.mode === 'perDrink' ? drink.sponsorOrgIds || [] : [];
+    return [...new Set(ids)].filter((id) => ev.organizations.some((o) => o.id === id));
+  }
+
+  // -------------------------------------------------------------------------
+  // Bereiche
+
+  function viewEvents() {
+    return html`<h2>Veranstaltungen</h2>
+      <section class="card stack">
+        <form id="newEvent" class="row"><input type="text" name="name" placeholder="Name der neuen Veranstaltung" required style="flex:1;padding:.55rem .7rem;border:1px solid #cfd6cf;border-radius:10px"><button class="btn btn-primary">Neue Veranstaltung anlegen</button></form>
+        <div class="row small"><label class="btn btn-sm">Exportdatei importieren<input type="file" accept="application/json,.json" id="importFile" class="hidden"></label><span class="muted">Übernimmt eine Veranstaltung von einem anderen Rechner (ohne Bestellungen).</span></div>
+      </section>
+      <section>
+        <table class="t"><thead><tr><th>Name</th><th>Status</th><th>Bestellungen</th><th>Geändert</th><th></th></tr></thead><tbody>
+        ${state.events.map((e) => html`<tr>
+          <td><strong>${e.name}</strong>${e.isActive ? html` <span class="pill">aktiv auf den Geräten</span>` : ''}</td>
+          <td>${statusText(e.status)}</td><td>${e.orderCount}</td><td class="small">${new Date(e.updatedAt).toLocaleString('de-DE')}</td>
+          <td><div class="row">
+            <button class="btn btn-sm ${e.id === state.selectedId ? 'btn-primary' : ''}" data-select="${e.id}">Bearbeiten</button>
+            ${!e.isActive ? html`<button class="btn btn-sm" data-activate="${e.id}">Auf Geräten aktivieren</button>` : ''}
+            <button class="btn btn-sm" data-duplicate="${e.id}">Duplizieren</button>
+            ${e.status !== 'open' ? html`<button class="btn btn-sm btn-ghost" data-delete="${e.id}">Löschen</button>` : ''}
+          </div></td></tr>`)}
+        </tbody></table>
+        ${state.events.length === 0 ? html`<p class="empty">Noch keine Veranstaltung. Lege oben die erste an.</p>` : ''}
+        <p class="small muted">Gäste-iPads, Bar und Monitor zeigen immer die „aktive“ Veranstaltung. „Duplizieren“ übernimmt Organisationen, Drinks, Sponsorregel, Angebote und Texte ohne Bestellungen für eine Folgeveranstaltung.</p>
+      </section>`;
+  }
+
+  function viewOverview() {
+    const s = state.saved;
+    const issues = state.lastIssues || s.issues;
+    state.lastIssues = null;
+    const blocking = issues.filter((i) => i.severity !== 'warning');
+    return html`<h2>Übersicht & Öffnen</h2>
+      <section class="card stack">
+        <div class="row"><span class="pill ${s.status === 'open' ? '' : 'pill-warn'}">${statusText(s.status)}</span>${s.isActive ? html`<span class="pill">aktiv auf den Geräten</span>` : html`<button class="btn btn-sm" data-activate="${s.id}">Auf Geräten aktivieren</button>`}
+          <span class="muted small">${s.orderCount} Bestellungen · ${s.testOrderCount} Testbestellungen</span></div>
+        ${state.dirty ? html`<p class="banner banner-warn">Es gibt ungespeicherte Änderungen. Die Prüfung bezieht sich auf den gespeicherten Stand.</p>` : ''}
+        <h3>Prüfung vor dem Öffnen</h3>
+        ${issuesList(issues)}
+      </section>
+      <section class="card stack">
+        <h3>Ablauf</h3>
+        <ol class="stack" style="padding-left:1.2rem">
+          <li><strong>Einrichten:</strong> Organisationen, Sponsorregel, Drinks und Angebote pflegen.</li>
+          <li><strong>Testen:</strong> Im Entwurf kannst du über die Vorschau Testbestellungen (T-Nummern) aufgeben und an der Bar durchspielen.
+            <div class="row" style="margin-top:.5rem"><a class="btn btn-sm" href="/kiosk?eventId=${s.id}" target="_blank">Gäste-Vorschau öffnen</a><a class="btn btn-sm" href="/bar" target="_blank">Bar öffnen</a><a class="btn btn-sm" href="/monitor" target="_blank">Monitor öffnen</a>
+            ${s.testOrderCount ? html`<button class="btn btn-sm btn-ghost" data-act="delete-tests">${s.testOrderCount} Testbestellungen löschen</button>` : ''}</div>
+            ${!s.isActive ? html`<p class="small muted">Bar und Monitor zeigen Testbestellungen nur, wenn diese Veranstaltung aktiv ist.</p>` : ''}</li>
+          <li><strong>Öffnen:</strong> Der Server prüft alles. Testbestellungen werden dabei gelöscht, die Nummern beginnen bei ${s.settings.orderPrefix ? `${s.settings.orderPrefix}-001` : '001'}.</li>
+        </ol>
+        <div class="row">
+          ${s.status !== 'open' ? html`<button class="btn btn-primary btn-lg" data-act="open" ${blocking.length || state.dirty ? 'disabled' : ''}>Veranstaltung öffnen</button>` : ''}
+          ${s.status === 'open' ? html`<button class="btn btn-danger" data-act="close">Veranstaltung beenden</button>` : ''}
+          ${s.status === 'closed' ? html`<button class="btn" data-act="reopen-draft">Zurück in den Entwurf</button>` : ''}
+          <button class="btn" data-duplicate="${s.id}">Für Folgeveranstaltung duplizieren</button>
+        </div>
+        ${s.status === 'open' ? html`<p class="small muted">Während der Veranstaltung werden Änderungen sofort live übernommen, aber nur gespeichert, wenn sie gültig bleiben. Bereits angenommene Bestellungen behalten ihren Sponsor.</p>` : ''}
+      </section>`;
+  }
+
+  function viewBasics() {
+    const d = state.draft;
+    const intro = d.settings.intro;
+    const w = state.previewOrientation === 'landscape' ? 1024 : 768;
+    const h = state.previewOrientation === 'landscape' ? 768 : 1024;
+    const scale = 0.55;
+    return html`<h2>Grunddaten & Einstieg</h2>
+      <section class="card"><div class="form-grid">
+        ${f('Name der Veranstaltung', text('name'))}
+        ${f('Gastgeberzeile (Monitor, Poster)', text('settings.hostLabel'), 'z. B. „verdigado eG & netzbegrünung e.V.“ – ersetzt nicht den Sponsor am Drink.')}
+        ${f('Präfix der Bestellnummer', text('settings.orderPrefix', 'maxlength="2"'), 'Ergibt z. B. A-042. Leer lassen für 042.')}
+        ${f('Automatischer Rücksprung nach Bestätigung (Sekunden)', num('settings.kioskResetSeconds', 'min="20" max="600"'), 'Lang genug zum Lesen der Nummer und Scannen eines QR-Codes.')}
+        ${f('Rücksprung bei Inaktivität auf der Karte (Sekunden)', num('settings.idleResetSeconds', 'min="30" max="900"'))}
+      </div></section>
+      <section class="card stack">
+        <h3>Einstieg vor der Getränkekarte</h3>
+        <div class="form-grid">
+          ${f('Art des Einstiegs', select('settings.intro.type', [{ value: 'none', label: 'Direkt zur Getränkekarte' }, { value: 'text', label: 'Kurzer Text / Organisationskarte' }, { value: 'image', label: 'Bild mit Text' }, { value: 'video', label: 'Video (stumm, mit Text/Untertiteln)' }], { empty: false, rerender: true }))}
+          ${intro.type !== 'none' ? f('Überschrift', text('settings.intro.title')) : ''}
+          ${intro.type !== 'none' ? f(intro.type === 'video' ? 'Begleittext (sichtbar unter dem Video, Pflicht ohne Untertitel)' : 'Text', area('settings.intro.text'), '', true) : ''}
+          ${intro.type === 'image' || intro.type === 'video' ? f(intro.type === 'video' ? 'Videodatei (MP4/WebM)' : 'Bild', media('settings.intro.mediaUrl', intro.type === 'video' ? 'video/mp4,video/webm' : 'image/*'), 'Am besten hochladen, dann kommt es vom lokalen Server.', true) : ''}
+          ${intro.type === 'video' ? f('Standbild (wird gezeigt, wenn der Browser Autoplay blockiert)', media('settings.intro.posterUrl', 'image/*'), '', true) : ''}
+          ${intro.type === 'video' ? f('Untertitel (WebVTT, optional)', media('settings.intro.captionsUrl', '.vtt,text/vtt'), '', true) : ''}
+        </div>
+        ${intro.type !== 'none' ? html`<div><strong>Vorgestellte Organisationen</strong> <span class="small muted">(unabhängig vom Sponsoring der Drinks)</span>
+          <div class="org-chips" style="margin-top:.4rem">${d.organizations.map((o) => html`<label class="org-chip"><input type="checkbox" data-introorg="${o.id}" ${(intro.orgIds || []).includes(o.id) ? 'checked' : ''}> ${o.name || '(ohne Namen)'}</label>`)}</div></div>` : ''}
+      </section>
+      <section class="card stack">
+        <div class="row"><h3 style="margin:0">Vorschau im Format des Gäste-iPads</h3><span class="spacer"></span>
+          <button class="btn btn-sm" data-orient="landscape" ${state.previewOrientation === 'landscape' ? 'disabled' : ''}>Quer</button>
+          <button class="btn btn-sm" data-orient="portrait" ${state.previewOrientation === 'portrait' ? 'disabled' : ''}>Hoch</button>
+          <a class="btn btn-sm" href="/kiosk?eventId=${d.id}" target="_blank">In neuem Fenster</a></div>
+        <p class="small muted">Zeigt den gespeicherten Stand. Bestellungen aus der Vorschau sind Testbestellungen.</p>
+        <div style="width:${w * scale + 28}px;height:${h * scale + 28}px" class="ipad-frame"><iframe title="iPad-Vorschau" src="/kiosk?eventId=${d.id}" style="width:${w}px;height:${h}px;transform:scale(${scale});transform-origin:0 0"></iframe></div>
+      </section>`;
+  }
+
+  function viewOrgs() {
+    const d = state.draft;
+    const rem = state.orgRemoval;
+    return html`<h2>Schritt 1: Organisationen</h2>
+      <p class="muted">Hier stehen alle Organisationen dieser Veranstaltung: Sponsoren und Organisationen mit Anschlussangebot. Wer welchen Drink ausgibt, legst du in Schritt 2 fest.</p>
+      ${d.organizations.map((o, i) => html`<div class="list-item">
+        <div class="list-head">${o.logoUrl ? html`<img class="thumb" src="${o.logoUrl}" alt="">` : ''}<h3>${o.name || `Organisation ${i + 1}`}</h3><span class="spacer"></span>
+          <button class="btn btn-sm" data-orgmove="${o.id}" data-dir="-1" ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button class="btn btn-sm" data-orgmove="${o.id}" data-dir="1" ${i === d.organizations.length - 1 ? 'disabled' : ''}>↓</button>
+          <button class="btn btn-sm btn-ghost" data-orgremove="${o.id}">Entfernen</button></div>
+        ${rem && rem.orgId === o.id ? orgRemovalPanel(o) : ''}
+        <div class="form-grid" style="margin-top:.75rem">
+          ${f('Anzeigename (Pflicht)', text(`organizations.#${o.id}.name`, 'required'), 'So erscheint die Organisation beim Drink, z. B. „verdigado eG“.')}
+          ${f('Kurzname (optional)', text(`organizations.#${o.id}.shortName`))}
+          ${f('Website', url(`organizations.#${o.id}.website`))}
+          ${f('Logo', media(`organizations.#${o.id}.logoUrl`, 'image/*'), 'Ergänzt den Namen, ersetzt ihn aber nicht.', true)}
+          ${f('Kurzvorstellung', area(`organizations.#${o.id}.description`), '', true)}
+        </div></div>`)}
+      <p style="margin-top:1rem"><button class="btn btn-primary" data-act="add-org">+ Organisation hinzufügen</button></p>`;
+  }
+
+  function orgReferences(ev, orgId) {
+    const refs = [];
+    const r = ev.sponsorRule;
+    if (r.singleOrgId === orgId) refs.push(`Sponsorregel „Alle Drinks von einer Organisation“${r.mode === 'single' ? ' (aktiv)' : ' (gespeicherte frühere Auswahl)'}`);
+    if ((r.jointOrgIds || []).includes(orgId)) refs.push(`Sponsorregel „Alle Drinks gemeinsam“${r.mode === 'joint' ? ' (aktiv)' : ' (gespeicherte frühere Auswahl)'}`);
+    ev.drinks.forEach((dr) => { if ((dr.sponsorOrgIds || []).includes(orgId)) refs.push(`Drink „${dr.name || 'ohne Namen'}“${r.mode === 'perDrink' ? '' : ' (Zuordnung pro Drink, derzeit nicht aktiv)'}`); });
+    ev.offers.forEach((of) => { if (of.orgId === orgId) refs.push(`Angebot „${of.label || 'ohne Titel'}“`); });
+    if ((ev.settings.intro.orgIds || []).includes(orgId)) refs.push('Einstieg: vorgestellte Organisation');
+    return refs;
+  }
+
+  function orgRemovalPanel(o) {
+    const refs = orgReferences(state.draft, o.id);
+    const others = state.draft.organizations.filter((x) => x.id !== o.id);
+    return html`<div class="banner banner-warn stack" style="margin-top:.75rem">
+      <div>„${o.name}“ wird noch verwendet:</div>
+      <ul style="margin:0;padding-left:1.2rem;font-weight:400">${refs.map((r) => html`<li>${r}</li>`)}</ul>
+      <div class="row" style="font-weight:400">
+        ${others.length ? html`<label>Verweise umstellen auf <select id="orgReplacement">${others.map((x) => html`<option value="${x.id}">${x.name}</option>`)}</select></label><button class="btn btn-sm" data-orgreassign="${o.id}">Umstellen und entfernen</button>` : ''}
+        <button class="btn btn-sm" data-orgstrip="${o.id}">Verweise löschen und entfernen</button>
+        <button class="btn btn-sm btn-ghost" data-act="cancel-orgremove">Abbrechen</button>
+      </div>
+      <div class="small" style="font-weight:400">Nach „Verweise löschen“ fehlen ggf. Sponsoren oder Angebotszuständigkeiten. Die Prüfung vor dem Öffnen zeigt dann genau, was noch fehlt.</div>
+    </div>`;
+  }
+
+  function viewSponsor() {
+    const d = state.draft;
+    const r = d.sponsorRule;
+    const s = state.saved;
+    const changed = JSON.stringify(r) !== JSON.stringify(s.sponsorRule) || JSON.stringify(d.drinks.map((x) => x.sponsorOrgIds)) !== JSON.stringify(s.drinks.map((x) => x.sponsorOrgIds));
+    let body = '';
+    if (r.mode === 'single') {
+      body = html`${f('Organisation, die alle Drinks ausgibt', select('sponsorRule.singleOrgId', orgOptions(), { rerender: true }))}`;
+    } else if (r.mode === 'joint') {
+      const chosen = r.jointOrgIds || [];
+      const rest = d.organizations.filter((o) => !chosen.includes(o.id));
+      body = html`<div class="stack"><strong>Gemeinsame Sponsorengruppe in Anzeigereihenfolge</strong>
+        <div class="order-list">${chosen.map((id, i) => html`<div class="ol"><span>${i + 1}.</span><strong>${orgName(id)}</strong><span class="spacer"></span>
+          <button class="btn btn-sm" data-jmove="${id}" data-dir="-1" ${i === 0 ? 'disabled' : ''}>↑</button><button class="btn btn-sm" data-jmove="${id}" data-dir="1" ${i === chosen.length - 1 ? 'disabled' : ''}>↓</button><button class="btn btn-sm btn-ghost" data-jremove="${id}">Entfernen</button></div>`)}</div>
+        ${chosen.length < 2 ? html`<p class="banner banner-warn">Bitte mindestens zwei Organisationen auswählen.</p>` : ''}
+        ${rest.length ? html`<div class="row">${rest.map((o) => html`<button class="btn btn-sm" data-jadd="${o.id}">+ ${o.name || '(ohne Namen)'}</button>`)}</div>` : ''}</div>`;
+    } else if (r.mode === 'perDrink') {
+      body = html`<table class="t"><thead><tr><th>Drink</th><th>Status</th><th>Sponsoren (Reihenfolge = Anzeigereihenfolge)</th></tr></thead><tbody>
+        ${d.drinks.map((dr) => html`<tr><td><strong>${dr.name || '(ohne Namen)'}</strong></td><td>${dr.status === 'published' ? 'veröffentlicht' : 'ausgeblendet'}</td><td>${drinkSponsorEditor(dr)}</td></tr>`)}
+      </tbody></table>${d.drinks.length === 0 ? html`<p class="muted">Noch keine Drinks angelegt.</p>` : ''}`;
+    }
+    const preview = state.sponsorPreview;
+    return html`<h2>Schritt 2: Sponsorregel</h2>
+      <p class="muted">Wähle ausdrücklich, wer die Drinks ausgibt. Die Auswahl erscheint auf Karte, Bestätigung und Barkarte.</p>
+      ${d.organizations.length === 0 ? html`<p class="banner banner-warn">Lege zuerst in Schritt 1 Organisationen an.</p>` : ''}
+      <div class="mode-cards">${MODES.map((m) => html`<label class="mode-card ${r.mode === m.id ? 'sel' : ''}"><input type="radio" name="mode" data-mode="${m.id}" ${r.mode === m.id ? 'checked' : ''}><strong>${m.title}</strong><div class="small muted">${m.help}</div></label>`)}</div>
+      <section class="card" style="margin-top:1rem">${r.mode ? body : html`<p class="muted">Noch kein Modus gewählt.</p>`}</section>
+      ${changed ? html`<section class="card stack"><div class="row"><h3 style="margin:0">Vorschau der Änderung</h3><span class="spacer"></span><button class="btn btn-sm" data-act="sponsor-preview">Vorschau aktualisieren</button></div>
+        ${preview ? html`<table class="t"><thead><tr><th>Drink</th><th>Bisher (gespeichert)</th><th>Neu</th></tr></thead><tbody>
+          ${preview.drinks.map((p) => html`<tr><td>${p.name || '(ohne Namen)'}${p.status !== 'published' ? html` <span class="pill pill-muted">ausgeblendet</span>` : ''}</td><td>${p.before.join(', ') || '–'}</td><td><strong>${p.after.join(', ') || html`<span style="color:var(--danger)">kein Sponsor</span>`}</strong></td></tr>`)}
+        </tbody></table>${preview.issues.length ? issuesList(preview.issues) : html`<p class="pill">Regel vollständig</p>`}` : html`<p class="muted">Lade Vorschau …</p>`}
+        <p class="small muted">Frühere Zuordnungen pro Drink bleiben erhalten und stehen beim Zurückwechseln wieder zur Verfügung. Bereits angenommene Bestellungen ändern sich nicht.</p></section>` : ''}`;
+  }
+
+  function drinkSponsorEditor(dr) {
+    const ids = dr.sponsorOrgIds || [];
+    const rest = state.draft.organizations.filter((o) => !ids.includes(o.id));
+    return html`<div class="row">${ids.map((id, i) => html`<span class="org-chip">${i + 1}. ${orgName(id)} ${i > 0 ? html`<button class="btn btn-sm btn-ghost" data-dsmove="${dr.id}" data-org="${id}" title="nach vorne">↑</button>` : ''}<button class="btn btn-sm btn-ghost" data-dsremove="${dr.id}" data-org="${id}" aria-label="entfernen">✕</button></span>`)}
+      ${rest.map((o) => html`<button class="btn btn-sm" data-dsadd="${dr.id}" data-org="${o.id}">+ ${o.name || '(ohne Namen)'}</button>`)}
+      ${ids.length === 0 ? html`<span class="pill pill-danger">kein Sponsor</span>` : ''}</div>`;
+  }
+
+  function viewDrinks() {
+    const d = state.draft;
+    const catOpts = d.categories.map((c) => ({ value: c.id, label: c.name }));
+    return html`<h2>Drinks & Kategorien</h2>
+      <section class="card stack"><h3 style="margin:0">Kategorien</h3>
+        <div class="row">${d.categories.map((c) => html`<span class="org-chip"><input type="text" data-bind="categories.#${c.id}.name" value="${c.name}" style="border:0;width:9rem;font-weight:600"><button class="btn btn-sm btn-ghost" data-catremove="${c.id}" aria-label="Kategorie entfernen">✕</button></span>`)}
+        <button class="btn btn-sm" data-act="add-cat">+ Kategorie</button></div></section>
+      <section style="margin-top:1rem">
+      ${d.drinks.map((dr, i) => {
+        const open = state.openDrink === dr.id;
+        const eff = effectiveSponsorIds(d, dr).map(orgName);
+        return html`<div class="list-item">
+          <div class="list-head">${dr.imageUrl ? html`<img class="thumb" src="${dr.imageUrl}" alt="">` : ''}<h3>${dr.name || '(neuer Drink)'}</h3>
+            <span class="pill ${dr.status === 'published' ? '' : 'pill-muted'}">${dr.status === 'published' ? 'veröffentlicht' : 'ausgeblendet'}</span>
+            ${dr.soldOut ? html`<span class="pill pill-danger">ausverkauft</span>` : ''}
+            <span class="small muted">Sponsor: ${eff.length ? eff.join(', ') : html`<span style="color:var(--danger)">fehlt</span>`}</span>
+            <span class="spacer"></span>
+            <button class="btn btn-sm" data-drinkmove="${dr.id}" data-dir="-1" ${i === 0 ? 'disabled' : ''}>↑</button>
+            <button class="btn btn-sm" data-drinkmove="${dr.id}" data-dir="1" ${i === d.drinks.length - 1 ? 'disabled' : ''}>↓</button>
+            <button class="btn btn-sm" data-drinkopen="${dr.id}">${open ? 'Zuklappen' : 'Bearbeiten'}</button></div>
+          ${open ? html`<div class="form-grid" style="margin-top:.75rem">
+            ${f('Name', text(`drinks.#${dr.id}.name`))}
+            ${f('Kategorie', select(`drinks.#${dr.id}.categoryId`, catOpts))}
+            ${f('Sichtbarkeit', select(`drinks.#${dr.id}.status`, [{ value: 'published', label: 'Veröffentlicht (auf der Karte)' }, { value: 'hidden', label: 'Ausgeblendet' }], { empty: false, rerender: true }))}
+            ${f('Art', select(`drinks.#${dr.id}.kind`, [{ value: 'drink', label: 'Getränk' }, { value: 'snack', label: 'Snack (vorbereitet)' }], { empty: false }))}
+            ${f('Kurzbeschreibung (Pflicht)', area(`drinks.#${dr.id}.shortDescription`, 'rows="2"'), '', true)}
+            ${f('Zutaten (Pflicht, eine pro Zeile oder mit Komma)', html`<textarea data-bind="drinks.#${dr.id}.ingredients" data-type="lines" rows="3">${(dr.ingredients || []).join('\n')}</textarea>`, 'Für Gäste sichtbar.', true)}
+            ${f('Hinweise zu Allergenen', text(`drinks.#${dr.id}.allergens`), 'Redaktionell gepflegt, für Gäste sichtbar.')}
+            <div class="f"><span>Alkohol</span>${check(`drinks.#${dr.id}.alcoholFree`, 'Alkoholfrei')}${text(`drinks.#${dr.id}.alcoholNote`, 'placeholder="Hinweis, z. B. „Garantiert ohne Alkohol“"')}</div>
+            ${f('Bild (optional)', media(`drinks.#${dr.id}.imageUrl`, 'image/*'), '', true)}
+            ${f('Geschichte: Warum gibt es diesen Drink bei uns? (optional)', area(`drinks.#${dr.id}.story`), 'Steht direkt am Drink, kein Pflichtschritt beim Bestellen.', true)}
+            <div class="f wide"><span>Sponsoren dieses Drinks (gilt im Modus „pro Drink“)</span>${drinkSponsorEditor(dr)}
+              ${d.sponsorRule.mode !== 'perDrink' ? html`<small>Aktuell gilt die Regel „${(MODES.find((m) => m.id === d.sponsorRule.mode) || { title: 'keine' }).title}“. Diese Zuordnung bleibt gespeichert.</small>` : ''}</div>
+            <div class="f wide"><span>Für das Barteam (nicht für Gäste sichtbar)</span></div>
+            ${f('Glas', text(`drinks.#${dr.id}.recipe.glass`))}
+            ${f('Garnitur', text(`drinks.#${dr.id}.recipe.garnish`))}
+            ${f('Rezeptmengen', area(`drinks.#${dr.id}.recipe.amounts`, 'rows="2"'), '', true)}
+            ${f('Arbeitsschritte', area(`drinks.#${dr.id}.recipe.steps`, 'rows="3"'), '', true)}
+            <div class="f wide"><div class="row"><span class="muted small">Ausverkauft und Bestand steuert die Bar live unter „Verfügbarkeit“.</span><span class="spacer"></span><button class="btn btn-sm btn-ghost" data-drinkremove="${dr.id}">Drink löschen</button></div></div>
+          </div>` : ''}
+        </div>`;
+      })}
+      <p style="margin-top:1rem"><button class="btn btn-primary" data-act="add-drink">+ Drink hinzufügen</button></p></section>`;
+  }
+
+  function viewOffers() {
+    const d = state.draft;
+    return html`<h2>Anschlussangebote</h2>
+      <p class="muted">Erscheinen nach der Bestätigung: auf dem iPad als QR-Code, auf dem Handy als Link. Freiwillig und unabhängig von der Bestellung.</p>
+      ${d.offers.map((o) => html`<div class="list-item">
+        <div class="list-head"><h3>${o.label || '(neues Angebot)'}</h3>${o.url ? html`<img class="qr thumb" src="${CB.qrUrl(o.url)}" alt="">` : ''}<span class="spacer"></span>${check(`offers.#${o.id}.active`, 'aktiv')}<button class="btn btn-sm btn-ghost" data-offerremove="${o.id}">Löschen</button></div>
+        <div class="form-grid" style="margin-top:.75rem">
+          ${f('Angezeigte Aktion', text(`offers.#${o.id}.label`), 'z. B. „Mitglied bei netzbegrünung e.V. werden“')}
+          ${f('Zuständige Organisation', select(`offers.#${o.id}.orgId`, orgOptions()))}
+          ${f('Ziel-Adresse', url(`offers.#${o.id}.url`), 'Bestehende Mitgliedschafts- oder Anmeldeseite.', true)}
+          ${f('Kurztext', text(`offers.#${o.id}.description`), '', true)}
+        </div></div>`)}
+      <p style="margin-top:1rem"><button class="btn btn-primary" data-act="add-offer">+ Angebot hinzufügen</button></p>`;
+  }
+
+  function viewAccess() {
+    const d = state.draft;
+    const net = state.network;
+    const suggestions = net ? net.addresses.map((a) => `${a.url}/m`) : [];
+    return html`<h2>Gästezugang & QR-Codes</h2>
+      <section class="card stack">
+        ${check('settings.mobileOrdering', 'Handybestellung per Bestell-QR-Code erlauben')}
+        <div class="form-grid">
+          ${f('Offene Bestellungen pro Handy', num('settings.mobileMaxActiveOrders', 'min="1" max="5"'), 'Schutz gegen Mehrfachbestellungen. Neue Bestellung erst nach Abholung.')}
+        </div>
+      </section>
+      <section class="card stack"><h3 style="margin:0">Variante A: lokales Gäste-WLAN</h3>
+        <p class="small muted">Gäste verbinden sich mit dem Stand-WLAN und öffnen die Bestellseite direkt auf diesem Rechner.</p>
+        <div class="form-grid">
+          ${f('Adresse der Bestellseite im WLAN', text('settings.guestAccess.localUrl', 'placeholder="http://192.168.1.10:8080/m"'), suggestions.length ? html`Vorschläge: ${suggestions.map((s) => html`<button class="btn btn-sm btn-ghost" data-suggest="${s}">${s}</button>`)}` : '')}
+          ${f('WLAN-Name (SSID)', text('settings.guestAccess.wifiSsid'))}
+          ${f('WLAN-Passwort', text('settings.guestAccess.wifiPassword'), 'Leer = offenes WLAN.')}
+        </div></section>
+      <section class="card stack"><h3 style="margin:0">Variante B: öffentlicher HTTPS-Zugang (Mobilfunk/Internet)</h3>
+        <p class="small muted">Separat einzurichten, z. B. über einen Tunnel oder Reverse-Proxy, der auf diesen Rechner zeigt (siehe docs/BETRIEB.md). Über diese Adresse sind nur die Gästeseiten erreichbar, nie Bar oder Administration.</p>
+        <div class="form-grid">${f('Öffentliche Adresse der Bestellseite', url('settings.guestAccess.publicUrl', 'placeholder="https://drinks.example.org/m"'))}</div></section>
+      <section class="card stack"><h3 style="margin:0">Stand-Poster</h3>
+        <p class="small muted">Druckbare Seite mit WLAN-QR-Code und Bestell-QR-Codes (gespeicherter Stand).</p>
+        <div><a class="btn" href="/poster?eventId=${d.id}" target="_blank">Poster öffnen</a></div></section>
+      <section class="card stack"><h3 style="margin:0">Abholmonitor</h3>
+        ${check('settings.monitorShowNames', 'Rufnamen auf dem öffentlichen Monitor zeigen (Standard: aus)')}</section>`;
+  }
+
+  function viewTexts() {
+    return html`<h2>Texte</h2>
+      <p class="muted">Platzhalter: <code>{drink}</code> = Drinkname, <code>{sponsoren}</code> = Sponsornamen (z. B. „verdigado eG und netzbegrünung e.V.“), <code>{name}</code> = Rufname. <code>{sponsoren}</code> ist in den Sponsortexten Pflicht.</p>
+      <section class="card"><div class="form-grid">
+        ${f('Sponsorzeile auf der Getränkekarte', text('settings.texts.menuSponsorLine'), 'Vorschlag: „Ein Drink von {sponsoren}“', true)}
+        ${f('Sponsortext auf Bestätigung und Barkarte (identisch)', text('settings.texts.confirmSponsorLine'), 'Vorschlag: „Dein {drink} geht aufs Haus. Gesponsert von {sponsoren}.“', true)}
+        ${f('Begrüßung auf der Bestätigung (mit Rufnamen)', text('settings.texts.confirmGreeting'), '', true)}
+        ${f('Abholhinweis', area('settings.texts.pickupHint'), '', true)}
+        ${f('Hinweis während der Annahmepause', area('settings.texts.pauseMessage'), '', true)}
+      </div></section>
+      <section class="card stack"><h3 style="margin:0">So sieht es aus</h3>${textPreview()}</section>`;
+  }
+
+  function textPreview() {
+    const d = state.draft;
+    const dr = d.drinks.find((x) => x.status === 'published') || d.drinks[0];
+    if (!dr) return html`<p class="muted">Lege einen Drink an, um eine Vorschau zu sehen.</p>`;
+    const names = effectiveSponsorIds(d, dr).map(orgName);
+    const vars = { drink: dr.name, sponsoren: CB.joinNames(names), name: 'Alex' };
+    return html`<p><strong>Karte:</strong> ${CB.fill(d.settings.texts.menuSponsorLine, vars)}</p><p><strong>Bestätigung & Bar:</strong> ${CB.fill(d.settings.texts.confirmSponsorLine, vars)}</p>`;
+  }
+
+  async function loadStats() {
+    if (!state.draft) return;
+    try { state.stats = (await api(`/api/admin/events/${state.draft.id}/stats`)).stats; } catch (err) { CB.toast(err.message, 'error'); }
+  }
+  async function loadNetwork() {
+    try { state.network = await api('/api/admin/network'); } catch { state.network = null; }
+  }
+
+  const fmtDur = (s) => (s == null ? '–' : s < 90 ? `${Math.round(s)} s` : `${(s / 60).toFixed(1).replace('.', ',')} min`);
+
+  function bars(rows, labelKey, valueKey) {
+    const max = Math.max(1, ...rows.map((r) => r[valueKey]));
+    return html`<div class="bars">${rows.map((r) => html`<div class="barrow"><span>${r[labelKey]}</span><div class="barfill" style="width:${(r[valueKey] / max) * 100}%"></div><strong>${r[valueKey]}</strong></div>`)}</div>`;
+  }
+
+  function viewStats() {
+    const st = state.stats;
+    const d = state.draft;
+    if (!st) return html`<h2>Auswertung</h2><p>Lade …</p>`;
+    return html`<h2>Auswertung & Export</h2>
+      <div class="row" style="margin-bottom:1rem"><button class="btn btn-sm" data-act="reload-stats">Aktualisieren</button>
+        <a class="btn btn-sm" href="/api/admin/events/${d.id}/orders.csv">Bestellungen als CSV</a>
+        <a class="btn btn-sm" href="/api/admin/events/${d.id}/export.json">Veranstaltung exportieren (JSON)</a></div>
+      <div class="kpis">
+        <div class="card kpi"><div class="v">${st.totalOrders}</div><div class="l">Bestellungen (ohne Storno/Test)</div></div>
+        <div class="card kpi"><div class="v">${st.byStatus.picked_up}</div><div class="l">ausgegeben</div></div>
+        <div class="card kpi"><div class="v">${st.byStatus.new + st.byStatus.in_progress + st.byStatus.ready}</div><div class="l">gerade offen</div></div>
+        <div class="card kpi"><div class="v">${st.byStatus.cancelled}</div><div class="l">storniert</div></div>
+        <div class="card kpi"><div class="v">${fmtDur(st.medianSecondsToReady)}</div><div class="l">Median Bestellung → abholbereit</div></div>
+        <div class="card kpi"><div class="v">${fmtDur(st.medianSecondsReadyToPickup)}</div><div class="l">Median abholbereit → ausgegeben</div></div>
+      </div>
+      <section class="card stack"><h3 style="margin:0">Drinks je Sponsor</h3><p class="small muted">Gemeinsam gesponserte Drinks zählen bei jeder beteiligten Organisation.</p>
+        ${bars(st.bySponsor, 'name', 'drinks')}
+        ${st.bySponsor.some((s) => s.sharedDrinks) ? html`<p class="small muted">${st.bySponsor.map((s) => `${s.name}: davon ${s.sharedDrinks} gemeinsam`).join(' · ')}</p>` : ''}</section>
+      <section class="card stack"><h3 style="margin:0">Beliebteste Drinks</h3>${bars(st.byDrink, 'name', 'count')}</section>
+      <section class="card stack"><h3 style="margin:0">Bestellwege</h3>${bars(Object.entries(st.byChannel).map(([k, v]) => ({ label: CB.channelLabel(k), v })), 'label', 'v')}
+        <p class="small muted">Mit Rufnamen: ${st.named.withName} · ohne: ${st.named.withoutName}</p></section>
+      <section class="card stack"><h3 style="margin:0">Bestellungen pro Stunde</h3>${bars(st.byHour.map((h) => ({ label: new Date(h.hour).toLocaleString('de-DE', { weekday: 'short', hour: '2-digit', minute: '2-digit' }), v: h.count })), 'label', 'v')}</section>
+      <section class="card stack"><h3 style="margin:0">Anschlussangebote</h3>${bars(st.offerClicks, 'label', 'clicks')}
+        <p class="small muted">Gezählt werden Link-Aufrufe vom Gästehandy. Scans der QR-Codes auf dem iPad führen direkt zum Ziel und sind hier nicht zählbar.</p></section>
+      ${st.testOrders ? html`<p class="small muted">${st.testOrders} Testbestellungen sind nicht enthalten.</p>` : ''}`;
+  }
+
+  function viewSystem() {
+    const net = state.network;
+    return html`<h2>Team-PIN & Netzwerk</h2>
+      <section class="card stack"><h3 style="margin:0">Team-PIN ändern</h3>
+        <form id="pinForm" class="row"><input type="password" inputmode="numeric" name="pin" placeholder="Neue PIN (4–12 Ziffern)" style="padding:.55rem .7rem;border:1px solid #cfd6cf;border-radius:10px"><button class="btn">Speichern</button></form>
+        <p class="small muted">Angemeldete Geräte bleiben angemeldet.</p></section>
+      <section class="card stack"><h3 style="margin:0">Adressen dieses Rechners</h3>
+        ${net ? html`<table class="t"><thead><tr><th>Netzwerk</th><th>Adresse</th></tr></thead><tbody>${net.addresses.map((a) => html`<tr><td>${a.interface}</td><td><code>${a.url}</code></td></tr>`)}</tbody></table>` : html`<p class="muted">Nicht verfügbar.</p>`}
+        <p class="small muted">Diese Adressen in die Gäste-iPads, die Bar-iPads und den Monitor-Browser eintragen.</p></section>`;
+  }
+
+  // -------------------------------------------------------------------------
+
+  function render() {
+    renderNav();
+    const d = state.draft;
+    let out;
+    if (state.section === 'events' || !d) out = state.section === 'system' ? viewSystem() : viewEvents();
+    else {
+      out = {
+        overview: viewOverview, basics: viewBasics, orgs: viewOrgs, sponsor: viewSponsor, drinks: viewDrinks,
+        offers: viewOffers, access: viewAccess, texts: viewTexts, stats: viewStats, system: viewSystem,
+      }[state.section]();
+    }
+    main.innerHTML = String(out);
+    if (state.section === 'sponsor' && d && !state.sponsorPreview && main.querySelector('[data-act="sponsor-preview"]')) refreshSponsorPreview();
+  }
+
+  async function refreshSponsorPreview() {
+    const d = state.draft;
+    try {
+      state.sponsorPreview = await api(`/api/admin/events/${d.id}/sponsor-preview`, {
+        method: 'POST',
+        body: { draft: { organizations: d.organizations, drinks: d.drinks, sponsorRule: state.saved.sponsorRule }, rule: d.sponsorRule },
+      });
+      if (state.section === 'sponsor') render();
+    } catch (err) { CB.toast(err.message, 'error'); }
+  }
+
+  function changed({ rerender = false, sponsor = false } = {}) {
+    markDirty();
+    if (sponsor) state.sponsorPreview = null;
+    if (rerender) render();
+  }
+
+  // Eingaben in gebundene Felder
+  main.addEventListener('input', (e) => {
+    const el = e.target;
+    if (!el.dataset.bind || el.type === 'checkbox' || el.tagName === 'SELECT') return;
+    setPath(state.draft, el.dataset.bind, readInput(el));
+    markDirty();
+    if (state.section === 'texts') { const p = main.querySelector('section.card.stack:last-child'); if (p) p.innerHTML = `<h3 style="margin:0">So sieht es aus</h3>${textPreview()}`; }
+  });
+  main.addEventListener('change', async (e) => {
+    const el = e.target;
+    if (el.dataset.bind && (el.type === 'checkbox' || el.tagName === 'SELECT')) {
+      setPath(state.draft, el.dataset.bind, readInput(el));
+      changed({ rerender: el.hasAttribute('data-rerender') || el.dataset.bind.startsWith('sponsorRule'), sponsor: el.dataset.bind.startsWith('sponsorRule') });
+      return;
+    }
+    if (el.dataset.mode) {
+      state.draft.sponsorRule.mode = el.dataset.mode;
+      changed({ rerender: true, sponsor: true });
+      return;
+    }
+    if (el.dataset.introorg) {
+      const ids = new Set(state.draft.settings.intro.orgIds || []);
+      if (el.checked) ids.add(el.dataset.introorg); else ids.delete(el.dataset.introorg);
+      state.draft.settings.intro.orgIds = state.draft.organizations.map((o) => o.id).filter((id) => ids.has(id));
+      changed();
+      return;
+    }
+    if (el.dataset.upload) {
+      const file = el.files[0];
+      if (!file) return;
+      CB.toast('Lade hoch …');
+      try {
+        const res = await fetch(`/api/admin/media?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file, credentials: 'same-origin' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Upload fehlgeschlagen');
+        setPath(state.draft, el.dataset.upload, data.url);
+        changed({ rerender: true });
+        CB.toast('Hochgeladen. Speichern nicht vergessen.', 'ok');
+      } catch (err) { CB.toast(err.message, 'error'); }
+      return;
+    }
+    if (el.id === 'importFile') {
+      const file = el.files[0];
+      if (!file) return;
+      try {
+        const json = JSON.parse(await file.text());
+        const { event } = await api('/api/admin/events/import', { method: 'POST', body: json });
+        await loadEvents();
+        state.selectedId = event.id;
+        await loadEvent(event.id);
+        state.section = 'overview';
+        render();
+        CB.toast('Importiert als Entwurf.', 'ok');
+      } catch (err) { CB.toast(err.message || 'Import fehlgeschlagen', 'error'); }
+    }
+  });
+
+  const move = (arr, idx, dir) => { const j = idx + dir; if (j < 0 || j >= arr.length) return; [arr[idx], arr[j]] = [arr[j], arr[idx]]; };
+
+  main.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (e.target.id === 'newEvent') {
+      if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return; }
+      const name = new FormData(e.target).get('name');
+      const { event } = await api('/api/admin/events', { method: 'POST', body: { name } });
+      await loadEvents();
+      state.selectedId = event.id;
+      await loadEvent(event.id);
+      state.section = 'orgs';
+      render();
+    }
+    if (e.target.id === 'pinForm') {
+      try { await api('/api/admin/pin', { method: 'POST', body: { pin: new FormData(e.target).get('pin') } }); CB.toast('PIN geändert.', 'ok'); e.target.reset(); } catch (err) { CB.toast(err.message, 'error'); }
+    }
+  });
+
+  main.addEventListener('click', async (e) => {
+    const b = e.target.closest('button, [data-suggest]');
+    if (!b || b.tagName === 'LABEL') return;
+    const d = state.draft;
+    const ds = b.dataset;
+    try {
+      if (ds.select) {
+        if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return; }
+        state.selectedId = ds.select; await loadEvent(ds.select); state.section = 'overview'; render(); return;
+      }
+      if (ds.activate) { await api(`/api/admin/events/${ds.activate}/activate`, { method: 'POST' }); await loadEvents(); if (state.saved && state.saved.id === ds.activate) { const { event } = await api(`/api/admin/events/${ds.activate}`); state.saved = event; } render(); CB.toast('Ist jetzt auf allen Geräten aktiv.', 'ok'); return; }
+      if (ds.duplicate) {
+        if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return; }
+        const src = state.events.find((x) => x.id === ds.duplicate);
+        const { event } = await api(`/api/admin/events/${ds.duplicate}/duplicate`, { method: 'POST', body: { name: `${src ? src.name : 'Veranstaltung'} (Kopie)` } });
+        await loadEvents(); state.selectedId = event.id; await loadEvent(event.id); state.section = 'basics'; render();
+        CB.toast('Kopie als Entwurf angelegt. Bitte Namen anpassen.', 'ok'); return;
+      }
+      if (ds.delete) {
+        if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Wirklich löschen?'; b.classList.add('btn-danger'); return; }
+        await api(`/api/admin/events/${ds.delete}`, { method: 'DELETE' });
+        if (state.selectedId === ds.delete) { state.selectedId = null; state.saved = null; state.draft = null; }
+        await loadEvents(); if (state.selectedId) await loadEvent(state.selectedId); render(); return;
+      }
+      if (ds.suggest) { setPath(d, 'settings.guestAccess.localUrl', ds.suggest); changed({ rerender: true }); return; }
+      if (ds.clear) { setPath(d, ds.clear, ''); changed({ rerender: true }); return; }
+      if (ds.orient) { state.previewOrientation = ds.orient; render(); return; }
+
+      // Organisationen
+      if (ds.orgmove) { const i = d.organizations.findIndex((o) => o.id === ds.orgmove); move(d.organizations, i, Number(ds.dir)); changed({ rerender: true }); return; }
+      if (ds.orgremove) {
+        const refs = orgReferences(d, ds.orgremove);
+        if (refs.length) { state.orgRemoval = { orgId: ds.orgremove }; render(); return; }
+        d.organizations = d.organizations.filter((o) => o.id !== ds.orgremove); changed({ rerender: true, sponsor: true }); return;
+      }
+      if (ds.orgreassign || ds.orgstrip) {
+        const orgId = ds.orgreassign || ds.orgstrip;
+        const repl = ds.orgreassign ? document.getElementById('orgReplacement').value : null;
+        reassignLocal(d, orgId, repl);
+        d.organizations = d.organizations.filter((o) => o.id !== orgId);
+        state.orgRemoval = null;
+        changed({ rerender: true, sponsor: true });
+        CB.toast('Verweise umgestellt. Speichern nicht vergessen.', 'ok');
+        return;
+      }
+      if (ds.jadd) { d.sponsorRule.jointOrgIds = [...(d.sponsorRule.jointOrgIds || []), ds.jadd]; changed({ rerender: true, sponsor: true }); return; }
+      if (ds.jremove) { d.sponsorRule.jointOrgIds = d.sponsorRule.jointOrgIds.filter((x) => x !== ds.jremove); changed({ rerender: true, sponsor: true }); return; }
+      if (ds.jmove) { const arr = d.sponsorRule.jointOrgIds; move(arr, arr.indexOf(ds.jmove), Number(ds.dir)); changed({ rerender: true, sponsor: true }); return; }
+      if (ds.dsadd) { const dr = d.drinks.find((x) => x.id === ds.dsadd); dr.sponsorOrgIds = [...(dr.sponsorOrgIds || []), ds.org]; changed({ rerender: true, sponsor: true }); return; }
+      if (ds.dsremove) { const dr = d.drinks.find((x) => x.id === ds.dsremove); dr.sponsorOrgIds = dr.sponsorOrgIds.filter((x) => x !== ds.org); changed({ rerender: true, sponsor: true }); return; }
+      if (ds.dsmove) { const dr = d.drinks.find((x) => x.id === ds.dsmove); move(dr.sponsorOrgIds, dr.sponsorOrgIds.indexOf(ds.org), -1); changed({ rerender: true, sponsor: true }); return; }
+
+      // Drinks
+      if (ds.drinkopen) { state.openDrink = state.openDrink === ds.drinkopen ? null : ds.drinkopen; render(); return; }
+      if (ds.drinkmove) { const i = d.drinks.findIndex((x) => x.id === ds.drinkmove); move(d.drinks, i, Number(ds.dir)); changed({ rerender: true }); return; }
+      if (ds.drinkremove) {
+        if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Wirklich löschen?'; b.classList.add('btn-danger'); return; }
+        d.drinks = d.drinks.filter((x) => x.id !== ds.drinkremove); changed({ rerender: true }); return;
+      }
+      if (ds.catremove) {
+        const used = d.drinks.filter((x) => x.categoryId === ds.catremove);
+        if (used.length) { CB.toast(`Kategorie wird noch von ${used.map((x) => x.name).join(', ')} verwendet.`, 'error', 6000); return; }
+        d.categories = d.categories.filter((c) => c.id !== ds.catremove); changed({ rerender: true }); return;
+      }
+      if (ds.offerremove) { d.offers = d.offers.filter((o) => o.id !== ds.offerremove); changed({ rerender: true }); return; }
+
+      switch (ds.act) {
+        case 'add-org': d.organizations.push({ id: `org_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: '', shortName: '', logoUrl: '', description: '', website: '' }); changed({ rerender: true }); break;
+        case 'cancel-orgremove': state.orgRemoval = null; render(); break;
+        case 'add-cat': d.categories.push({ id: `cat_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: 'Neue Kategorie' }); changed({ rerender: true }); break;
+        case 'add-drink': {
+          const id = `drk_${CB.uuid().replace(/-/g, '').slice(0, 12)}`;
+          d.drinks.push({ id, name: '', categoryId: d.categories[0] ? d.categories[0].id : null, shortDescription: '', ingredients: [], allergens: '', alcoholFree: false, alcoholNote: '', imageUrl: '', story: '', recipe: { amounts: '', steps: '', garnish: '', glass: '' }, status: 'hidden', soldOut: false, sponsorOrgIds: [], kind: 'drink', station: 'bar', stock: null, price: null });
+          state.openDrink = id; changed({ rerender: true }); break;
+        }
+        case 'add-offer': d.offers.push({ id: `off_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, orgId: null, label: '', description: '', url: '', active: true }); changed({ rerender: true }); break;
+        case 'sponsor-preview': state.sponsorPreview = null; render(); break;
+        case 'reload-stats': await loadStats(); render(); break;
+        case 'delete-tests': await api(`/api/admin/events/${d.id}/test-orders`, { method: 'DELETE' }); await loadEvent(d.id); render(); CB.toast('Testbestellungen gelöscht.', 'ok'); break;
+        case 'open': {
+          const res = await api(`/api/admin/events/${d.id}/open`, { method: 'POST', body: {} });
+          await loadEvents(); await loadEvent(d.id); render();
+          CB.toast(res.warnings && res.warnings.length ? 'Geöffnet – bitte die Hinweise beachten.' : 'Die Veranstaltung ist geöffnet. Viel Erfolg!', 'ok', 5000);
+          break;
+        }
+        case 'close': {
+          if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Wirklich beenden?'; return; }
+          await api(`/api/admin/events/${d.id}/close`, { method: 'POST' }); await loadEvents(); await loadEvent(d.id); render(); break;
+        }
+        case 'reopen-draft': await api(`/api/admin/events/${d.id}/reopen-draft`, { method: 'POST' }); await loadEvents(); await loadEvent(d.id); render(); break;
+        default: break;
+      }
+    } catch (err) {
+      if (err.data && err.data.issues) { state.lastIssues = err.data.issues; state.section = 'overview'; render(); }
+      CB.toast(err.message, 'error', 6000);
+    }
+  });
+
+  function reassignLocal(ev, orgId, replacementId) {
+    const swap = (list) => { const out = []; for (const id of list || []) { const n = id === orgId ? replacementId : id; if (n && !out.includes(n)) out.push(n); } return out; };
+    if (ev.sponsorRule.singleOrgId === orgId) ev.sponsorRule.singleOrgId = replacementId || null;
+    ev.sponsorRule.jointOrgIds = swap(ev.sponsorRule.jointOrgIds);
+    ev.drinks.forEach((dr) => { dr.sponsorOrgIds = swap(dr.sponsorOrgIds); });
+    ev.offers.forEach((o) => { if (o.orgId === orgId) o.orgId = replacementId || null; });
+    ev.settings.intro.orgIds = swap(ev.settings.intro.orgIds);
+  }
+
+  // Live: Änderungen anderer Geräte (z. B. Ausverkauft an der Bar) übernehmen, wenn nichts ungespeichert ist.
+  CB.live({
+    onChange: async (msg) => {
+      if (msg.topic !== 'event' || state.dirty || !state.draft || msg.eventId !== state.draft.id) return;
+      const { event } = await api(`/api/admin/events/${state.draft.id}`);
+      state.saved = event; state.draft = clone(event);
+      if (!['basics'].includes(state.section) && !main.contains(document.activeElement)) render();
+    },
+    pollMs: 30000,
+  });
+
+  (async () => {
+    await loadEvents();
+    await loadEvent(state.selectedId);
+    state.section = state.draft ? 'overview' : 'events';
+    render();
+  })().catch((err) => { main.innerHTML = String(html`<p class="banner banner-danger">${err.message}</p>`); });
+  void esc;
+})();

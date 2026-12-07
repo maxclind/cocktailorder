@@ -1,0 +1,526 @@
+'use strict';
+// Gästeansicht für Stand-iPad (/kiosk) und Gästehandy (/m).
+
+(() => {
+  const { html, raw, api, uuid, qrUrl, fill, joinNames } = CB;
+  const params = new URLSearchParams(location.search);
+  const MODE = location.pathname.startsWith('/m') ? 'mobile' : 'kiosk';
+  const PREVIEW_EVENT = params.get('eventId');
+  const PENDING_KEY = `cb.pending.${MODE}`;
+  const MY_ORDERS_KEY = 'cb.myOrders';
+  const CLIENT_KEY = 'cb.clientId';
+  const app = document.getElementById('app');
+
+  const state = {
+    event: null,
+    screen: 'loading', // loading | intro | menu | closed | pending | confirm
+    category: 'all',
+    modal: null, // { type: 'detail'|'summary', drinkId }
+    callName: '',
+    submitting: false,
+    order: null,
+    pending: loadJson(PENDING_KEY),
+    pendingMessage: '',
+    online: true,
+    error: '',
+    countdown: 0,
+  };
+
+  let countdownTimer = null;
+  let idleTimer = null;
+  let resolveTimer = null;
+
+  function loadJson(key) {
+    try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch { return null; }
+  }
+  function saveJson(key, v) {
+    try { if (v == null) localStorage.removeItem(key); else localStorage.setItem(key, JSON.stringify(v)); } catch { /* Privatmodus */ }
+  }
+  function clientId() {
+    let id = localStorage.getItem(CLIENT_KEY);
+    if (!id) { id = uuid(); try { localStorage.setItem(CLIENT_KEY, id); } catch { /* egal */ } }
+    return id;
+  }
+
+  const ev = () => state.event;
+  const drinkById = (id) => (ev() ? ev().drinks.find((d) => d.id === id) : null);
+  const canOrder = () => {
+    const e = ev();
+    if (!e) return false;
+    if (MODE === 'mobile' && !e.mobileOrdering) return false;
+    return e.acceptingOrders && (e.status === 'open' || e.preview);
+  };
+
+  // -------------------------------------------------------------------------
+  // Laden
+
+  async function loadEvent() {
+    try {
+      const q = PREVIEW_EVENT ? `?eventId=${encodeURIComponent(PREVIEW_EVENT)}` : '';
+      const { event } = await api(`/api/guest/event${q}`);
+      const first = !state.event;
+      state.event = event;
+      state.online = true;
+      if (!event || event.status === 'closed' || (event.status === 'draft' && !event.preview)) {
+        if (!['pending', 'confirm'].includes(state.screen)) state.screen = 'closed';
+      } else if (first || state.screen === 'closed' || state.screen === 'loading') {
+        if (state.pending) state.screen = 'pending';
+        else if (MODE === 'mobile' && restoreMobileOrder()) state.screen = 'confirm';
+        else state.screen = startScreen();
+      }
+      document.title = event ? `${event.name} · Drink bestellen` : 'Drink bestellen';
+      render();
+      if (state.screen === 'pending') resolvePending();
+    } catch (err) {
+      state.online = false;
+      if (state.screen === 'loading') {
+        app.innerHTML = String(html`<div class="closed-screen"><h2>Keine Verbindung</h2><p class="muted">Der Standserver ist gerade nicht erreichbar. Wir versuchen es automatisch weiter.</p></div>`);
+      } else render();
+    }
+  }
+
+  function startScreen() {
+    const e = ev();
+    if (MODE === 'mobile') return 'menu';
+    return e && e.intro && e.intro.type !== 'none' ? 'intro' : 'menu';
+  }
+
+  // -------------------------------------------------------------------------
+  // Darstellung
+
+  function sponsorBlock(drink, { big = false } = {}) {
+    const logos = drink.sponsors.filter((s) => s.logoUrl);
+    return html`<div class="sponsor ${big ? 'sponsor-box' : ''}">
+      ${logos.length ? html`<span class="sponsor-logos">${logos.map((s) => html`<img src="${s.logoUrl}" alt="">`)}</span>` : ''}
+      <span class="${big ? 'sponsor-text' : ''}">${drink.sponsorLine}</span>
+    </div>`;
+  }
+
+  function topBar() {
+    const e = ev();
+    return html`
+      ${e && e.preview ? html`<div class="preview-flag">Vorschau · Bestellungen werden als Test markiert (T-Nummern)</div>` : ''}
+      <header class="guest-top">
+        <h1>${e ? e.name : 'Drinks'}</h1>
+        <span class="spacer"></span>
+        ${!state.online ? html`<span class="conn conn-bad">Keine Verbindung</span>` : ''}
+        ${state.screen === 'menu' && MODE === 'kiosk' && e && e.intro.type !== 'none' ? html`<button class="btn btn-sm btn-ghost" data-act="intro">Zurück zum Start</button>` : ''}
+      </header>`;
+  }
+
+  function renderIntro() {
+    const e = ev();
+    const intro = e.intro;
+    const orgs = (intro.orgIds || []).map((id) => e.organizations.find((o) => o.id === id)).filter(Boolean);
+    let media = '';
+    if (intro.type === 'video' && intro.mediaUrl) {
+      media = html`<div class="video-wrap" id="videoWrap">
+        <video class="intro-media" id="introVideo" src="${intro.mediaUrl}" ${raw(intro.posterUrl ? `poster="${CB.esc(intro.posterUrl)}"` : '')} muted playsinline loop autoplay preload="auto">
+          ${intro.captionsUrl ? html`<track kind="captions" srclang="de" label="Deutsch" src="${intro.captionsUrl}" default>` : ''}
+        </video>
+        <div class="video-start hidden" id="videoStart"><button class="btn btn-lg" data-act="play">▶ Video starten</button></div>
+      </div>`;
+    } else if (intro.type === 'image' && intro.mediaUrl) {
+      media = html`<img class="intro-image" src="${intro.mediaUrl}" alt="">`;
+    }
+    return html`${topBar()}<section class="intro"><div class="intro-inner">
+      ${media}
+      ${intro.title ? html`<h2>${intro.title}</h2>` : ''}
+      ${intro.text ? html`<p class="lead ${intro.type === 'video' ? 'video-caption' : ''}">${intro.text}</p>` : ''}
+      ${orgs.length ? html`<div class="intro-orgs">${orgs.map((o) => html`<div class="card">
+          ${o.logoUrl ? html`<img src="${o.logoUrl}" alt="${o.name}">` : ''}
+          <h3>${o.name}</h3>${o.description ? html`<p class="muted">${o.description}</p>` : ''}</div>`)}</div>` : ''}
+      <div class="intro-actions"><button class="btn btn-primary btn-xl" data-act="menu">Zur Getränkekarte</button></div>
+    </div></section>`;
+  }
+
+  function renderMenu() {
+    const e = ev();
+    const cats = e.categories.filter((c) => e.drinks.some((d) => d.categoryId === c.id));
+    const drinks = e.drinks.filter((d) => state.category === 'all' || (state.category === 'af' ? d.alcoholFree : d.categoryId === state.category));
+    const hasAf = e.drinks.some((d) => d.alcoholFree);
+    let notice = '';
+    if (!e.acceptingOrders) notice = html`<p class="banner banner-warn">${e.texts.pauseMessage}</p>`;
+    else if (MODE === 'mobile' && !e.mobileOrdering) notice = html`<p class="banner banner-warn">Die Handybestellung ist gerade nicht aktiv. Bitte bestell am iPad am Stand.</p>`;
+    return html`${topBar()}<main class="guest-main">
+      ${notice}
+      <nav class="cats" aria-label="Kategorien">
+        <button aria-pressed="${state.category === 'all'}" data-cat="all">Alle</button>
+        ${cats.map((c) => html`<button aria-pressed="${state.category === c.id}" data-cat="${c.id}">${c.name}</button>`)}
+        ${hasAf && !cats.some((c) => /alkoholfrei/i.test(c.name)) ? html`<button aria-pressed="${state.category === 'af'}" data-cat="af">Alkoholfrei</button>` : ''}
+      </nav>
+      <div class="menu">${drinks.map((d) => html`
+        <button class="drink ${d.soldOut ? 'soldout' : ''}" data-drink="${d.id}" aria-label="${d.name}${d.soldOut ? ', ausverkauft' : ''}">
+          ${d.imageUrl ? html`<img class="drink-img" src="${d.imageUrl}" alt="">` : html`<div class="drink-noimg" aria-hidden="true">${d.alcoholFree ? '🥤' : '🍹'}</div>`}
+          <div class="drink-body">
+            <div class="row"><span class="drink-name">${d.name}</span>${d.alcoholFree ? html`<span class="pill badge-af">alkoholfrei</span>` : ''}${d.soldOut ? html`<span class="pill pill-danger">ausverkauft</span>` : ''}</div>
+            <div class="drink-desc">${d.shortDescription}</div>
+            <div class="small muted">Zutaten: ${d.ingredients.join(', ')}</div>
+            <div class="drink-sponsor">${sponsorBlock(d)}</div>
+          </div>
+        </button>`)}
+      </div>
+      ${drinks.length === 0 ? html`<p class="empty">In dieser Kategorie gibt es gerade keine Drinks.</p>` : ''}
+    </main>${renderModal()}`;
+  }
+
+  function renderModal() {
+    if (!state.modal) return '';
+    const d = drinkById(state.modal.drinkId);
+    if (!d) return '';
+    const orderBlocked = !canOrder() || d.soldOut;
+    if (state.modal.type === 'detail') {
+      return html`<div class="sheet-backdrop" data-act="close-modal"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+        ${d.imageUrl ? html`<img class="drink-img" style="border-radius:12px;margin-bottom:1rem" src="${d.imageUrl}" alt="">` : ''}
+        <h2 id="dlgTitle">${d.name}</h2>
+        <p style="font-size:1.15rem">${d.shortDescription}</p>
+        ${sponsorBlock(d, { big: true })}
+        <h3 style="margin-top:1.25rem">Zutaten</h3>
+        <ul class="ingredients">${d.ingredients.map((i) => html`<li>${i}</li>`)}</ul>
+        <p>${d.alcoholFree ? html`<strong>Alkoholfrei.</strong> ${d.alcoholNote}` : html`<strong>Enthält Alkohol.</strong> ${d.alcoholNote}`}</p>
+        ${d.allergens ? html`<p><strong>Hinweise zu Allergenen:</strong> ${d.allergens}</p>` : ''}
+        ${d.story ? html`<h3>Warum gibt es diesen Drink bei uns?</h3><p class="story">${d.story}</p>` : ''}
+        ${d.soldOut ? html`<p class="banner banner-danger">Leider gerade ausverkauft. Schau gleich noch einmal vorbei.</p>` : ''}
+        <div class="sheet-actions">
+          <button class="btn btn-lg" data-act="close-modal">Zurück zur Karte</button>
+          <button class="btn btn-primary btn-lg" data-act="choose" ${orderBlocked ? 'disabled' : ''}>${d.soldOut ? 'Ausverkauft' : 'Diesen Drink wählen'}</button>
+        </div>
+      </div></div>`;
+    }
+    return html`<div class="sheet-backdrop" data-act="close-modal"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+      <h2 id="dlgTitle">Deine Bestellung</h2>
+      <p style="font-size:1.6rem;font-weight:800;margin:.25rem 0">${d.name}</p>
+      ${sponsorBlock(d, { big: true })}
+      <form id="orderForm" class="stack" style="margin-top:1.25rem" autocomplete="off">
+        <div class="field">
+          <label for="callName">Wie dürfen wir dich bei der Abholung rufen?</label>
+          <input id="callName" name="callName" maxlength="30" value="${state.callName}" placeholder="Vorname oder Spitzname (freiwillig)" autocapitalize="words" enterkeyhint="send">
+        </div>
+        ${state.error ? html`<p class="banner banner-danger">${state.error}</p>` : ''}
+        <div class="sheet-actions">
+          <button type="button" class="btn btn-lg" data-act="back-detail" ${state.submitting ? 'disabled' : ''}>Zurück</button>
+          <button type="submit" class="btn btn-primary btn-xl" ${state.submitting || orderBlocked ? 'disabled' : ''} aria-busy="${state.submitting}">
+            ${state.submitting ? html`<span class="spinner" style="width:24px;height:24px;border-width:3px;margin:0"></span> Wird gesendet …` : 'Drink bestellen'}
+          </button>
+        </div>
+      </form>
+    </div></div>`;
+  }
+
+  function renderPending() {
+    const p = state.pending;
+    return html`${topBar()}<main class="guest-main"><div class="pending card">
+      <div class="spinner"></div>
+      <h2>Verbindung unterbrochen.</h2>
+      <p style="font-size:1.2rem">Wir prüfen, ob deine Bestellung angekommen ist.</p>
+      ${p ? html`<p class="muted">${p.itemName}${p.callName ? html` · für ${p.callName}` : ''}</p>` : ''}
+      ${state.pendingMessage ? html`<p class="banner banner-warn">${state.pendingMessage}</p>` : ''}
+      <div class="intro-actions">
+        <button class="btn btn-primary btn-lg" data-act="retry">Erneut versuchen</button>
+        <button class="btn btn-lg" data-act="abandon">Abbrechen</button>
+      </div>
+      <p class="small muted">Wenn du abbrichst und die Bestellung doch angekommen ist, bereitet die Bar sie trotzdem zu. Frag dann einfach an der Theke nach.</p>
+    </div></main>`;
+  }
+
+  function renderConfirm() {
+    const e = ev();
+    const o = state.order;
+    const line = o.lines[0];
+    const greeting = o.callName ? fill(e.texts.confirmGreeting, { name: o.callName }) : 'Danke!';
+    const statusText = {
+      new: 'Bestellung ist eingegangen.',
+      in_progress: 'Dein Drink wird gerade gemixt.',
+      ready: 'Dein Drink ist abholbereit! Komm zur Theke.',
+      picked_up: 'Ausgegeben. Prost!',
+      cancelled: 'Diese Bestellung wurde storniert. Bitte frag an der Theke nach.',
+    }[o.status];
+    const offers = e.offers;
+    return html`${topBar()}<main class="guest-main"><div class="confirm">
+      <p style="font-size:1.4rem;margin:0">${greeting} Deine Bestellnummer:</p>
+      <div class="number" aria-label="Bestellnummer ${o.number}">${o.number}</div>
+      <p style="font-size:1.6rem;font-weight:800;margin:.25rem 0">${line.name}</p>
+      <div class="sponsor sponsor-box" style="justify-content:center;max-width:640px;margin:1rem auto">
+        ${line.sponsors.some((s) => s.logoUrl) ? html`<span class="sponsor-logos">${line.sponsors.filter((s) => s.logoUrl).map((s) => html`<img src="${s.logoUrl}" alt="">`)}</span>` : ''}
+        <span class="sponsor-text">${line.sponsorText}</span>
+      </div>
+      ${MODE === 'mobile' ? html`<p class="status-line ${o.status === 'ready' ? 'status-ready' : ''}">${statusText}</p>` : ''}
+      <p class="muted" style="font-size:1.1rem">${e.texts.pickupHint}</p>
+      ${o.test ? html`<p class="pill pill-warn">Testbestellung</p>` : ''}
+      ${offers.length ? html`<h3 style="margin-top:2rem">Magst du noch mehr erfahren? Ganz freiwillig:</h3>
+        <div class="offers">${offers.map((of) => {
+          const org = e.organizations.find((x) => x.id === of.orgId);
+          return MODE === 'kiosk'
+            ? html`<div class="card offer"><img class="qr" src="${qrUrl(of.url)}" alt="QR-Code: ${of.label}"><div><strong>${of.label}</strong>${of.description ? html`<p class="small muted" style="margin:.3rem 0 0">${of.description}</p>` : ''}${org ? html`<p class="small muted" style="margin:.3rem 0 0">${org.name}</p>` : ''}</div></div>`
+            : html`<a class="card offer" href="/go/${of.id}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit"><div><strong>${of.label} →</strong>${of.description ? html`<p class="small muted" style="margin:.3rem 0 0">${of.description}</p>` : ''}</div></a>`;
+        })}</div>` : ''}
+      <div class="intro-actions">
+        ${MODE === 'kiosk' ? html`<button class="btn btn-primary btn-xl" data-act="done">Fertig / nächste Bestellung</button>
+          <button class="btn btn-lg" data-act="more-time">Mehr Zeit</button>` : ''}
+        ${MODE === 'mobile' && ['picked_up', 'cancelled'].includes(o.status) ? html`<button class="btn btn-primary btn-lg" data-act="done">Neue Bestellung</button>` : ''}
+      </div>
+      ${MODE === 'kiosk' ? html`<p class="countdown">Diese Ansicht schließt sich in <span id="cd">${state.countdown}</span> Sekunden.</p>` : ''}
+    </div></main>`;
+  }
+
+  function renderClosed() {
+    const e = ev();
+    return html`${topBar()}<div class="closed-screen">
+      <h2>${e && e.status === 'closed' ? 'Die Bar hat geschlossen.' : 'Die Bestellung ist noch nicht geöffnet.'}</h2>
+      <p class="muted">Danke für deinen Besuch!</p>
+    </div>`;
+  }
+
+  function render() {
+    let out = '';
+    switch (state.screen) {
+      case 'intro': out = renderIntro(); break;
+      case 'menu': out = renderMenu(); break;
+      case 'pending': out = renderPending(); break;
+      case 'confirm': out = renderConfirm(); break;
+      case 'closed': out = renderClosed(); break;
+      default: return;
+    }
+    const active = document.activeElement && document.activeElement.id === 'callName';
+    const selStart = active ? document.activeElement.selectionStart : null;
+    app.innerHTML = String(out);
+    if (state.screen === 'intro') setupVideo();
+    const input = document.getElementById('callName');
+    if (input && active) { input.focus(); try { input.setSelectionRange(selStart, selStart); } catch { /* egal */ } }
+  }
+
+  function setupVideo() {
+    const v = document.getElementById('introVideo');
+    if (!v) return;
+    const start = document.getElementById('videoStart');
+    v.addEventListener('error', () => {
+      const wrap = document.getElementById('videoWrap');
+      if (wrap) wrap.innerHTML = '<p class="banner banner-info">Das Video kann gerade nicht abgespielt werden.</p>';
+    }, { once: true });
+    const p = v.play();
+    if (p && p.catch) p.catch(() => start && start.classList.remove('hidden'));
+  }
+
+  // -------------------------------------------------------------------------
+  // Bestellen
+
+  async function submitOrder() {
+    if (state.submitting) return;
+    const d = drinkById(state.modal && state.modal.drinkId);
+    if (!d) return;
+    state.submitting = true;
+    state.error = '';
+    const attempt = {
+      key: uuid(),
+      eventId: ev().id,
+      itemId: d.id,
+      itemName: d.name,
+      callName: state.callName.trim(),
+      startedAt: Date.now(),
+    };
+    state.pending = attempt;
+    saveJson(PENDING_KEY, attempt);
+    render();
+    await sendAttempt(attempt, { fromSummary: true });
+  }
+
+  async function sendAttempt(attempt, { fromSummary = false } = {}) {
+    try {
+      const { order } = await api('/api/guest/orders', {
+        method: 'POST',
+        timeout: 10000,
+        body: { eventId: attempt.eventId, itemId: attempt.itemId, callName: attempt.callName, idempotencyKey: attempt.key, channel: MODE, clientId: MODE === 'mobile' ? clientId() : undefined },
+      });
+      onOrderConfirmed(order);
+    } catch (err) {
+      state.submitting = false;
+      if (err.network || err.status >= 500) {
+        // Unklarer Ausgang: Bestellung evtl. angenommen. Gleicher Schlüssel bleibt erhalten.
+        state.screen = 'pending';
+        state.modal = null;
+        state.pendingMessage = '';
+        render();
+        scheduleResolve();
+        return;
+      }
+      // Eindeutige Ablehnung durch den Server: nichts wurde angelegt.
+      clearPending();
+      if (err.data && err.data.code === 'limit' && err.data.order) {
+        onOrderConfirmed(err.data.order);
+        CB.toast(err.message, 'info', 6000);
+        return;
+      }
+      if (fromSummary) {
+        state.error = err.message;
+        state.screen = 'menu';
+        render();
+      } else {
+        state.screen = 'menu';
+        state.modal = null;
+        render();
+        CB.toast(err.message, 'error', 6000);
+      }
+      loadEvent();
+    }
+  }
+
+  function scheduleResolve(ms = 3000) {
+    clearTimeout(resolveTimer);
+    resolveTimer = setTimeout(resolvePending, ms);
+  }
+
+  let resolving = false;
+  async function resolvePending() {
+    const p = state.pending;
+    if (!p || resolving) return;
+    resolving = true;
+    try {
+      // Erneut mit demselben Schlüssel senden: Der Server liefert eine bereits angenommene Bestellung unverändert zurück.
+      await sendAttempt(p);
+    } finally {
+      resolving = false;
+    }
+  }
+
+  function clearPending() {
+    state.pending = null;
+    saveJson(PENDING_KEY, null);
+    clearTimeout(resolveTimer);
+  }
+
+  function onOrderConfirmed(order) {
+    clearPending();
+    state.submitting = false;
+    state.order = order;
+    state.modal = null;
+    state.screen = 'confirm';
+    state.error = '';
+    if (MODE === 'mobile') rememberMobileOrder(order);
+    startCountdown();
+    render();
+  }
+
+  // Handy: eigene Bestellung merken und Status live anzeigen.
+  function rememberMobileOrder(order) {
+    saveJson(MY_ORDERS_KEY, { key: order.idempotencyKey, eventId: order.eventId, number: order.number });
+  }
+  function restoreMobileOrder() {
+    const mine = loadJson(MY_ORDERS_KEY);
+    if (!mine || !ev() || mine.eventId !== ev().id) return false;
+    refreshMobileOrder();
+    return false;
+  }
+  async function refreshMobileOrder() {
+    const mine = loadJson(MY_ORDERS_KEY);
+    if (!mine || !ev() || mine.eventId !== ev().id) return;
+    try {
+      const { order } = await api(`/api/guest/orders/by-key/${encodeURIComponent(mine.key)}?eventId=${encodeURIComponent(mine.eventId)}`);
+      const wasReady = state.order && state.order.status === 'ready';
+      if (['picked_up', 'cancelled'].includes(order.status) && state.screen !== 'confirm') return;
+      state.order = order;
+      if (state.screen !== 'pending' && !state.modal) state.screen = 'confirm';
+      if (order.status === 'ready' && !wasReady && navigator.vibrate) navigator.vibrate([200, 100, 200]);
+      render();
+    } catch (err) {
+      if (err.status === 404) saveJson(MY_ORDERS_KEY, null);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Kiosk-Rücksprung
+
+  function startCountdown(seconds) {
+    clearInterval(countdownTimer);
+    if (MODE !== 'kiosk') return;
+    state.countdown = seconds || ev().kioskResetSeconds || 45;
+    countdownTimer = setInterval(() => {
+      state.countdown -= 1;
+      const el = document.getElementById('cd');
+      if (el) el.textContent = state.countdown;
+      if (state.countdown <= 0) resetKiosk();
+    }, 1000);
+  }
+
+  function resetKiosk() {
+    if (state.pending) return; // nie eine mögliche Bestellung automatisch verwerfen
+    clearInterval(countdownTimer);
+    state.order = null;
+    state.modal = null;
+    state.callName = '';
+    state.error = '';
+    state.category = 'all';
+    state.submitting = false;
+    if (MODE === 'mobile') saveJson(MY_ORDERS_KEY, null);
+    state.screen = ev() && (ev().status === 'open' || ev().preview) ? startScreen() : 'closed';
+    window.scrollTo(0, 0);
+    render();
+  }
+
+  function bumpIdle() {
+    clearTimeout(idleTimer);
+    if (MODE !== 'kiosk' || !ev()) return;
+    if (!['menu'].includes(state.screen)) return;
+    idleTimer = setTimeout(() => {
+      if (state.submitting || state.pending) return;
+      resetKiosk();
+    }, (ev().idleResetSeconds || 120) * 1000);
+  }
+
+  // -------------------------------------------------------------------------
+  // Eingaben
+
+  app.addEventListener('click', (e) => {
+    const t = e.target.closest('[data-act],[data-drink],[data-cat]');
+    if (!t) return;
+    if (t.dataset.cat) { state.category = t.dataset.cat; render(); return; }
+    if (t.dataset.drink) { state.modal = { type: 'detail', drinkId: t.dataset.drink }; state.error = ''; render(); return; }
+    const act = t.dataset.act;
+    if (act === 'close-modal') {
+      if (e.target !== t) return; // nur Klick direkt auf Hintergrund bzw. Knopf
+      if (state.submitting) return;
+      state.modal = null; state.error = ''; render(); return;
+    }
+    if (act === 'menu') { state.screen = 'menu'; render(); bumpIdle(); return; }
+    if (act === 'intro') { resetKiosk(); return; }
+    if (act === 'play') { const v = document.getElementById('introVideo'); if (v) { v.play().catch(() => {}); t.parentElement.classList.add('hidden'); } return; }
+    if (act === 'choose') { state.modal = { type: 'summary', drinkId: state.modal.drinkId }; render(); setTimeout(() => { const i = document.getElementById('callName'); if (i && MODE === 'kiosk') i.focus(); }, 50); return; }
+    if (act === 'back-detail') { state.modal = { type: 'detail', drinkId: state.modal.drinkId }; state.error = ''; render(); return; }
+    if (act === 'done') { resetKiosk(); return; }
+    if (act === 'more-time') { startCountdown((ev().kioskResetSeconds || 45) + 30); render(); return; }
+    if (act === 'retry') { state.pendingMessage = 'Wir versuchen es erneut …'; render(); resolvePending(); return; }
+    if (act === 'abandon') {
+      // Bewusster Abbruch durch den Gast (mit Hinweis). Es wird nichts weiter gesendet.
+      clearPending();
+      resetKiosk();
+      return;
+    }
+  });
+
+  app.addEventListener('input', (e) => {
+    if (e.target.id === 'callName') state.callName = e.target.value;
+  });
+
+  app.addEventListener('submit', (e) => {
+    if (e.target.id === 'orderForm') { e.preventDefault(); submitOrder(); }
+  });
+
+  ['pointerdown', 'keydown', 'scroll'].forEach((t) => window.addEventListener(t, bumpIdle, { passive: true }));
+
+  // Live-Aktualisierung (Ausverkauft, Pause, Status der eigenen Bestellung)
+  CB.live({
+    onStatus: (online) => {
+      state.online = online;
+      if (online && state.pending) resolvePending();
+      if (state.screen !== 'confirm' || MODE === 'mobile') render();
+    },
+    onChange: (msg) => {
+      if (msg.topic === 'event' || msg.topic === 'reconnect' || msg.topic === 'poll') loadEvent();
+      if (MODE === 'mobile' && (msg.topic === 'orders' || msg.topic === 'reconnect' || msg.topic === 'poll')) refreshMobileOrder();
+    },
+  });
+
+  // Unbestätigte Versuche nach Neuladen weiter auflösen
+  setInterval(() => { if (state.pending && state.screen === 'pending') resolvePending(); }, 5000);
+
+  loadEvent();
+})();

@@ -1,1 +1,79 @@
-# cocktailorder
+# Cocktailbestellung
+
+Lokal betriebene Browser-Anwendung für die kostenlose Ausgabe von Cocktails und Longdrinks auf Veranstaltungen. Gäste bestellen in der Schlange auf einem iPad oder per QR-Code am eigenen Handy. Das Barteam mixt und gibt aus, ein Monitor zeigt die Abholnummern. Auf Karte, Bestätigung und Barkarte steht immer, **wer den Drink ausgibt**.
+
+Erster Einsatz: Messestand von **verdigado eG** und **netzbegrünung e.V.** Die Anwendung lässt sich für weitere Organisationen und Veranstaltungen duplizieren.
+
+## Schnellstart
+
+Voraussetzung: [Node.js](https://nodejs.org) 20 oder neuer (LTS). Weitere Pakete braucht es nicht, auch kein Internet.
+
+```bash
+# Windows: Doppelklick auf start.bat
+# macOS/Linux:
+./start.sh
+# oder direkt:
+node server/index.js --seed
+```
+
+`--seed` legt beim allerersten Start die Beispielveranstaltung mit drei Drinks an (Gartenfizz von verdigado eG, Netzwerk-Mule von netzbegrünung e.V., Grüne Brause von beiden). Ist schon eine Veranstaltung vorhanden, passiert nichts.
+
+Das Serverfenster zeigt danach die **Team-PIN** und die Adressen im Netz, zum Beispiel:
+
+```
+  Übersicht      http://192.168.1.10:8080/
+  Gäste-iPad     http://192.168.1.10:8080/kiosk
+  Gästehandy     http://192.168.1.10:8080/m
+  Bar & Ausgabe  http://192.168.1.10:8080/bar
+  Abholmonitor   http://192.168.1.10:8080/monitor
+  Administration http://192.168.1.10:8080/admin
+```
+
+Optionen: `--port 8080`, `--host 0.0.0.0`, `--data ./data`, `--pin 123456` (setzt die Team-PIN). Dieselben Werte gehen auch als Umgebungsvariablen `PORT`, `HOST`, `DATA_DIR`, `STAFF_PIN`. `PUBLIC_HOSTS=drinks.example.org` markiert zusätzliche öffentliche Hostnamen, auf denen nur die Gästeseiten erreichbar sind.
+
+## Ansichten
+
+| Adresse | Gerät | Zweck |
+|---|---|---|
+| `/kiosk` | Gäste-iPad | Einstieg, Getränkekarte, Detail mit Zutaten und Sponsor, Rufname, Bestellung, Bestätigung mit Nummer und QR-Angeboten, automatischer Rücksprung |
+| `/m` | Gästehandy | Dieselbe Bestellung mobil. Der Status der eigenen Bestellung aktualisiert sich live, Angebote erscheinen als Links |
+| `/bar` | Bar- und Ausgabe-iPads (PIN) | Tabs „Zubereitung“, „Ausgabe“, „Alle offenen“, „Verfügbarkeit“ (Ausverkauft, Bestand, Annahmepause, Handybestellung), „Verlauf“. Dazu Thekenbestellung |
+| `/monitor` | Bildschirm für Gäste | Vollbild mit Nummern „In Zubereitung“ und „Abholbereit“. Rufnamen nur, wenn ausdrücklich eingeschaltet |
+| `/admin` | Standorganisation (PIN) | Veranstaltungen anlegen, duplizieren, importieren. Organisationen, Sponsorregel, Drinks, Angebote, Einstieg mit iPad-Vorschau, Gästezugang, Texte, Prüfen und Öffnen, Auswertung und Export |
+| `/poster` | Drucker | Stand-Poster mit WLAN-QR-Code und Bestell-QR-Codes |
+
+## Ablauf in Kurzform
+
+1. **Administration → Veranstaltungen**: Veranstaltung anlegen oder eine bestehende duplizieren.
+2. **1. Organisationen** pflegen: Name ist Pflicht, Logo, Kurzname, Website und Kurzvorstellung sind optional.
+3. **2. Sponsorregel** wählen: eine Organisation, gemeinsam oder pro Drink. Ein Moduswechsel zeigt vor dem Speichern eine Vorschau je Drink.
+4. **Drinks**, **Anschlussangebote**, **Einstieg** und **Texte** pflegen.
+5. **Übersicht & Öffnen**: Die Prüfung zeigt, was fehlt. Mit der Gäste-Vorschau Testbestellungen (T-001 …) aufgeben und an der Bar durchspielen.
+6. **Veranstaltung öffnen**: Testbestellungen werden gelöscht, die echten Nummern starten bei A-001.
+7. Nach der Messe **beenden**, unter „Auswertung & Export“ CSV und Kennzahlen sichern und für die nächste Veranstaltung **duplizieren**.
+
+Betrieb, Netzwerk, Notfallablauf und öffentlicher Zugang: [docs/BETRIEB.md](docs/BETRIEB.md).
+Annahmen und Entscheidungen: [docs/ANNAHMEN.md](docs/ANNAHMEN.md).
+
+## Tests
+
+```bash
+npm test                      # Fachlogik und kompletter API-Ablauf (node:test, ohne Abhängigkeiten)
+node test/e2e.browser.js      # Browser-Durchlauf mit Playwright (vorher: npm i -D playwright && npx playwright install chromium)
+```
+
+Der Browser-Durchlauf deckt Einrichten, Sponsor-Vorschau, Öffnen, iPad-Bestellung, Bar, Monitor, Ausgabe, Handybestellung mit Live-Status, Ausverkauft, Netzabbruch beim Absenden ohne Doppelbestellung, Annahmepause, Auswertung und Duplizieren ab.
+
+## Aufbau
+
+```
+server/
+  index.js     Start, Kommandozeile
+  app.js       HTTP-Server, API, Live-Updates (Server-Sent Events), Auslieferung
+  domain.js    Fachlogik ohne I/O: resolveSponsors (zentrale Sponsorauflösung), Prüfung, Texte, Nummern, Duplizieren, Kennzahlen
+  store.js     Dauerhafte Speicherung in data/db.json (atomar, mit Sicherungskopien)
+  seed.js      Beispielveranstaltung
+  vendor/      qrcode-generator (MIT, Kazuhiko Arase) für QR-Codes ohne Internet
+public/        Seiten, CSS und JavaScript ohne Build-Schritt
+data/          Laufzeitdaten (nicht im Repository): db.json, backups/, media/
+```

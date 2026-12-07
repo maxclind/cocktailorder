@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Administration · Cocktailbestellung</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="admin">
+  <header class="admin-top">
+    <h1>Administration</h1>
+    <span id="evTitle" class="muted"></span>
+    <span class="spacer"></span>
+    <a href="/kiosk" target="_blank">Gäste-iPad</a>
+    <a href="/bar" target="_blank">Bar</a>
+    <a href="/monitor" target="_blank">Monitor</a>
+    <button class="btn btn-sm" id="logout">Abmelden</button>
+  </header>
+  <div class="admin-wrap">
+    <nav class="admin-nav" id="nav" aria-label="Bereiche"></nav>
+    <main class="admin-main" id="main"><p>Lade …</p></main>
+  </div>
+  <div class="savebar hidden" id="savebar">
+    <strong>Ungespeicherte Änderungen</strong>
+    <span class="muted small" id="saveHint"></span>
+    <span class="spacer"></span>
+    <button class="btn" id="discard">Verwerfen</button>
+    <button class="btn btn-primary" id="save">Speichern</button>
+  </div>
+  <script src="/js/common.js"></script>
+  <script src="/js/admin.js"></script>
+</body>
+</html>

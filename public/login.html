@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Team-Anmeldung</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <main class="login card stack">
+    <h1>Team-Anmeldung</h1>
+    <p class="muted">Bar, Ausgabe und Administration sind mit der Team-PIN geschützt. Die PIN steht beim Start im Serverfenster.</p>
+    <form id="f" class="stack">
+      <input id="pin" type="password" inputmode="numeric" autocomplete="current-password" aria-label="Team-PIN" required autofocus>
+      <p id="err" class="banner banner-danger hidden"></p>
+      <button class="btn btn-primary btn-lg" style="width:100%">Anmelden</button>
+    </form>
+  </main>
+  <script src="/js/common.js"></script>
+  <script src="/js/login.js"></script>
+</body>
+</html>

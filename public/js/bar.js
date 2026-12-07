@@ -1,0 +1,258 @@
+'use strict';
+// Bar- und Ausgabeansicht. Mehrere Geräte arbeiten gleichzeitig mit denselben Bestellungen.
+
+(() => {
+  const { html, api, statusLabel, channelLabel, minutesSince, fmtTime } = CB;
+  const params = new URLSearchParams(location.search);
+  const main = document.getElementById('main');
+  const modal = document.getElementById('modal');
+  const banner = document.getElementById('banner');
+  const stationInput = document.getElementById('station');
+  const accepting = document.getElementById('accepting');
+
+  const state = {
+    tab: params.get('view') || localStorage.getItem('cb.bar.tab') || 'prep',
+    event: null,
+    orders: [],
+    online: true,
+    confirmCancel: null,
+    busy: new Set(),
+    knownIds: null,
+    sound: localStorage.getItem('cb.bar.sound') === '1',
+  };
+  stationInput.value = localStorage.getItem('cb.bar.station') || '';
+  stationInput.addEventListener('change', () => localStorage.setItem('cb.bar.station', stationInput.value.trim()));
+
+  const byCreated = (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt);
+  const prepOrders = () => state.orders.filter((o) => o.status === 'new' || o.status === 'in_progress').sort(byCreated);
+  const readyOrders = () => state.orders.filter((o) => o.status === 'ready').sort((a, b) => Date.parse(a.readyAt) - Date.parse(b.readyAt));
+  const doneOrders = () => state.orders.filter((o) => o.status === 'picked_up' || o.status === 'cancelled').sort((a, b) => Date.parse(b.pickedUpAt || b.cancelledAt) - Date.parse(a.pickedUpAt || a.cancelledAt));
+
+  async function load() {
+    try {
+      const data = await api('/api/bar/state');
+      state.event = data.event;
+      const ids = new Set(data.orders.map((o) => o.id));
+      if (state.knownIds && state.sound) {
+        const fresh = data.orders.filter((o) => !state.knownIds.has(o.id) && o.status === 'new');
+        if (fresh.length) beep();
+      }
+      state.knownIds = ids;
+      state.orders = data.orders;
+      state.online = true;
+      render();
+    } catch (err) {
+      if (err.network) { state.online = false; renderBanner(); }
+      else CB.toast(err.message, 'error');
+    }
+  }
+
+  function beep() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.frequency.value = 880;
+      g.gain.value = 0.08;
+      o.connect(g).connect(ctx.destination);
+      o.start();
+      o.stop(ctx.currentTime + 0.18);
+    } catch { /* kein Ton möglich */ }
+  }
+
+  function renderBanner() {
+    CB.connectionBadge(document.getElementById('conn'), state.online);
+    const e = state.event;
+    let out = '';
+    if (!state.online) out = html`<div class="banner banner-danger" style="margin:1rem">Keine Verbindung zum Standserver. Angezeigt wird der letzte Stand. Notfallablauf: Bestellungen auf Papier notieren (siehe Betriebshandbuch).</div>`;
+    else if (!e) out = html`<div class="banner banner-warn" style="margin:1rem">Es ist keine Veranstaltung aktiv. Bitte in der Administration eine Veranstaltung aktivieren.</div>`;
+    else if (e.status === 'draft') out = html`<div class="banner banner-warn" style="margin:1rem">Testbetrieb: Die Veranstaltung ist noch nicht geöffnet. Testbestellungen haben T-Nummern.</div>`;
+    else if (e.status === 'closed') out = html`<div class="banner banner-warn" style="margin:1rem">Die Veranstaltung ist beendet.</div>`;
+    else if (!e.acceptingOrders) out = html`<div class="banner banner-warn" style="margin:1rem">Annahmepause: Gäste können gerade nicht bestellen.</div>`;
+    banner.innerHTML = String(out);
+  }
+
+  function orderCard(o) {
+    const line = o.lines[0];
+    const mins = minutesSince(o.createdAt);
+    const late = (o.status === 'new' || o.status === 'in_progress') && mins >= 10;
+    const busy = state.busy.has(o.id);
+    const dis = busy ? 'disabled' : '';
+    let actions = '';
+    if (state.confirmCancel === o.id) {
+      actions = html`<div class="actions"><button class="btn btn-danger" data-do="cancel" data-id="${o.id}" ${dis}>Wirklich stornieren</button><button class="btn" data-do="cancel-abort">Nein</button></div>`;
+    } else if (o.status === 'new') {
+      actions = html`<div class="actions"><button class="btn" data-do="in_progress" data-id="${o.id}" ${dis}>Übernehmen</button><button class="btn btn-primary" data-do="ready" data-id="${o.id}" ${dis}>Abholbereit</button></div>`;
+    } else if (o.status === 'in_progress') {
+      actions = html`<div class="actions"><button class="btn btn-primary btn-lg" data-do="ready" data-id="${o.id}" ${dis}>Abholbereit</button></div><div class="row small"><button class="btn btn-sm btn-ghost" data-do="new" data-id="${o.id}" ${dis}>Freigeben</button></div>`;
+    } else if (o.status === 'ready') {
+      actions = html`<div class="actions"><button class="btn btn-primary btn-lg" data-do="picked_up" data-id="${o.id}" ${dis}>Ausgegeben</button></div><div class="row small"><button class="btn btn-sm btn-ghost" data-do="in_progress" data-id="${o.id}" ${dis}>Zurück in Zubereitung</button></div>`;
+    } else if (o.status === 'picked_up') {
+      actions = html`<div class="row small"><button class="btn btn-sm" data-do="ready" data-id="${o.id}" ${dis}>Doch nicht ausgegeben</button></div>`;
+    } else if (o.status === 'cancelled') {
+      actions = html`<div class="row small"><button class="btn btn-sm" data-do="new" data-id="${o.id}" ${dis}>Storno zurücknehmen</button></div>`;
+    }
+    const recipe = line.recipe || {};
+    const showRecipe = ['new', 'in_progress'].includes(o.status);
+    return html`<article class="order st-${o.status} ${late ? 'late' : ''}">
+      <div class="row"><span class="num">${o.number}</span><span class="spacer"></span><span class="pill ${o.status === 'ready' ? '' : 'pill-muted'}">${statusLabel(o.status)}</span></div>
+      ${o.callName ? html`<div class="callname">Rufname: <strong>${o.callName}</strong></div>` : html`<div class="callname muted">ohne Rufnamen · Nummer aufrufen</div>`}
+      <div class="drinkname">${line.name} ${line.alcoholFree ? html`<span class="pill badge-af">alkoholfrei</span>` : ''}</div>
+      <div class="handover"><div class="say">Bei der Übergabe sagen · so sah es der Gast</div><div class="text">${line.sponsorText}</div></div>
+      ${showRecipe && (recipe.amounts || recipe.steps || recipe.garnish || recipe.glass) ? html`<details ${o.status === 'in_progress' ? 'open' : ''}><summary>Rezept</summary><div class="recipe">${recipe.glass ? html`<div><strong>Glas:</strong> ${recipe.glass}</div>` : ''}${recipe.amounts ? html`<div><strong>Mengen:</strong> ${recipe.amounts}</div>` : ''}${recipe.steps ? html`<div><strong>Zubereitung:</strong> ${recipe.steps}</div>` : ''}${recipe.garnish ? html`<div><strong>Garnitur:</strong> ${recipe.garnish}</div>` : ''}</div></details>` : ''}
+      ${showRecipe ? html`<div class="small muted">Zutaten: ${line.ingredients.join(', ')}</div>` : ''}
+      <div class="meta">${channelLabel(o.channel)} · bestellt ${fmtTime(o.createdAt)} (vor ${mins} min)${o.claimedBy ? html` · übernommen von ${o.claimedBy}` : ''}${o.test ? ' · TEST' : ''}${o.cancelReason ? html` · ${o.cancelReason}` : ''}</div>
+      ${actions}
+      ${['new', 'in_progress', 'ready'].includes(o.status) && state.confirmCancel !== o.id ? html`<div class="row small"><span class="spacer"></span><button class="btn btn-sm btn-ghost" data-do="cancel-ask" data-id="${o.id}">Stornieren</button></div>` : ''}
+    </article>`;
+  }
+
+  function renderAvailability() {
+    const e = state.event;
+    if (!e) return '';
+    return html`<section class="stack">
+      <div class="card row">
+        <label class="switch"><input type="checkbox" data-toggle="accepting" ${e.acceptingOrders ? 'checked' : ''}> Bestellannahme offen</label>
+        <label class="switch"><input type="checkbox" data-toggle="mobile" ${e.mobileOrdering ? 'checked' : ''}> Handybestellung per QR-Code aktiv</label>
+        <label class="switch"><input type="checkbox" data-toggle="sound" ${state.sound ? 'checked' : ''}> Ton bei neuer Bestellung</label>
+      </div>
+      <div class="avail">${e.drinks.filter((d) => d.status === 'published').map((d) => html`<div class="card stack">
+        <div class="row"><strong style="font-size:1.2rem">${d.name}</strong><span class="spacer"></span>${d.soldOut || d.stock === 0 ? html`<span class="pill pill-danger">ausverkauft</span>` : html`<span class="pill">verfügbar</span>`}</div>
+        <div class="small muted">${d.sponsors.join(' & ')}</div>
+        <div class="row">
+          <button class="btn ${d.soldOut ? 'btn-primary' : 'btn-danger'}" data-soldout="${d.id}" data-value="${d.soldOut ? '0' : '1'}">${d.soldOut ? 'Wieder verfügbar' : 'Ausverkauft'}</button>
+          <label class="small">Bestand <input type="number" min="0" style="width:5rem" class="btn btn-sm" data-stock="${d.id}" value="${d.stock == null ? '' : d.stock}" placeholder="∞"></label>
+        </div>
+      </div>`)}</div>
+      ${e.drinks.some((d) => d.status !== 'published') ? html`<p class="small muted">Ausgeblendete Drinks werden in der Administration veröffentlicht.</p>` : ''}
+    </section>`;
+  }
+
+  function render() {
+    renderBanner();
+    const e = state.event;
+    document.getElementById('evName').textContent = e ? e.name : 'Bar';
+    accepting.checked = !!(e && e.acceptingOrders);
+    document.getElementById('cPrep').textContent = prepOrders().length;
+    document.getElementById('cPickup').textContent = readyOrders().length;
+    document.querySelectorAll('#tabs button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === state.tab)));
+    let list = [];
+    let empty = '';
+    if (state.tab === 'prep') { list = prepOrders(); empty = 'Keine offenen Bestellungen. Zeit für Eis und Garnitur.'; }
+    if (state.tab === 'pickup') { list = readyOrders(); empty = 'Gerade ist nichts abholbereit.'; }
+    if (state.tab === 'all') { list = [...prepOrders(), ...readyOrders()]; empty = 'Keine offenen Bestellungen.'; }
+    if (state.tab === 'history') { list = doneOrders().slice(0, 60); empty = 'Noch nichts ausgegeben.'; }
+    if (state.tab === 'avail') { main.innerHTML = String(renderAvailability()); return; }
+    main.innerHTML = String(list.length ? html`<div class="orders">${list.map(orderCard)}</div>` : html`<p class="empty">${empty}</p>`);
+  }
+
+  async function setStatus(id, status, reason) {
+    const order = state.orders.find((o) => o.id === id);
+    if (!order) return;
+    state.busy.add(id);
+    render();
+    try {
+      const { order: updated } = await api(`/api/bar/orders/${id}/status`, { method: 'POST', body: { status, expectedStatus: order.status, station: stationInput.value.trim(), reason } });
+      Object.assign(order, updated);
+    } catch (err) {
+      CB.toast(err.message, 'error', 5000);
+      await load();
+    } finally {
+      state.busy.delete(id);
+      state.confirmCancel = null;
+      render();
+    }
+  }
+
+  main.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-do],[data-soldout]');
+    if (!b) return;
+    if (b.dataset.soldout) {
+      try {
+        await api(`/api/bar/drinks/${b.dataset.soldout}`, { method: 'PATCH', body: { soldOut: b.dataset.value === '1' } });
+        await load();
+      } catch (err) { CB.toast(err.message, 'error'); }
+      return;
+    }
+    const d = b.dataset.do;
+    if (d === 'cancel-ask') { state.confirmCancel = b.dataset.id; render(); return; }
+    if (d === 'cancel-abort') { state.confirmCancel = null; render(); return; }
+    if (d === 'cancel') return setStatus(b.dataset.id, 'cancelled', `storniert an ${stationInput.value.trim() || 'Theke'}`);
+    setStatus(b.dataset.id, d);
+  });
+
+  main.addEventListener('change', async (e) => {
+    const t = e.target;
+    if (t.dataset.stock) {
+      try {
+        await api(`/api/bar/drinks/${t.dataset.stock}`, { method: 'PATCH', body: { stock: t.value === '' ? null : Number(t.value) } });
+        await load();
+      } catch (err) { CB.toast(err.message, 'error'); }
+    }
+    if (t.dataset.toggle === 'sound') {
+      state.sound = t.checked;
+      localStorage.setItem('cb.bar.sound', t.checked ? '1' : '0');
+      if (t.checked) beep();
+    }
+    if (t.dataset.toggle === 'accepting' || t.dataset.toggle === 'mobile') {
+      try {
+        const body = t.dataset.toggle === 'accepting' ? { acceptingOrders: t.checked } : { acceptingOrders: state.event.acceptingOrders, mobileOrdering: t.checked };
+        await api('/api/bar/accepting', { method: 'POST', body });
+        await load();
+      } catch (err) { CB.toast(err.message, 'error'); }
+    }
+  });
+
+  accepting.addEventListener('change', async () => {
+    try {
+      await api('/api/bar/accepting', { method: 'POST', body: { acceptingOrders: accepting.checked } });
+      CB.toast(accepting.checked ? 'Bestellannahme ist wieder offen.' : 'Annahmepause aktiv.', 'ok');
+      await load();
+    } catch (err) { CB.toast(err.message, 'error'); accepting.checked = !accepting.checked; }
+  });
+
+  document.getElementById('tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tab]');
+    if (!b) return;
+    state.tab = b.dataset.tab;
+    localStorage.setItem('cb.bar.tab', state.tab);
+    render();
+  });
+
+  // Thekenbestellung: für Gäste ohne Gerät oder wenn das Gäste-iPad ausfällt.
+  document.getElementById('manualBtn').addEventListener('click', () => {
+    const e = state.event;
+    if (!e) return;
+    const avail = e.drinks.filter((d) => d.status === 'published' && !d.soldOut && d.stock !== 0);
+    modal.innerHTML = String(html`<div class="sheet-backdrop"><form class="sheet stack" id="manualForm">
+      <h2>Bestellung an der Theke erfassen</h2>
+      <label class="f"><span>Drink</span><select name="itemId" required>${avail.map((d) => html`<option value="${d.id}">${d.name} · ${d.sponsors.join(' & ')}</option>`)}</select></label>
+      <label class="f"><span>Rufname (freiwillig)</span><input type="text" name="callName" maxlength="30"></label>
+      <div class="sheet-actions"><button type="button" class="btn" data-close>Abbrechen</button><button class="btn btn-primary">Anlegen</button></div>
+    </form></div>`);
+    const form = document.getElementById('manualForm');
+    const key = CB.uuid();
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(form);
+      form.querySelector('.btn-primary').disabled = true;
+      try {
+        const { order } = await api('/api/bar/orders', { method: 'POST', body: { eventId: e.id, itemId: fd.get('itemId'), callName: fd.get('callName'), idempotencyKey: key } });
+        modal.innerHTML = String(html`<div class="sheet-backdrop"><div class="sheet" style="text-align:center"><p>Bestellnummer für den Gast:</p><div class="num" style="font-size:5rem;font-weight:900">${order.number}</div><p class="handover text">${order.lines[0].sponsorText}</p><button class="btn btn-primary btn-lg" data-close>OK</button></div></div>`);
+        load();
+      } catch (err) {
+        CB.toast(err.message, 'error', 6000);
+        form.querySelector('.btn-primary').disabled = false;
+      }
+    });
+  });
+  modal.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) modal.innerHTML = ''; });
+
+  CB.live({
+    onStatus: (online) => { state.online = online; renderBanner(); },
+    onChange: () => load(),
+    pollMs: 8000,
+  });
+  setInterval(() => { if (state.tab !== 'avail') render(); }, 30000); // Wartezeiten aktualisieren
+  load();
+})();
