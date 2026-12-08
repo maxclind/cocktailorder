@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.4.0',
+    version: '1.5.0',
     topics: [
       {
         id: 'start',
@@ -37,8 +37,17 @@ In Bar und Administration oben rechts „Ansicht wechseln“. Auf Monitor und G�
         id: 'einrichten',
         title: 'Veranstaltung einrichten und öffnen',
         sections: ['overview', 'basics', 'orgs', 'sponsor', 'drinks', 'offers', 'texts'],
-        covers: ['hostLabel', 'orderPrefix', 'kioskResetSeconds', 'idleResetSeconds', 'intro', 'texts'],
+        covers: ['features', 'hostLabel', 'orderPrefix', 'kioskResetSeconds', 'idleResetSeconds', 'intro', 'texts'],
         text: `Die Bereiche links arbeitest du von oben nach unten ab. Gespeichert wird mit der Leiste unten.
+
+## Zuerst: Was gibt es bei dieser Veranstaltung?
+Ganz oben unter „Grunddaten & Einstieg“ legst du fest, welche Möglichkeiten die Veranstaltung braucht:
+- **Auch kostenpflichtige Artikel** (aus = alles kostenlos und gesponsert)
+- **★ Bevorzugte Gruppen** (Mitglieder, Ehrengäste, Zeitfenster)
+- **Freiwillige Spende**
+- **Mehrere Ausgabestationen** (z. B. Bar und Snacktheke)
+
+Was aus ist, verschwindet aus Navigation, Formularen, Bar und Auswertung. Eingetragene Daten bleiben erhalten und sind beim Wiedereinschalten wieder da. Neue Veranstaltungen starten mit allem aus; ältere bekommen die Schalter passend zu dem, was schon eingerichtet war.
 
 ## Reihenfolge
 - **Grunddaten & Einstieg:** Name, Gastgeberzeile, Präfix der Bestellnummer, Rücksprungzeiten des iPads, Ablauf an der Bar und was das iPad vor der Karte zeigt (Text, Bild oder Video).
@@ -79,6 +88,8 @@ Einstellbar unter Grunddaten („Ablauf an der Bar“), jederzeit änderbar:
         sections: ['groups'],
         covers: ['priorityGroups', 'exclusiveWindows'],
         text: `Bevorzugte Gruppen bestellen am Handy, auch wenn die Handybestellung für andere aus ist, bekommen eigene Nummern (z. B. M-001), stehen an der Bar oben und sind mit ★ markiert. Alle Gruppen haben dieselben Einstellungen.
+
+Der Bereich erscheint, sobald unter „Grunddaten“ **★ Bevorzugte Gruppen** eingeschaltet ist. Ausgeschaltet wirken die Gruppen nicht, bleiben aber gespeichert.
 
 ## Zugang
 - **Persönliche Codes:** jede Person hat einen eigenen Link aus der Mitgliederliste. Du wählst, aus welchen Organisationen die Personen kommen (z. B. nur netzbegrünung e.V.) und ob nur Personen mit Zusage bevorzugt werden. Einzeln sperrbar.
@@ -149,7 +160,7 @@ Mit dem Haken „In diesem Zeitfenster bestellen nur bevorzugte Gruppen“ oder 
         title: 'Freiwillige Spende',
         sections: ['donation'],
         covers: ['donation'],
-        text: `Nach der Bestellung sehen Gäste, wie sie die Vereinsarbeit unterstützen können. Der Drink bleibt kostenlos, die App erfährt nichts über Zahlungen.
+        text: `Nach der Bestellung sehen Gäste, wie sie die Vereinsarbeit unterstützen können. Der Drink bleibt kostenlos, die App erfährt nichts über Zahlungen. Eingeschaltet wird die Spende unter „Grunddaten“ (oder hier im Bereich).
 
 - **GiroCode:** QR-Code für die Banking-App mit Empfänger, IBAN und Verwendungszweck. Am Handy stehen die Bankdaten zum Kopieren.
 - **PayPal-Link** und **SumUp-Link:** öffnen die Seite des Anbieters.
@@ -160,7 +171,9 @@ Mit dem Haken „In diesem Zeitfenster bestellen nur bevorzugte Gruppen“ oder 
         title: 'Snacks, Preise und Bezahlung (vorbereitet)',
         sections: [],
         covers: ['stations', 'currency', 'maxItemsPerOrder', 'payment'],
-        text: `Neben kostenlosen Drinks kann die Karte später auch Snacks und kostenpflichtige Artikel führen. Das Datenmodell ist vorbereitet, die Bezahlung selbst (SumUp-Kartenleser) ist **noch nicht eingebaut**. Solange „Bezahlung“ auf **Aus** steht, ändert sich am Ablauf nichts.
+        text: `Neben kostenlosen Drinks kann die Karte später auch Snacks und kostenpflichtige Artikel führen. Das Datenmodell ist vorbereitet, die Bezahlung selbst (SumUp-Kartenleser) ist **noch nicht eingebaut**.
+
+Preise, Verkäufer und Bezahlung erscheinen erst, wenn unter „Grunddaten“ **Auch kostenpflichtige Artikel** eingeschaltet ist, Stationen erst mit **Mehrere Ausgabestationen**. Ist „kostenpflichtig“ aus, gelten alle Artikel als kostenlos, auch wenn früher ein Preis eingetragen war; sie brauchen dann einen Sponsor.
 
 ## Felder pro Artikel (unter „Drinks & Kategorien“)
 - **Art:** Drink oder Snack.
@@ -170,7 +183,7 @@ Mit dem Haken „In diesem Zeitfenster bestellen nur bevorzugte Gruppen“ oder 
 ## Stationen, Mengen und Bezahlung
 - **Stationen:** wo Artikel zubereitet bzw. ausgegeben werden. Ab zwei Stationen gibt es an der Bar einen Stationsfilter.
 - **Artikel pro Bestellung:** wie viele Artikel Gäste ohne bevorzugte Gruppe auf einmal bestellen dürfen (1 bis 10).
-- **Bezahlung:** Aus (Standard), von Hand an der Bar bestätigen oder später SumUp-Kartenterminal. Zeitpunkt: vor der Zubereitung oder bei der Ausgabe. Mit „vor der Zubereitung“ lässt sich eine unbezahlte Bestellung nicht weiterschalten.
+- **Bezahlung:** von Hand an der Bar bestätigen oder später SumUp-Kartenterminal. Zeitpunkt: vor der Zubereitung oder bei der Ausgabe. Mit „vor der Zubereitung“ lässt sich eine unbezahlte Bestellung nicht weiterschalten.
 - **Währung** ist Euro.
 
 ## An der Bar

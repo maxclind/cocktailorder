@@ -2,6 +2,9 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.5.0 – 2026-12-08
+- **Grundentscheidungen pro Veranstaltung** ganz oben unter „Grunddaten & Einstieg“: auch kostenpflichtige Artikel (sonst alles kostenlos), bevorzugte Gruppen, freiwillige Spende, mehrere Ausgabestationen. Was aus ist, wird in Administration, Bar und Auswertung ausgeblendet und wirkt nicht; die Daten bleiben erhalten. Bestehende Veranstaltungen bekommen die Schalter passend zum bisherigen Stand.
+
 ## 1.4.0 – 2026-12-08
 - **Snacks und Bezahlung vorbereitet:** Artikel haben Art, Preis, MwSt.-Satz, Verkäufer, Station, Höchstmenge pro Bestellung, Anfangsbestand und Allergene. Bestellungen speichern Betrag und Zahlstatus, jede Position hat einen eigenen Status. Neue Einstellungen: Stationen, Artikel pro Bestellung, Bezahlung (Standard „Aus“, Ablauf unverändert) mit Zeitpunkt.
 - Bar: bei eingeschalteter Bezahlung Betrag, Zahlstatus und Knöpfe „Bezahlt“/„Erlassen“; Stationsfilter ab zwei Stationen.

@@ -14,6 +14,14 @@
   ];
   // 14 Hauptallergene nach LMIV (gleiche Liste wie server/domain.js)
   const ALLERGENS = [['gluten', 'Gluten'], ['crustaceans', 'Krebstiere'], ['eggs', 'Eier'], ['fish', 'Fisch'], ['peanuts', 'Erdnüsse'], ['soy', 'Soja'], ['milk', 'Milch'], ['nuts', 'Schalenfrüchte'], ['celery', 'Sellerie'], ['mustard', 'Senf'], ['sesame', 'Sesam'], ['sulphites', 'Sulfite'], ['lupin', 'Lupinen'], ['molluscs', 'Weichtiere']].map(([id, name]) => ({ id, name }));
+  // Grundentscheidungen der Veranstaltung (Grunddaten, ganz oben). Spende nutzt settings.donation.enabled.
+  const feat = (d = state.draft) => {
+    const f0 = (d && d.settings && d.settings.features) || {};
+    return { paid: !!f0.paid, groups: !!f0.groups, stations: !!f0.stations, donation: !!(d && d.settings && d.settings.donation && d.settings.donation.enabled) };
+  };
+  // Bereiche, die nur bei eingeschalteter Grundentscheidung in der Navigation stehen
+  const SECTION_FEATURE = { groups: 'groups', donation: 'donation' };
+
   const SECTIONS = [
     { id: 'overview', label: 'Übersicht & Öffnen' },
     { id: 'basics', label: 'Grunddaten & Einstieg' },
@@ -146,7 +154,7 @@
     const d = state.draft;
     nav.innerHTML = String(html`
       <button data-section="events" aria-current="${state.section === 'events'}">Veranstaltungen</button>
-      ${d ? html`<div class="navsep">${d.name}</div>${SECTIONS.map((s) => html`<button data-section="${s.id}" aria-current="${state.section === s.id}">${s.label}</button>`)}` : ''}
+      ${d ? html`<div class="navsep">${d.name}</div>${SECTIONS.filter((s) => !SECTION_FEATURE[s.id] || feat(d)[SECTION_FEATURE[s.id]] || state.section === s.id).map((s) => html`<button data-section="${s.id}" aria-current="${state.section === s.id}">${s.label}</button>`)}` : ''}
       <div class="navsep">Alle Veranstaltungen</div>
       <button data-section="members" aria-current="${state.section === 'members'}">★ Mitgliederlisten</button>
       <div class="navsep">System</div>
@@ -309,7 +317,19 @@
     const w = state.previewOrientation === 'landscape' ? 1024 : 768;
     const h = state.previewOrientation === 'landscape' ? 768 : 1024;
     const scale = 0.55;
+    d.settings.features = { paid: false, groups: false, stations: false, ...(d.settings.features || {}) };
+    if (!d.settings.donation) d.settings.donation = { enabled: false, options: [] };
+    if (d.settings.features.paid && d.settings.payment && d.settings.payment.mode === 'none') d.settings.payment.mode = 'manual';
     return html`<h2>Grunddaten & Einstieg</h2>
+      <section class="card stack features-card"><h3 style="margin:0">Was gibt es bei dieser Veranstaltung?</h3>
+        <p class="small muted" style="margin:0">Was hier aus ist, verschwindet aus Administration, Bar und Auswertung. Eingetragene Daten bleiben erhalten und sind beim Wiedereinschalten wieder da.</p>
+        <div class="feature-list">
+          <label class="check"><input type="checkbox" data-bind="settings.features.paid" data-rerender ${d.settings.features.paid ? 'checked' : ''}> <span><strong>Auch kostenpflichtige Artikel</strong> (z. B. Snacks) <small class="muted">Aus: alles ist kostenlos und gesponsert, keine Preis- und Bezahlfelder.</small></span></label>
+          <label class="check"><input type="checkbox" data-bind="settings.features.groups" data-rerender ${d.settings.features.groups ? 'checked' : ''}> <span><strong>★ Bevorzugte Gruppen</strong> <small class="muted">Mitglieder mit persönlichem Code, Ehrengäste mit Gruppenlink, Zeitfenster.</small></span></label>
+          <label class="check"><input type="checkbox" data-bind="settings.donation.enabled" data-rerender ${d.settings.donation.enabled ? 'checked' : ''}> <span><strong>Freiwillige Spende</strong> <small class="muted">Spendenmöglichkeiten nach der Bestellung.</small></span></label>
+          <label class="check"><input type="checkbox" data-bind="settings.features.stations" data-rerender ${d.settings.features.stations ? 'checked' : ''}> <span><strong>Mehrere Ausgabestationen</strong> <small class="muted">z. B. Bar und Snacktheke, mit Stationsfilter an der Bar.</small></span></label>
+        </div>
+      </section>
       <section class="card"><div class="form-grid">
         ${f('Name der Veranstaltung', text('name'))}
         ${f('Gastgeberzeile (Monitor, Poster)', text('settings.hostLabel'), 'z. B. „verdigado eG & netzbegrünung e.V.“ – ersetzt nicht den Sponsor am Drink.')}
@@ -433,7 +453,7 @@
     const rest = state.draft.organizations.filter((o) => !ids.includes(o.id));
     return html`<div class="row">${ids.map((id, i) => html`<span class="org-chip">${i + 1}. ${orgName(id)} ${i > 0 ? html`<button class="btn btn-sm btn-ghost" data-dsmove="${dr.id}" data-org="${id}" title="nach vorne">↑</button>` : ''}<button class="btn btn-sm btn-ghost" data-dsremove="${dr.id}" data-org="${id}" aria-label="entfernen">✕</button></span>`)}
       ${rest.map((o) => html`<button class="btn btn-sm" data-dsadd="${dr.id}" data-org="${o.id}">+ ${o.name || '(ohne Namen)'}</button>`)}
-      ${ids.length === 0 ? (dr.priceCents > 0 ? html`<span class="pill pill-muted">kostenpflichtig, ohne Sponsor</span>` : html`<span class="pill pill-danger">kein Sponsor</span>`) : ''}</div>`;
+      ${ids.length === 0 ? (feat().paid && dr.priceCents > 0 ? html`<span class="pill pill-muted">kostenpflichtig, ohne Sponsor</span>` : html`<span class="pill pill-danger">kein Sponsor</span>`) : ''}</div>`;
   }
 
   function viewDrinks() {
@@ -441,6 +461,8 @@
     const catOpts = d.categories.map((c) => ({ value: c.id, label: c.name }));
     d.settings.stations = d.settings.stations && d.settings.stations.length ? d.settings.stations : [{ id: 'bar', name: 'Bar' }];
     d.settings.payment = { mode: 'none', timing: 'at_pickup', readers: [], ...(d.settings.payment || {}) };
+    const fe = feat(d);
+    if (fe.paid && d.settings.payment.mode === 'none') d.settings.payment.mode = 'manual';
     const stationOpts = d.settings.stations.map((st) => ({ value: st.id, label: st.name || st.id }));
     const euro = (cents) => (cents == null || cents === '' ? '' : (Number(cents) / 100).toFixed(2).replace('.', ','));
     return html`<h2>Drinks & Kategorien</h2>
@@ -455,7 +477,7 @@
           <div class="list-head">${dr.imageUrl ? html`<img class="thumb" src="${dr.imageUrl}" alt="">` : ''}<h3>${dr.name || '(neuer Drink)'}</h3>
             <span class="pill ${dr.status === 'published' ? '' : 'pill-muted'}">${dr.status === 'published' ? 'veröffentlicht' : 'ausgeblendet'}</span>
             ${dr.soldOut ? html`<span class="pill pill-danger">ausverkauft</span>` : ''}
-            <span class="small muted">${!eff.length && dr.priceCents > 0 ? html`Preis ${euro(dr.priceCents)} €` : html`Sponsor: ${eff.length ? eff.join(', ') : html`<span style="color:var(--danger)">fehlt</span>`}`}</span>
+            <span class="small muted">${!eff.length && fe.paid && dr.priceCents > 0 ? html`Preis ${euro(dr.priceCents)} €` : html`Sponsor: ${eff.length ? eff.join(', ') : html`<span style="color:var(--danger)">fehlt</span>`}`}</span>
             <span class="spacer"></span>
             <button class="btn btn-sm" data-drinkmove="${dr.id}" data-dir="-1" ${i === 0 ? 'disabled' : ''}>↑</button>
             <button class="btn btn-sm" data-drinkmove="${dr.id}" data-dir="1" ${i === d.drinks.length - 1 ? 'disabled' : ''}>↓</button>
@@ -478,11 +500,11 @@
             ${f('Garnitur', text(`drinks.#${dr.id}.recipe.garnish`))}
             ${f('Rezeptmengen', area(`drinks.#${dr.id}.recipe.amounts`, 'rows="2"'), '', true)}
             ${f('Arbeitsschritte', area(`drinks.#${dr.id}.recipe.steps`, 'rows="3"'), '', true)}
-            <div class="f wide"><span>Verkauf und Station (vorbereitet für Snacks und Bezahlung)</span><small>Ohne Preis ist der Artikel kostenlos und braucht einen Sponsor. Mit Preis ist er kostenpflichtig; Sponsor nur, wenn im Modus „pro Drink“ ausdrücklich zugeordnet.</small></div>
-            ${f('Preis in € (leer = kostenlos)', html`<input type="text" inputmode="decimal" data-priceeuro="${dr.id}" value="${euro(dr.priceCents)}" placeholder="z. B. 3,50">`)}
-            ${f('Mehrwertsteuer', select(`drinks.#${dr.id}.vatRate`, [{ value: '19', label: '19 %' }, { value: '7', label: '7 %' }, { value: '0', label: '0 %' }], { empty: '– nicht angegeben –' }))}
-            ${f('Verkäufer (bei Preis Pflicht)', select(`drinks.#${dr.id}.sellerOrgId`, orgOptions(), { empty: '– keiner –' }))}
-            ${f('Station', select(`drinks.#${dr.id}.stationId`, stationOpts, { empty: false }), 'Wo der Artikel zubereitet bzw. ausgegeben wird.')}
+            <div class="f wide"><span>${fe.paid ? 'Verkauf, Menge und Bestand' : 'Menge und Bestand'}</span>${fe.paid ? html`<small>Ohne Preis ist der Artikel kostenlos und braucht einen Sponsor. Mit Preis ist er kostenpflichtig; Sponsor nur, wenn im Modus „pro Drink“ ausdrücklich zugeordnet.</small>` : ''}</div>
+            ${fe.paid ? f('Preis in € (leer = kostenlos)', html`<input type="text" inputmode="decimal" data-priceeuro="${dr.id}" value="${euro(dr.priceCents)}" placeholder="z. B. 3,50">`) : ''}
+            ${fe.paid ? f('Mehrwertsteuer', select(`drinks.#${dr.id}.vatRate`, [{ value: '19', label: '19 %' }, { value: '7', label: '7 %' }, { value: '0', label: '0 %' }], { empty: '– nicht angegeben –' })) : ''}
+            ${fe.paid ? f('Verkäufer (bei Preis Pflicht)', select(`drinks.#${dr.id}.sellerOrgId`, orgOptions(), { empty: '– keiner –' })) : ''}
+            ${fe.stations ? f('Station', select(`drinks.#${dr.id}.stationId`, stationOpts, { empty: false }), 'Wo der Artikel zubereitet bzw. ausgegeben wird.') : ''}
             ${f('Höchstens pro Bestellung', num(`drinks.#${dr.id}.maxPerOrder`, 'min="1" placeholder="ohne Grenze"'))}
             ${f('Startbestand für neue Veranstaltungen', num(`drinks.#${dr.id}.initialStock`, 'min="0" placeholder="unbegrenzt"'), 'Wird beim Duplizieren als Bestand gesetzt.')}
             <div class="f wide"><span>Allergene (LMIV, zusätzlich zum Freitext)</span><div class="row" style="flex-wrap:wrap;gap:.2rem .9rem">${ALLERGENS.map((a) => html`<label class="check"><input type="checkbox" data-allergen="${dr.id}" value="${a.id}" ${(dr.allergenCodes || []).includes(a.id) ? 'checked' : ''}> ${a.name}</label>`)}</div></div>
@@ -491,14 +513,14 @@
         </div>`;
       })}
       <p style="margin-top:1rem"><button class="btn btn-primary" data-act="add-drink">+ Drink hinzufügen</button></p></section>
-      <section class="card stack" style="margin-top:1.5rem"><h3 style="margin:0">Stationen, Mengen und Bezahlung (vorbereitet)</h3>
-        <p class="small muted" style="margin:0">Für Snacks oder eine zweite Theke. Solange die Bezahlung „aus“ ist und kein Artikel einen Preis hat, ändert sich nichts am heutigen Ablauf. Die Anbindung an SumUp-Kartenterminals ist vorbereitet, aber noch nicht gebaut.</p>
-        <div class="f wide"><span>Stationen</span><div class="row">${d.settings.stations.map((st) => html`<span class="org-chip"><input type="text" data-bind="settings.stations.#${st.id}.name" value="${st.name}" style="border:0;width:9rem;font-weight:600">${d.settings.stations.length > 1 ? html`<button class="btn btn-sm btn-ghost" data-stationremove="${st.id}" aria-label="Station entfernen">✕</button>` : ''}</span>`)}
-          <button class="btn btn-sm" data-act="add-station">+ Station</button></div></div>
+      <section class="card stack" style="margin-top:1.5rem"><h3 style="margin:0">${[fe.stations ? 'Stationen' : '', 'Mengen', fe.paid ? 'Bezahlung' : ''].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' und $1')}</h3>
+        <p class="small muted" style="margin:0">${fe.paid ? 'Die Anbindung an SumUp-Kartenterminals ist vorbereitet, aber noch nicht gebaut. ' : ''}Weitere Möglichkeiten (kostenpflichtige Artikel, mehrere Stationen) schaltest du unter <a href="#" data-section-jump="basics">Grunddaten</a> ein.</p>
+        ${fe.stations ? html`<div class="f wide"><span>Stationen</span><div class="row">${d.settings.stations.map((st) => html`<span class="org-chip"><input type="text" data-bind="settings.stations.#${st.id}.name" value="${st.name}" style="border:0;width:9rem;font-weight:600">${d.settings.stations.length > 1 ? html`<button class="btn btn-sm btn-ghost" data-stationremove="${st.id}" aria-label="Station entfernen">✕</button>` : ''}</span>`)}
+          <button class="btn btn-sm" data-act="add-station">+ Station</button></div></div>` : ''}
         <div class="form-grid">
-          ${f('Artikel pro normaler Bestellung', num('settings.maxItemsPerOrder', 'min="1" max="10"'), 'Standard 1. Bevorzugte Gruppen haben ihre eigene Einstellung.')}
-          ${f('Bezahlung', select('settings.payment.mode', [{ value: 'none', label: 'Aus (alles kostenlos)' }, { value: 'manual', label: 'Von Hand an der Bar bestätigen' }, { value: 'sumup_cloud', label: 'SumUp-Kartenterminal (noch nicht verfügbar)' }], { empty: false }))}
-          ${f('Wann bezahlen?', select('settings.payment.timing', [{ value: 'at_pickup', label: 'Bei der Ausgabe' }, { value: 'before_preparation', label: 'Vor der Zubereitung' }], { empty: false }), 'Offene Zahlungen sperren den entsprechenden Schritt an der Bar.')}
+          ${f('Artikel pro normaler Bestellung', num('settings.maxItemsPerOrder', 'min="1" max="10"'), fe.groups ? 'Standard 1. Bevorzugte Gruppen haben ihre eigene Einstellung.' : 'Standard 1.')}
+          ${fe.paid ? f('Bezahlung', select('settings.payment.mode', [{ value: 'manual', label: 'Von Hand an der Bar bestätigen' }, { value: 'sumup_cloud', label: 'SumUp-Kartenterminal (noch nicht verfügbar)' }], { empty: false })) : ''}
+          ${fe.paid ? f('Wann bezahlen?', select('settings.payment.timing', [{ value: 'at_pickup', label: 'Bei der Ausgabe' }, { value: 'before_preparation', label: 'Vor der Zubereitung' }], { empty: false }), 'Offene Zahlungen sperren den entsprechenden Schritt an der Bar.') : ''}
         </div>
       </section>`;
   }
@@ -957,7 +979,7 @@ Bis bald am Stand!`;
         <div class="card kpi"><div class="v">${fmtDur(st.medianSecondsReadyToPickup)}</div><div class="l">Median abholbereit → ausgegeben</div></div>
         ${(st.byPriorityGroup || []).map((g) => html`<div class="card kpi"><div class="v">${g.orders}</div><div class="l">★ ${g.name} (${g.drinks} Drinks)</div></div>`)}
         ${Object.keys(st.byKind || {}).filter((k) => k !== 'drink').map((k) => html`<div class="card kpi"><div class="v">${st.byKind[k]}</div><div class="l">${k === 'snack' ? 'Snacks' : k}</div></div>`)}
-        ${(st.revenueBySeller || []).map((r) => html`<div class="card kpi"><div class="v">${new Intl.NumberFormat('de-DE', { style: 'currency', currency: (d.settings && d.settings.currency) || 'EUR' }).format(r.paidCents / 100)}</div><div class="l">Einnahmen ${r.name || 'ohne Verkäufer'}${r.openCents ? ` · offen ${new Intl.NumberFormat('de-DE', { style: 'currency', currency: (d.settings && d.settings.currency) || 'EUR' }).format(r.openCents / 100)}` : ''}</div></div>`)}
+        ${(feat(d).paid ? st.revenueBySeller || [] : []).map((r) => html`<div class="card kpi"><div class="v">${new Intl.NumberFormat('de-DE', { style: 'currency', currency: (d.settings && d.settings.currency) || 'EUR' }).format(r.paidCents / 100)}</div><div class="l">Einnahmen ${r.name || 'ohne Verkäufer'}${r.openCents ? ` · offen ${new Intl.NumberFormat('de-DE', { style: 'currency', currency: (d.settings && d.settings.currency) || 'EUR' }).format(r.openCents / 100)}` : ''}</div></div>`)}
         ${st.memberOrders ? html`<div class="card kpi"><div class="v">${fmtDur(st.medianSecondsToReadyMembers)}</div><div class="l">★ Median persönliche Codes → abholbereit</div></div>` : ''}
       </div>
       <section class="card stack"><h3 style="margin:0">Drinks je Sponsor</h3><p class="small muted">Gemeinsam gesponserte Drinks zählen bei jeder beteiligten Organisation.</p>

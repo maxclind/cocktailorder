@@ -294,7 +294,7 @@
     const avail = e.drinks.filter((d) => d.status === 'published' && !d.soldOut && d.stock !== 0);
     modal.innerHTML = String(html`<div class="sheet-backdrop"><form class="sheet stack" id="manualForm">
       <h2>Bestellung an der Theke erfassen</h2>
-      <label class="f"><span>Drink</span><select name="itemId" required>${avail.map((d) => html`<option value="${d.id}">${d.name} · ${d.sponsors.join(' & ')}</option>`)}</select></label>
+      <label class="f"><span>Drink</span><select name="itemId" required>${avail.map((d) => html`<option value="${d.id}">${d.name} · ${d.sponsors.length ? d.sponsors.join(' & ') : d.priceCents ? money(d.priceCents, e.currency) : ''}</option>`)}</select></label>
       <label class="f"><span>Rufname (freiwillig)</span><input type="text" name="callName" maxlength="30"></label>
       ${(e.priorityGroups || []).length ? html`<label class="f"><span>★ Bevorzugte Gruppe (wird oben einsortiert)</span><select name="priorityGroupId"><option value="">– normaler Gast –</option>${e.priorityGroups.map((g) => html`<option value="${g.id}">${g.name} (${g.label}${g.window === 'time' ? `, ${g.from.slice(11)}–${g.until.slice(11)}` : ''}${g.window === 'time' && g.state === 'active' ? ', jetzt' : ''})</option>`)}</select></label>
         ${e.priorityGroups.some((g) => g.access === 'personal') ? html`<label class="f"><span>Persönlicher Code (freiwillig, ordnet die Person zu)</span><input type="text" name="memberCode" maxlength="20" autocapitalize="characters" spellcheck="false"></label>` : ''}` : ''}

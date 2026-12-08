@@ -28,6 +28,7 @@ const localStr = (ms) => { const d = new Date(ms); const p = (n) => String(n).pa
     await admin.goto(`${base}/login?next=/admin`);
     await admin.fill('#password', 'messe-admin-2026'); await admin.click('button:has-text("Anmelden")');
     await admin.waitForURL(/\/admin/);
+    await admin.click('nav >> text=Grunddaten'); await admin.check('[data-bind="settings.features.groups"]'); // Grundentscheidung einschalten
     await admin.click('nav >> text=Bevorzugte Gruppen');
     await admin.click('[data-act=add-group][data-access=link]');
     const item = admin.locator('.list-item').nth(1);

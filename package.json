@@ -1,6 +1,6 @@
 {
   "name": "cocktailbestellung",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "description": "Lokal betriebene Bestell-App für gesponserte Drinks am Messestand",
   "engines": { "node": ">=20" },

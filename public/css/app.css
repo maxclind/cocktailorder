@@ -368,3 +368,8 @@ table.t th { background: #f6f7f4; font-size: .85rem; }
 .pay-row { gap: .4rem; margin: .4rem 0; padding: .35rem .5rem; border-radius: 8px; background: rgba(0,0,0,.04); }
 .pay-row.pay-open { background: #fff4d6; }
 .station-filter { display: inline-flex; align-items: center; gap: .4rem; margin: .4rem 0; }
+
+/* Grundentscheidungen (Admin → Grunddaten) */
+.feature-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: .6rem 1.2rem; }
+.feature-list .check { align-items: flex-start; }
+.feature-list small { display: block; font-weight: 400; }

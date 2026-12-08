@@ -24,6 +24,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await admin.goto(`${base}/login?next=/admin`);
     await admin.fill('#password', 'messe-admin-2026'); await admin.click('button:has-text("Anmelden")');
     await admin.waitForURL(/\/admin/);
+    await admin.click('nav >> text=Grunddaten'); await admin.check('[data-bind="settings.donation.enabled"]'); // Grundentscheidung einschalten
     await admin.click('nav >> text=Freiwillige Spende');
     await admin.check('input[data-bind="settings.donation.enabled"]');
     await admin.click('[data-act=add-donation][data-type=girocode]');

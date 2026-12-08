@@ -85,19 +85,54 @@ const ALLERGENS = [
 ].map(([id, name]) => ({ id, name }));
 const ALLERGEN_IDS = ALLERGENS.map((a) => a.id);
 
-const isPaidItem = (item) => Number.isInteger(item && item.priceCents) && item.priceCents > 0;
+// Grundentscheidungen pro Veranstaltung (Admin → Grunddaten, ganz oben). Ausgeschaltete Bereiche
+// behalten ihre Daten, wirken aber nicht und sind in der Oberfläche ausgeblendet.
+// donation nutzt den vorhandenen Schalter settings.donation.enabled.
+const FEATURE_KEYS = ['paid', 'groups', 'stations'];
+function features(event) {
+  const s = (event && event.settings) || {};
+  const f = s.features || {};
+  return { paid: !!f.paid, groups: !!f.groups, stations: !!f.stations, donation: !!(s.donation && s.donation.enabled) };
+}
 
-function paymentSettings(event) {
+// Ältere Veranstaltungen ohne settings.features: aus dem bisherigen Stand ableiten, damit nichts verschwindet.
+function migrateFeatures(event) {
+  const s = event.settings || (event.settings = {});
+  if (s.features && typeof s.features === 'object') return false;
+  const items = event.drinks || [];
+  s.features = {
+    paid: items.some((d) => Number.isInteger(d.priceCents) && d.priceCents > 0) || !!(s.payment && s.payment.mode && s.payment.mode !== 'none'),
+    groups: Array.isArray(s.priorityGroups) && s.priorityGroups.length > 0,
+    stations: Array.isArray(s.stations) && s.stations.length > 1,
+  };
+  return true;
+}
+
+// Ein Artikel ist nur kostenpflichtig, wenn er einen Preis hat und die Veranstaltung bezahlte Artikel erlaubt.
+const isPaidItem = (item, event) => Number.isInteger(item && item.priceCents) && item.priceCents > 0 && (!event || features(event).paid);
+
+// Gruppe wirkt nur, wenn sie aktiv ist und bevorzugte Gruppen eingeschaltet sind.
+const groupOn = (event, g) => !!(g && g.active) && features(event).groups;
+
+function paymentSettings(event, { raw = false } = {}) {
   const p = { ...DEFAULT_PAYMENT, ...((event.settings && event.settings.payment) || {}) };
   if (!PAYMENT_MODES.includes(p.mode)) p.mode = 'none';
+  if (!raw && !features(event).paid) p.mode = 'none';
   if (!PAYMENT_TIMINGS.includes(p.timing)) p.timing = 'at_pickup';
   p.readers = Array.isArray(p.readers) ? p.readers : [];
   return p;
 }
 
-function stations(event) {
+function stations(event, { raw = false } = {}) {
   const list = event.settings && Array.isArray(event.settings.stations) && event.settings.stations.length ? event.settings.stations : DEFAULT_STATIONS;
-  return list.map((st) => ({ id: st.id, name: st.name }));
+  // Ohne „mehrere Stationen“ läuft alles über die erste Station.
+  return (raw || features(event).stations ? list : list.slice(0, 1)).map((st) => ({ id: st.id, name: st.name }));
+}
+
+// Station eines Artikels; ohne mehrere Stationen immer die erste.
+function itemStation(event, item) {
+  const list = stations(event);
+  return list.some((x) => x.id === item.stationId) ? item.stationId : list[0].id;
 }
 
 function formatPrice(cents, currency = 'EUR') {
@@ -244,7 +279,7 @@ const sameOrgName = (a, b) => String(a || '').trim().toLowerCase() === String(b 
 
 // Gruppen mit persönlichem Zugang, zu denen eine Person passt (Organisation, Zusage).
 function groupsForPerson(event, person) {
-  return priorityGroups(event).filter((g) => g.active && g.access === 'personal'
+  return priorityGroups(event).filter((g) => groupOn(event, g) && g.access === 'personal'
     && (!g.organizations.length || g.organizations.some((o) => sameOrgName(o, person.organization)))
     && (!g.confirmedOnly || !person.id || !!(person.rsvp && person.rsvp[event.id] === 'confirmed')));
 }
@@ -262,7 +297,7 @@ function findLinkGroup(event, code) {
   for (const g of priorityGroups(event)) {
     if (g.access !== 'link' || !g.code) continue;
     const b = Buffer.from(normalizeMemberCode(g.code));
-    if (b.length === a.length && crypto.timingSafeEqual(a, b) && g.active) hit = g;
+    if (b.length === a.length && crypto.timingSafeEqual(a, b) && groupOn(event, g)) hit = g;
   }
   return hit;
 }
@@ -289,7 +324,7 @@ function publicGroupInfo(g, now = Date.now()) {
 function exclusiveWindows(event) {
   const s = event.settings || {};
   const own = (Array.isArray(s.exclusiveWindows) ? s.exclusiveWindows : []).map((w) => ({ id: w.id, from: w.from, until: w.until, label: w.label || '' }));
-  const fromGroups = priorityGroups(event).filter((g) => g.active && g.window === 'time' && g.exclusive).map((g) => ({ id: g.id, from: g.from, until: g.until, label: g.name }));
+  const fromGroups = priorityGroups(event).filter((g) => groupOn(event, g) && g.window === 'time' && g.exclusive).map((g) => ({ id: g.id, from: g.from, until: g.until, label: g.name }));
   return [...own, ...fromGroups]
     .map((w) => ({ ...w, fromMs: parseLocalDateTime(w.from), untilMs: parseLocalDateTime(w.until) }))
     .filter((w) => Number.isFinite(w.fromMs) && Number.isFinite(w.untilMs) && w.untilMs > w.fromMs)
@@ -559,6 +594,7 @@ function emptyEvent(name) {
       monitorReadyMinutes: 10,
       monitor: { ...DEFAULT_MONITOR },
       priorityGroups: [],
+      features: { paid: false, groups: false, stations: false }, // Grundentscheidungen, siehe features()
       stations: DEFAULT_STATIONS.map((x) => ({ ...x })),
       currency: 'EUR',
       maxItemsPerOrder: 1, // Artikel je normaler Bestellung (Gruppen: drinksPerOrder)
@@ -636,7 +672,7 @@ function resolveSponsors(event, drink) {
   else if (rule.mode === 'joint') ids = rule.jointOrgIds || [];
   else if (rule.mode === 'perDrink') ids = (drink && drink.sponsorOrgIds) || [];
   // Bezahlte Artikel sind nur gesponsert, wenn ihnen im Modus „pro Drink“ ausdrücklich Sponsoren zugeordnet sind.
-  if (isPaidItem(drink) && rule.mode !== 'perDrink') ids = [];
+  if (isPaidItem(drink, event) && rule.mode !== 'perDrink') ids = [];
   const seen = new Set();
   const out = [];
   for (const id of ids) {
@@ -770,7 +806,7 @@ function validateSponsorRule(event) {
       if (d.status !== 'published') continue;
       const ids = d.sponsorOrgIds || [];
       const label = d.name ? `„${d.name}“` : 'ohne Namen';
-      if (ids.length === 0 && !isPaidItem(d)) issues.push(issue(`drinks.${d.id}.sponsorOrgIds`, `Drink ${label}: Es ist kein Sponsor zugeordnet (oder ein Preis, dann ist der Artikel kostenpflichtig).`));
+      if (ids.length === 0 && !isPaidItem(d, event)) issues.push(issue(`drinks.${d.id}.sponsorOrgIds`, `Drink ${label}: Es ist kein Sponsor zugeordnet (oder ein Preis, dann ist der Artikel kostenpflichtig).`));
       const missing = ids.filter((id) => !orgIds.has(id));
       if (missing.length) issues.push(issue(`drinks.${d.id}.sponsorOrgIds`, `Drink ${label}: Eine zugeordnete Organisation gehört nicht mehr zur Veranstaltung.`));
     }
@@ -831,9 +867,9 @@ function validateEvent(event) {
   const stationIds = new Set(stations(event).map((x) => x.id));
   for (const d of published) {
     const label = d.name ? `„${d.name}“` : 'ohne Namen';
-    if (d.stationId && !stationIds.has(d.stationId)) issues.push(issue(`drinks.${d.id}.stationId`, `Artikel ${label}: Die Station gibt es nicht mehr.`));
+    if (features(event).stations && d.stationId && !stationIds.has(d.stationId)) issues.push(issue(`drinks.${d.id}.stationId`, `Artikel ${label}: Die Station gibt es nicht mehr.`));
     if (d.priceCents != null && !(Number.isInteger(d.priceCents) && d.priceCents >= 0)) issues.push(issue(`drinks.${d.id}.priceCents`, `Artikel ${label}: Der Preis ist ungültig.`));
-    if (isPaidItem(d)) {
+    if (isPaidItem(d, event)) {
       if (!d.sellerOrgId) issues.push(issue(`drinks.${d.id}.sellerOrgId`, `Artikel ${label}: Bei einem Preis muss ein Verkäufer (Organisation) gewählt sein.`));
       else if (!orgs.some((o) => o.id === d.sellerOrgId)) issues.push(issue(`drinks.${d.id}.sellerOrgId`, `Artikel ${label}: Der Verkäufer gehört nicht mehr zur Veranstaltung.`));
       if (d.vatRate != null && ![0, 7, 19].includes(Number(d.vatRate))) issues.push(issue(`drinks.${d.id}.vatRate`, `Artikel ${label}: Mehrwertsteuersatz 0, 7 oder 19 %.`, 'warning'));
@@ -843,7 +879,7 @@ function validateEvent(event) {
   }
   if (!(Number(s.maxItemsPerOrder || 1) >= 1 && Number(s.maxItemsPerOrder || 1) <= 10)) issues.push(issue('settings.maxItemsPerOrder', 'Artikel pro Bestellung: 1 bis 10.'));
   if (s.workflow && !WORKFLOWS.includes(s.workflow)) issues.push(issue('settings.workflow', 'Unbekannter Ablauf an der Bar.'));
-  const groups = priorityGroups(event).filter((g) => g.active);
+  const groups = priorityGroups(event).filter((g) => groupOn(event, g));
   const noUrl = !s.guestAccess || (!s.guestAccess.localUrl && !s.guestAccess.publicUrl);
   if (groups.length && noUrl) issues.push(issue('settings.guestAccess.localUrl', 'Es gibt bevorzugte Gruppen, aber keine Adresse für die Handybestellung (Gästezugang). Ohne sie funktionieren persönliche Links und Gruppenlinks nicht.', 'warning'));
   for (const g of groups) {
@@ -930,7 +966,7 @@ function publicEventView(event) {
     acceptingOrders: event.status !== 'closed' && s.acceptingOrders,
     mobileOrdering: s.mobileOrdering,
     priority: (() => {
-      const groups = priorityGroups(event).filter((g) => g.active);
+      const groups = priorityGroups(event).filter((g) => groupOn(event, g));
       const personal = groups.filter((g) => g.access === 'personal');
       const orgNames = personal.some((g) => !g.organizations.length) ? [] : [...new Set(personal.flatMap((g) => g.organizations))];
       return { personal: personal.length > 0, personalLabel: personal[0] ? personal[0].label : 'Mitglied', orgNames, link: groups.some((g) => g.access === 'link') };
@@ -962,12 +998,12 @@ function publicEventView(event) {
           story: d.story,
           soldOut: !!d.soldOut || d.stock === 0,
           kind: d.kind || 'drink',
-          priceCents: isPaidItem(d) ? d.priceCents : null,
-          priceText: isPaidItem(d) ? formatPrice(d.priceCents, s.currency || 'EUR') : '',
+          priceCents: isPaidItem(d, event) ? d.priceCents : null,
+          priceText: isPaidItem(d, event) ? formatPrice(d.priceCents, s.currency || 'EUR') : '',
           allergenCodes: d.allergenCodes || [],
           maxPerOrder: d.maxPerOrder || null,
           sponsors: sp.map((o) => ({ id: o.id, name: o.name, logoUrl: o.logoUrl })),
-          sponsorLine: sp.length ? sponsorLine(event, 'menuSponsorLine', d.name, sp.map((o) => o.name)) : fillTemplate(({ ...DEFAULT_TEXTS, ...(s.texts || {}) }).priceLine, { artikel: d.name, drink: d.name, preis: formatPrice(d.priceCents, s.currency || 'EUR') }),
+          sponsorLine: sp.length ? sponsorLine(event, 'menuSponsorLine', d.name, sp.map((o) => o.name)) : !isPaidItem(d, event) ? '' : fillTemplate(({ ...DEFAULT_TEXTS, ...(s.texts || {}) }).priceLine, { artikel: d.name, drink: d.name, preis: formatPrice(d.priceCents, s.currency || 'EUR') }),
         };
       }),
     donation: publicDonation(event),
@@ -1002,6 +1038,7 @@ function duplicateEvent(event, newName) {
   // Gruppenlinks gelten nur für eine Veranstaltung: neue Codes, Zeiten bleiben zum Anpassen.
   migratePriorityGroups(copy);
   migrateItems(copy);
+  migrateFeatures(copy);
   copy.settings.priorityGroups = priorityGroups(copy).map((g) => ({ ...g, id: newId('pg'), code: g.access === 'link' ? generateMemberCode() : '' }));
   copy.organizations.forEach((o) => { o.id = remap(o.id, 'org'); });
   copy.categories.forEach((c) => { c.id = remap(c.id, 'cat'); });
@@ -1143,6 +1180,11 @@ module.exports = {
   ALLERGENS,
   ALLERGEN_IDS,
   isPaidItem,
+  features,
+  FEATURE_KEYS,
+  migrateFeatures,
+  groupOn,
+  itemStation,
   paymentSettings,
   stations,
   formatPrice,

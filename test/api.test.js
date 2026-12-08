@@ -321,7 +321,7 @@ test('Mitglieder bestellen mit persönlichem Code bevorzugt', async (t) => {
   r = await phone('POST', '/api/guest/member-check', { code: anna.code });
   assert.equal(r.status, 409);
   // Einschalten, Handybestellung für alle bleibt aus, Veranstaltung öffnen
-  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { mobileOrdering: false, priorityGroups: [grp({ numberPrefix: 'm' })] } });
+  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { mobileOrdering: false, features: { groups: true }, priorityGroups: [grp({ numberPrefix: 'm' })] } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.event.settings.priorityGroups[0].numberPrefix, 'M');
   assert.equal((await staff('POST', `/api/admin/events/${ev.id}/open`, {})).status, 200);
@@ -515,7 +515,7 @@ test('Mitglieder: CSV-Import/Export, Zusagen, mehrere Drinks', async (t) => {
   r = await staff('POST', '/api/admin/members/import', { csv: exp, eventId: ev.id, dryRun: true });
   assert.equal(r.data.created, 0);
   // Einstellungen: nur Zusagen, 2 Drinks pro Bestellung, 3 pro Veranstaltung
-  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { priorityGroups: [grp({ confirmedOnly: true, drinksPerOrder: '2', maxDrinksPerEvent: '3' })] } });
+  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { features: { groups: true }, priorityGroups: [grp({ confirmedOnly: true, drinksPerOrder: '2', maxDrinksPerEvent: '3' })] } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.event.settings.priorityGroups[0].drinksPerOrder, 2);
   await staff('POST', `/api/admin/events/${ev.id}/open`, {});
@@ -668,7 +668,7 @@ test('Ehrengäste mit Zeitfenster und exklusive Zeitfenster', async (t) => {
   const now = Date.now();
   const H = 3600 * 1000;
   let r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: {
-    mobileOrdering: false,
+    mobileOrdering: false, features: { groups: true },
     priorityGroups: [
       grp(),
       grp({ name: 'BAG Digitales und Medien', label: 'Ehrengast', access: 'link', numberPrefix: 'e', window: 'time', from: localStr(now - H), until: localStr(now + H) }),
@@ -771,6 +771,7 @@ test('Bevorzugte Gruppen: Organisationen, Zeitfenster, Migration alter Daten', a
     const app0 = await createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
     const ev0 = await require('../server/seed').seedDemoEvent(app0.repo);
     delete ev0.settings.priorityGroups;
+    delete ev0.settings.features; // alte Daten kennen keine Grundentscheidungen
     ev0.settings.members = { enabled: true, numberPrefix: 'M', label: 'Mitglied', drinksPerOrder: 2, confirmedOnly: false, allowWhenPaused: true };
     ev0.settings.guestGroups = { numberPrefix: 'E', label: 'Ehrengast', groups: [{ id: 'grp_alt12345', name: 'BAG', code: 'ABCD-EFGH', from: '2030-01-01T18:30', until: '2030-01-01T19:30', active: true, exclusive: true }] };
     ev0.counters.nextMemberSeq = 7;
@@ -801,7 +802,7 @@ test('Bevorzugte Gruppen: Organisationen, Zeitfenster, Migration alter Daten', a
   const now = Date.now();
   const H = 3600e3;
   // Zwei Gruppen mit persönlichem Code: netzbegrünung ganze Veranstaltung, verdigado nur später
-  let r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { mobileOrdering: false, priorityGroups: [
+  let r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { mobileOrdering: false, features: { groups: true }, priorityGroups: [
     grp({ name: 'netzbegrünung Mitglieder', organizations: ['netzbegrünung e.V.'] }),
     grp({ name: 'verdigado Mitglieder', label: 'Genoss*in', numberPrefix: 'V', organizations: ['verdigado eG'], window: 'time', from: localStr(now + H), until: localStr(now + 2 * H) }),
     grp({ name: 'Gäste-Link', label: 'Ehrengast', access: 'link', numberPrefix: 'E', maxDrinksPerEvent: 1 }),
@@ -894,7 +895,7 @@ test('Snacks und Bezahlung vorbereitet: Preis statt Sponsor, Zahlsperre, Bestand
   // Snack mit Preis, ohne Sponsor; Getränk mit Bestand 2
   const snack = { id: 'drk_snack0001', name: 'Brezel', categoryId: ev.categories[0].id, shortDescription: 'Laugenbrezel', ingredients: ['Mehl'], status: 'published', kind: 'snack', priceCents: '350', vatRate: 7, sellerOrgId: null, stationId: 'theke', sponsorOrgIds: [], allergenCodes: ['gluten', 'quatsch'], recipe: {} };
   const drinks = ev.drinks.map((d, i) => (i === 1 ? { ...d, priceCents: null } : i === 0 ? { ...d, priceCents: null } : d)).concat([snack]);
-  let r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, drinks, settings: { stations: [{ id: 'bar', name: 'Bar' }, { id: 'theke', name: 'Snacktheke' }] } });
+  let r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, drinks, settings: { features: { paid: true, stations: true }, stations: [{ id: 'bar', name: 'Bar' }, { id: 'theke', name: 'Snacktheke' }] } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   ev = r.data.event;
   const sn = ev.drinks.find((d) => d.id === 'drk_snack0001');
@@ -955,5 +956,18 @@ test('Snacks und Bezahlung vorbereitet: Preis statt Sponsor, Zahlsperre, Bestand
   r = await guest('POST', '/api/guest/orders', { eventId: ev.id, itemIds: [sn.id], idempotencyKey: 'p4', channel: 'kiosk' });
   const o4 = await app2.repo.findOrderByKey('p4');
   r = await staff('POST', `/api/bar/orders/${o4.id}/lines/${o4.lines[0].lineId}/status`, { status: 'ready' });
-  assert.equal(r.data.order.status, 'ready');
+  assert.equal(r.data.order.status, 'ready');  // Grundentscheidung „Alles kostenlos“: der Snack hätte keinen Sponsor → bei geöffneter Veranstaltung abgelehnt
+  ev = (await staff('GET', `/api/admin/events/${ev.id}`)).data.event;
+  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { features: { paid: false, stations: true } } });
+  assert.equal(r.status, 422);
+  assert.ok(r.data.issues.some((i) => i.path === `drinks.${sn.id}.sponsorOrgIds`), 'ohne Preis braucht der Snack einen Sponsor');
+  // Nur eine Station: alles läuft über die erste, Stationen und Bezahlart bleiben gespeichert
+  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { features: { paid: true, stations: false } } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.event.settings.stations.length, 2);
+  assert.equal(r.data.event.settings.payment.mode, 'manual');
+  const barState = (await staff('GET', '/api/bar/state')).data.event;
+  assert.equal(barState.stations.length, 1);
+  assert.equal(barState.drinks.find((d) => d.id === sn.id).stationId, 'bar');
+  assert.equal(barState.drinks.find((d) => d.id === sn.id).priceCents, 350);
 });

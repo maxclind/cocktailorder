@@ -140,7 +140,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     for (const ev of evs) {
       const slug = D.uniqueSlug(ev.slug || D.slugify(ev.name), seen);
       seen.add(slug);
-      const migrated = D.migratePriorityGroups(ev) | D.migrateItems(ev); // alte Formate umstellen
+      const migrated = D.migratePriorityGroups(ev) | D.migrateItems(ev) | D.migrateFeatures(ev); // alte Formate umstellen
       if (slug !== ev.slug || migrated) { ev.slug = slug; await repo.saveEvent(ev); }
     }
   }
@@ -426,7 +426,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     }
     const snapshots = drinks.map((drink) => {
       const sponsors = D.sponsorSnapshot(ev, drink);
-      if (!sponsors.length && !D.isPaidItem(drink)) throw new HttpError(409, 'Für diesen Drink ist kein Sponsor zugeordnet. Bitte an der Theke melden.', { code: 'no_sponsor' });
+      if (!sponsors.length && !D.isPaidItem(drink, ev)) throw new HttpError(409, 'Für diesen Drink ist kein Sponsor zugeordnet. Bitte an der Theke melden.', { code: 'no_sponsor' });
       return sponsors;
     });
     let callName = String(input.callName || '').replace(/\s+/g, ' ').trim().slice(0, 30);
@@ -468,7 +468,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         lineId: D.newId('lin'),
         itemId: drink.id,
         kind: drink.kind || 'drink',
-        stationId: drink.stationId || 'bar',
+        stationId: D.itemStation(ev, drink),
         status: 'new',
         name: drink.name,
         quantity: 1,
@@ -477,10 +477,10 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         recipe: { ...drink.recipe },
         ingredients: [...drink.ingredients],
         sponsors: snapshots[i],
-        sponsorText: snapshots[i].length ? D.sponsorLine(ev, 'confirmSponsorLine', drink.name, snapshots[i].map((s) => s.name), callName) : D.isPaidItem(drink) ? D.fillTemplate(({ ...D.DEFAULT_TEXTS, ...(ev.settings.texts || {}) }).priceLine, { artikel: drink.name, drink: drink.name, preis: D.formatPrice(drink.priceCents, ev.settings.currency || 'EUR') }) : '',
-        unitPriceCents: D.isPaidItem(drink) ? drink.priceCents : 0,
-        vatRate: D.isPaidItem(drink) ? (drink.vatRate == null ? null : Number(drink.vatRate)) : null,
-        sellerOrgId: D.isPaidItem(drink) ? drink.sellerOrgId || null : null,
+        sponsorText: snapshots[i].length ? D.sponsorLine(ev, 'confirmSponsorLine', drink.name, snapshots[i].map((s) => s.name), callName) : D.isPaidItem(drink, ev) ? D.fillTemplate(({ ...D.DEFAULT_TEXTS, ...(ev.settings.texts || {}) }).priceLine, { artikel: drink.name, drink: drink.name, preis: D.formatPrice(drink.priceCents, ev.settings.currency || 'EUR') }) : '',
+        unitPriceCents: D.isPaidItem(drink, ev) ? drink.priceCents : 0,
+        vatRate: D.isPaidItem(drink, ev) ? (drink.vatRate == null ? null : Number(drink.vatRate)) : null,
+        sellerOrgId: D.isPaidItem(drink, ev) ? drink.sellerOrgId || null : null,
       })),
     };
     if (!test && drinks.some((d) => typeof d.stock === 'number' && d.stock > 0)) {
@@ -497,7 +497,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
 
   // Bezahlstatus einer neuen Bestellung (Bezahlung selbst ist vorbereitet, nicht gebaut)
   function newPayment(ev, items) {
-    const amountCents = items.reduce((n, d) => n + (D.isPaidItem(d) ? d.priceCents : 0), 0);
+    const amountCents = items.reduce((n, d) => n + (D.isPaidItem(d, ev) ? d.priceCents : 0), 0);
     return {
       status: amountCents > 0 ? 'open' : 'free',
       amountCents,
@@ -649,7 +649,9 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         return { id, name: String(st.name || '').slice(0, 40) || id };
       });
       if (!next.settings.stations.length) next.settings.stations = [{ id: 'bar', name: 'Bar' }];
-      const pay = D.paymentSettings(next);
+      const pay = D.paymentSettings(next, { raw: true });
+      if (!next.settings.features || typeof next.settings.features !== 'object') D.migrateFeatures(next); // ältere Clients/Importe
+      next.settings.features = Object.fromEntries(D.FEATURE_KEYS.map((k) => [k, !!next.settings.features[k]]));
       next.settings.payment = {
         mode: pay.mode,
         timing: pay.timing,
@@ -688,6 +690,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   async function adminEventView(ev) {
     D.migratePriorityGroups(ev);
     D.migrateItems(ev);
+    D.migrateFeatures(ev);
     const orders = await repo.listOrders({ eventId: ev.id });
     const issues = D.validateEvent(ev);
     return {
@@ -785,7 +788,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   // Persönlicher Code: Person suchen und die passende bevorzugte Gruppe dieser Veranstaltung.
   // state = 'active' heißt: jetzt bevorzugt. Sonst bestellt die Person als normaler Gast.
   async function personForGuest(ev, code) {
-    const personal = D.priorityGroups(ev).filter((g) => g.active && g.access === 'personal');
+    const personal = D.priorityGroups(ev).filter((g) => D.groupOn(ev, g) && g.access === 'personal');
     if (!personal.length) throw new HttpError(409, 'Bei dieser Veranstaltung gibt es keine Bestellung mit persönlichem Code. Du kannst ganz normal bestellen.', { code: 'member_off' });
     const person = D.findMemberByCode(await repo.listMembers(), code);
     if (!person) throw new HttpError(403, 'Dein persönlicher Code ist nicht (mehr) gültig. Du kannst ganz normal bestellen oder an der Theke fragen.', { code: 'member_invalid' });
@@ -947,8 +950,8 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         workflow: D.WORKFLOWS.includes(ev.settings.workflow) ? ev.settings.workflow : 'full',
         stations: D.stations(ev),
         payment: { mode: D.paymentSettings(ev).mode, timing: D.paymentSettings(ev).timing },
-        priorityGroups: D.priorityGroups(ev).filter((g) => g.active).map((g) => ({ id: g.id, name: g.name, label: g.label, access: g.access, state: D.groupState(g), window: g.window, from: g.from, until: g.until })),
-        drinks: ev.drinks.map((d) => ({ id: d.id, name: d.name, status: d.status, soldOut: d.soldOut, stock: d.stock, stationId: d.stationId || 'bar', priceCents: d.priceCents || null, kind: d.kind, recipe: d.recipe, sponsors: D.resolveSponsors(ev, d).map((o) => o.name) })),
+        priorityGroups: D.priorityGroups(ev).filter((g) => D.groupOn(ev, g)).map((g) => ({ id: g.id, name: g.name, label: g.label, access: g.access, state: D.groupState(g), window: g.window, from: g.from, until: g.until })),
+        drinks: ev.drinks.map((d) => ({ id: d.id, name: d.name, status: d.status, soldOut: d.soldOut, stock: d.stock, stationId: D.itemStation(ev, d), priceCents: D.isPaidItem(d, ev) ? d.priceCents : null, kind: d.kind, recipe: d.recipe, sponsors: D.resolveSponsors(ev, d).map((o) => o.name) })),
         categories: ev.categories,
       },
       orders,
@@ -1039,7 +1042,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     // Theke: bevorzugte Gruppe wählen und/oder persönlichen Code eingeben. Das Team darf auch
     // außerhalb eines Zeitfensters bevorzugt bestellen (Entscheidung vor Ort).
     let prio = null;
-    const groups = D.priorityGroups(ev).filter((g) => g.active);
+    const groups = D.priorityGroups(ev).filter((g) => D.groupOn(ev, g));
     if (body.memberCode) {
       const person = D.findMemberByCode(await repo.listMembers(), body.memberCode);
       if (!person) throw new HttpError(403, 'Unbekannter oder gesperrter Code.', { code: 'member_invalid' });
@@ -1121,6 +1124,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     if (!body || !body.event || !Array.isArray(body.event.drinks)) throw new HttpError(400, 'Keine gültige Exportdatei.');
     const settings = { ...D.emptyEvent().settings, ...body.event.settings };
     if (!Array.isArray((body.event.settings || {}).priorityGroups)) delete settings.priorityGroups; // altes Format → umwandeln
+    if (!(body.event.settings || {}).features) delete settings.features; // aus dem Inhalt ableiten
     const ev = D.duplicateEvent({ ...D.emptyEvent(), ...body.event, settings }, body.name || `${body.event.name} (Import)`);
     ev.rev = 1;
     ev.slug = D.uniqueSlug(ev.name, await takenSlugs());

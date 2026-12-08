@@ -60,6 +60,10 @@ Die Übergabe ließ einige Produktdetails offen bzw. endete nach Abschnitt 4.4. 
 | GiroCode | Format EPC069-12 Version 002 (BIC optional), UTF-8. Ein Betragsvorschlag ist in der Banking-App änderbar. Am Handy kann man den eigenen Bildschirm nicht scannen, deshalb stehen dort zusätzlich Empfänger, IBAN und Verwendungszweck zum Kopieren. |
 | Spendenquittungen | Die App sammelt keine Adressen. Wer eine Zuwendungsbestätigung möchte, wendet sich an den Verein (ggf. im Text erwähnen). |
 
+## Grundentscheidungen pro Veranstaltung (Version 1.5.0)
+
+Max' Wunsch: am Anfang festlegen, ob es kostenpflichtige Artikel gibt, damit Einstellungen und Oberfläche übersichtlich bleiben. `settings.features { paid, groups, stations }`, dazu die Spende über das vorhandene `settings.donation.enabled`. Ausgeschaltet heißt: ausgeblendet **und** wirkungslos (Preise gelten als kostenlos, Gruppen bevorzugen nicht, alles läuft über die erste Station, Bezahlmodus wirkt wie „none“). Die Daten werden nicht gelöscht. Neue Veranstaltungen starten mit allem aus. Ältere Veranstaltungen ohne `features` bekommen die Werte aus dem bisherigen Stand (Preis oder Bezahlmodus → paid, Gruppen vorhanden → groups, mehr als eine Station → stations). Mitgliederlisten (veranstaltungsübergreifend) und Anschlussangebote bleiben immer sichtbar.
+
 ## Snacks und Bezahlung (vorbereitet, Version 1.4.0)
 
 Max wollte das Datenmodell komplett vorbereitet, die Bezahlung selbst ist **nicht** gebaut. Mit `settings.payment.mode = 'none'` (Standard) ändert sich am Ablauf nichts.
