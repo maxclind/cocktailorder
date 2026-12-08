@@ -253,6 +253,7 @@ const CB = (() => {
         ${item('/bar?view=avail', 'Verfügbarkeit & Pause')}
         ${item('/monitor', 'Abholmonitor')}
         ${item('/kiosk', 'Gäste-iPad')}
+        <a href="/hilfe#${current === '/admin' ? 'einrichten' : 'bar'}" target="_blank" rel="noopener">Hilfe ↗</a>
         ${role === 'admin' ? item('/admin', 'Administration') : html`<a href="/login?next=/admin&need=admin">Administration (Admin-Passwort)</a>`}
         <hr>
         <label class="check small" style="padding:0 .75rem"><input type="checkbox" data-fspref ${fsPref() ? 'checked' : ''}> Vollbild beim Wechseln</label>

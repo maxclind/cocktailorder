@@ -51,25 +51,35 @@
 
   const ev = () => state.event;
   const drinkById = (id) => (ev() ? ev().drinks.find((d) => d.id === id) : null);
-  const isMember = () => !!(state.member && ev() && ev().members && ev().members.enabled);
+  // Bevorzugte Gruppe: persönlicher Code (state.member) oder Gruppenlink (state.group).
+  // Beide tragen die Gruppe mit Zeitfenster (group.from/until leer = ganze Veranstaltung).
+  const acc = () => {
+    const p = ev() && ev().priority;
+    if (state.member && state.member.group && p && p.personal) return state.member;
+    if (state.group && state.group.group && p && p.link) return state.group;
+    return null;
+  };
+  const accGroup = () => (acc() ? acc().group : null);
   const serverNow = () => Date.now() + state.clockOffset;
   // Ehrengast-Gruppe: Vorzug nur innerhalb des Zeitfensters der Gruppe.
   const groupState = () => {
-    if (!state.group || !ev() || !ev().guestGroups || !ev().guestGroups.enabled) return null;
+    const g = accGroup();
+    if (!g) return null;
+    if (!g.from || !g.until) return 'active';
     const now = serverNow();
-    if (now < Date.parse(state.group.from)) return 'before';
-    if (now >= Date.parse(state.group.until)) return 'after';
+    if (now < Date.parse(g.from)) return 'before';
+    if (now >= Date.parse(g.until)) return 'after';
     return 'active';
   };
-  const isGuestOfHonor = () => !isMember() && groupState() === 'active';
-  const privileged = () => isMember() || isGuestOfHonor();
+  const privileged = () => groupState() === 'active';
+  const isMember = () => privileged() && acc() === state.member;
   const exclusive = () => CB.exclusiveState(ev() && ev().exclusiveWindows, state.clockOffset);
   const canOrder = () => {
     const e = ev();
     if (!e) return false;
     if (MODE === 'mobile' && !e.mobileOrdering && !privileged()) return false;
     if (exclusive().active && !privileged()) return false;
-    const accepting = e.acceptingOrders || (privileged() && e.members.allowWhenPaused && e.status !== 'closed');
+    const accepting = e.acceptingOrders || (privileged() && accGroup().allowWhenPaused && e.status !== 'closed');
     return accepting && (e.status === 'open' || e.preview);
   };
 
@@ -90,7 +100,7 @@
   async function checkMember(code, { silent = false } = {}) {
     try {
       const r = await api('/api/guest/member-check', { method: 'POST', body: { code, eventId: PREVIEW_EVENT || undefined } });
-      state.member = { code, firstName: r.member.firstName, drinksPerOrder: r.member.drinksPerOrder || 1, left: r.member.left };
+      state.member = { code, firstName: r.member.firstName, organization: r.member.organization, group: r.group, left: r.member.left };
       saveJson(MEMBER_KEY, state.member);
       state.memberError = '';
       if (!state.callName) state.callName = r.member.firstName || '';
@@ -123,13 +133,13 @@
 
   async function checkGroup(code, { silent = false } = {}) {
     try {
-      const r = await api('/api/guest/group-check', { method: 'POST', body: { code, eventId: PREVIEW_EVENT || undefined } });
-      state.group = { code, ...r.group };
+      const r = await api('/api/guest/group-check', { method: 'POST', body: { code, clientId: clientId(), eventId: PREVIEW_EVENT || undefined } });
+      state.group = { code, group: r.group, left: r.group.left };
       saveJson(GROUP_KEY, state.group);
       if (!silent) {
         const st = r.group.state;
-        CB.toast(st === 'active' ? `Willkommen, ${r.group.name}! Ihr bestellt bis ${CB.fmtTime(r.group.until)} Uhr bevorzugt.`
-          : st === 'before' ? `Euer Zugang als ${r.group.label || 'Ehrengäste'} gilt ab ${CB.fmtTime(r.group.from)} Uhr.`
+        CB.toast(st === 'active' ? `Willkommen, ${r.group.name}! Ihr bestellt${r.group.until ? ` bis ${CB.fmtTime(r.group.until)} Uhr` : ''} bevorzugt.`
+          : st === 'before' ? `Euer bevorzugter Zugang (${r.group.name}) gilt ab ${CB.fmtTime(r.group.from)} Uhr.`
             : 'Euer Zeitfenster ist vorbei. Du kannst ganz normal bestellen.', st === 'active' ? 'success' : 'info', 6000);
       }
       return true;
@@ -140,6 +150,13 @@
       if (!silent) CB.toast(err.message, 'error', 6000);
       return false;
     }
+  }
+
+  function welcomeToast() {
+    const g = state.member.group;
+    const name = state.member.firstName ? `, ${state.member.firstName}` : '';
+    if (groupState() === 'before') return `Willkommen${name}! Du bestellst ab ${CB.fmtTime(g.from)} Uhr bevorzugt (${g.name}).`;
+    return `Willkommen${name}! Du bestellst als ${g.label}.`;
   }
 
   // Zeitfenster beginnen und enden ohne Änderung am Server: regelmäßig neu zeichnen.
@@ -175,15 +192,15 @@
       document.title = event ? `${event.name} · Drink bestellen` : 'Drink bestellen';
       render();
       if (state.screen === 'pending') resolvePending();
-      if (first && MODE === 'mobile' && event && event.members && event.members.enabled) {
+      if (first && MODE === 'mobile' && event && event.priority && event.priority.personal) {
         const fromUrl = takeMemberCodeFromUrl();
         const code = fromUrl || (state.member && state.member.code);
         if (code && await checkMember(code, { silent: !fromUrl })) {
-          if (fromUrl) CB.toast(`Willkommen${state.member.firstName ? `, ${state.member.firstName}` : ''}! Du bestellst als Mitglied.`, 'success', 5000);
+          if (fromUrl) CB.toast(welcomeToast(), 'success', 5000);
           render();
         }
       } else if (first) takeMemberCodeFromUrl();
-      if (first && MODE === 'mobile' && event && event.guestGroups && event.guestGroups.enabled) {
+      if (first && MODE === 'mobile' && event && event.priority && event.priority.link) {
         const fromUrl = takeGroupCodeFromUrl();
         const code = fromUrl || (state.group && state.group.code);
         if (code && await checkGroup(code, { silent: !fromUrl })) render();
@@ -221,8 +238,7 @@
       <header class="guest-top">
         <h1>${e ? e.name : 'Drinks'}</h1>
         <span class="spacer"></span>
-        ${isMember() ? html`<span class="member-badge" title="Bevorzugte Bestellung">★ ${e.members.label}${state.member.firstName ? html` · ${state.member.firstName}` : ''}</span>` : ''}
-        ${isGuestOfHonor() ? html`<span class="member-badge" title="${state.group.name}: bevorzugt bis ${CB.fmtTime(state.group.until)} Uhr">★ ${e.guestGroups.label}</span>` : ''}
+        ${privileged() ? html`<span class="member-badge" title="${accGroup().name}: bevorzugte Bestellung">★ ${accGroup().label}${isMember() && state.member.firstName ? html` · ${state.member.firstName}` : ''}</span>` : ''}
         ${!state.online ? html`<span class="conn conn-bad">Keine Verbindung</span>` : ''}
         ${state.screen === 'menu' && MODE === 'kiosk' && e && e.intro.type !== 'none' ? html`<button class="btn btn-sm btn-ghost" data-act="intro">Zurück zum Start</button>` : ''}
       </header>`;
@@ -268,22 +284,21 @@
       notice = html`<p class="banner banner-info exclusive-banner" role="status">Hinweis: ${x.soon.message}</p>`;
     } else if (!canOrder() && !e.acceptingOrders) notice = html`<p class="banner banner-warn">${e.texts.pauseMessage}</p>`;
     else if (!canOrder() && MODE === 'mobile' && !e.mobileOrdering) notice = html`<p class="banner banner-warn">Die Handybestellung ist gerade nicht aktiv. Bitte bestell am iPad am Stand.</p>`;
-    const memberInfo = isMember()
-      ? html`<div class="banner member-banner"><strong>★ Hallo${state.member.firstName ? html` ${state.member.firstName}` : ''}!</strong> ${e.members.welcomeText}
-          <button class="btn btn-sm btn-ghost" data-act="member-logout">Nicht ich?</button></div>`
-      : MODE === 'mobile' && e.members && e.members.enabled
-        ? html`<p class="member-entry"><button class="btn btn-sm btn-ghost" data-act="member-enter">★ Mitglied${e.members.orgName ? html` bei ${e.members.orgName}` : ''}? Code eingeben</button></p>`
-        : '';
-    const gs = isMember() ? null : groupState();
-    const groupInfo = gs === 'active'
-      ? html`<div class="banner member-banner"><strong>★ Willkommen, ${state.group.name}!</strong> ${e.guestGroups.welcomeText} <span class="muted">Bis ${CB.fmtTime(state.group.until)} Uhr.</span></div>`
+    const a = acc();
+    const g = accGroup();
+    const gs = groupState();
+    const hello = a && a === state.member ? html`Hallo${state.member.firstName ? html` ${state.member.firstName}` : ''}!` : html`Willkommen, ${g ? g.name : ''}!`;
+    const logout = a && a === state.member ? html` <button class="btn btn-sm btn-ghost" data-act="member-logout">Nicht ich?</button>` : '';
+    const memberInfo = gs === 'active'
+      ? html`<div class="banner member-banner"><strong>★ ${hello}</strong> ${g.welcomeText}${g.until ? html` <span class="muted">Bis ${CB.fmtTime(g.until)} Uhr.</span>` : ''}${logout}</div>`
       : gs === 'before'
-        ? html`<p class="banner banner-info">Euer Zugang als ${e.guestGroups.label === 'Ehrengast' ? 'Ehrengäste' : e.guestGroups.label} (${state.group.name}) gilt von ${CB.fmtTime(state.group.from)} bis ${CB.fmtTime(state.group.until)} Uhr. Bis dahin bestellst du wie alle Gäste.</p>`
-        : '';
+        ? html`<p class="banner banner-info">Dein bevorzugter Zugang (${g.name}) gilt von ${CB.fmtTime(g.from)} bis ${CB.fmtTime(g.until)} Uhr. Bis dahin bestellst du wie alle Gäste.${logout}</p>`
+        : MODE === 'mobile' && e.priority && e.priority.personal && !state.member
+          ? html`<p class="member-entry"><button class="btn btn-sm btn-ghost" data-act="member-enter">★ ${e.priority.personalLabel}${e.priority.orgNames.length ? html` bei ${CB.joinNames(e.priority.orgNames)}` : ''}? Code eingeben</button></p>`
+          : '';
     return html`${topBar()}<main class="guest-main">
       ${notice}
       ${memberInfo}
-      ${groupInfo}
       <nav class="cats" aria-label="Kategorien">
         <button aria-pressed="${state.category === 'all'}" data-cat="all">Alle</button>
         ${cats.map((c) => html`<button aria-pressed="${state.category === c.id}" data-cat="${c.id}">${c.name}</button>`)}
@@ -306,9 +321,9 @@
 
   // Mitglieder dürfen je nach Einstellung weitere Drinks für Gäste dazu bestellen.
   function extraSlots() {
-    if (!isMember()) return 0;
-    const per = Math.max(1, ev().members.drinksPerOrder || state.member.drinksPerOrder || 1);
-    const left = state.member.left == null ? Infinity : state.member.left;
+    if (!privileged()) return 0;
+    const per = Math.max(1, accGroup().drinksPerOrder || 1);
+    const left = acc().left == null ? Infinity : acc().left;
     return Math.max(0, Math.min(per, left) - 1);
   }
   function renderExtraDrinks(main) {
@@ -325,8 +340,8 @@
   function renderMemberModal() {
     const e = ev();
     return html`<div class="sheet-backdrop" data-act="close-modal"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
-      <h2 id="dlgTitle">★ Als ${e.members.label} bestellen</h2>
-      <p>Gib deinen persönlichen Mitgliedscode ein. Du findest ihn in der Einladung${e.members.orgName ? html` von ${e.members.orgName}` : ''}. Am einfachsten öffnest du direkt deinen persönlichen Link oder scannst den QR-Code daraus.</p>
+      <h2 id="dlgTitle">★ Mit persönlichem Code bestellen</h2>
+      <p>Gib deinen persönlichen Code ein. Du findest ihn in der Einladung${e.priority.orgNames.length ? html` von ${CB.joinNames(e.priority.orgNames)}` : ''}. Am einfachsten öffnest du direkt deinen persönlichen Link oder scannst den QR-Code daraus.</p>
       <form id="memberForm" class="stack" autocomplete="off">
         <div class="field">
           <label for="memberCode">Mitgliedscode</label>
@@ -369,8 +384,7 @@
       <h2 id="dlgTitle">Deine Bestellung</h2>
       <p style="font-size:1.6rem;font-weight:800;margin:.25rem 0">${d.name}</p>
       ${sponsorBlock(d, { big: true })}
-      ${isMember() ? html`<p class="member-note">★ Mitgliederbestellung: Wir bereiten sie bevorzugt zu.</p>${renderExtraDrinks(d)}` : ''}
-      ${isGuestOfHonor() ? html`<p class="member-note">★ ${state.group.name}: Wir bereiten deinen Drink bevorzugt zu.</p>` : ''}
+      ${privileged() ? html`<p class="member-note">★ ${accGroup().name}: Wir bereiten deine Bestellung bevorzugt zu.</p>${renderExtraDrinks(d)}` : ''}
       <form id="orderForm" class="stack" style="margin-top:1.25rem" autocomplete="off">
         <div class="field">
           <label for="callName">Wie dürfen wir dich bei der Abholung rufen?</label>
@@ -533,8 +547,8 @@
       itemName: [d.name, ...state.extraItems.slice(0, extraSlots()).filter(Boolean).map((id) => (drinkById(id) || {}).name)].join(' + '),
       itemIds: [d.id, ...state.extraItems.slice(0, extraSlots()).filter(Boolean)],
       callName: state.callName.trim(),
-      memberCode: isMember() ? state.member.code : undefined,
-      groupCode: !isMember() && state.group ? state.group.code : undefined,
+      memberCode: acc() === state.member && state.member ? state.member.code : undefined,
+      groupCode: acc() === state.group && state.group ? state.group.code : undefined,
       startedAt: Date.now(),
     };
     state.pending = attempt;
@@ -623,7 +637,8 @@
     state.screen = 'confirm';
     state.error = '';
     if (MODE === 'mobile') rememberMobileOrder(order);
-    if (state.member && state.member.left != null && order.member) { state.member.left = Math.max(0, state.member.left - order.lines.length); saveJson(MEMBER_KEY, state.member); }
+    const a = acc();
+    if (a && a.left != null && order.priority) { a.left = Math.max(0, a.left - order.lines.length); saveJson(a === state.member ? MEMBER_KEY : GROUP_KEY, a); }
     state.extraItems = [];
     startCountdown();
     render();
@@ -675,7 +690,7 @@
     clearInterval(countdownTimer);
     state.order = null;
     state.modal = null;
-    state.callName = MODE === 'mobile' && isMember() ? state.member.firstName || '' : '';
+    state.callName = MODE === 'mobile' && state.member && acc() === state.member ? state.member.firstName || '' : '';
     state.error = '';
     state.category = 'all';
     state.submitting = false;
@@ -741,8 +756,8 @@
       e.preventDefault();
       const code = document.getElementById('memberCode').value;
       checkMember(code, { silent: true }).then((ok) => {
-        if (ok) { state.modal = null; CB.toast(`Willkommen${state.member.firstName ? `, ${state.member.firstName}` : ''}! Du bestellst als Mitglied.`, 'success', 5000); }
-        else if (!state.memberError) state.memberError = 'Die Mitgliederbestellung ist gerade nicht aktiv.';
+        if (ok) { state.modal = null; CB.toast(welcomeToast(), 'success', 5000); }
+        else if (!state.memberError) state.memberError = 'Die Bestellung mit persönlichem Code ist gerade nicht aktiv.';
         render();
       });
     }

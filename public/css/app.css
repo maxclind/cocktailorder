@@ -351,3 +351,15 @@ table.t th { background: #f6f7f4; font-size: .85rem; }
 .order-line .line-no { font-size: .8rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: #6b6b6b; }
 .rsvp-confirmed { background: #e3f4e8; color: #1b6b35; }
 .rsvp-declined { background: #fbe4e4; color: #8a1f1f; }
+
+/* Hilfe */
+.help-wrap { display: grid; grid-template-columns: minmax(220px, 280px) 1fr; min-height: 100vh; }
+.help-nav { background: #fff; border-right: 1px solid #e3e7e3; padding: 1.25rem; display: flex; flex-direction: column; gap: .15rem; position: sticky; top: 0; height: 100vh; overflow: auto; }
+.help-nav h1 { font-size: 1.3rem; margin: 0 0 .75rem; }
+.help-nav a { color: inherit; text-decoration: none; padding: .45rem .6rem; border-radius: 8px; font-weight: 600; }
+.help-nav a[aria-current="page"] { background: var(--brand-soft); color: var(--brand); }
+.help-main { max-width: 46rem; padding: 1.5rem 2rem 4rem; line-height: 1.55; }
+.help-main h2 { margin-top: 1.6rem; font-size: 1.15rem; }
+.help-main li { margin: .25rem 0; }
+.help-link { display: block; margin-top: 1rem; padding: .5rem .75rem; color: var(--brand); font-weight: 700; text-decoration: none; }
+@media (max-width: 760px) { .help-wrap { grid-template-columns: 1fr; } .help-nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid #e3e7e3; } }

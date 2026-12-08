@@ -21,7 +21,7 @@
     { id: 'offers', label: 'Anschlussangebote' },
     { id: 'donation', label: 'Freiwillige Spende' },
     { id: 'access', label: 'Gästezugang & QR-Codes' },
-    { id: 'guests', label: '★ Ehrengäste & Zeitfenster' },
+    { id: 'groups', label: '★ Bevorzugte Gruppen' },
     { id: 'monitor', label: 'Abholmonitor gestalten' },
     { id: 'texts', label: 'Texte' },
     { id: 'stats', label: 'Auswertung & Export' },
@@ -146,9 +146,10 @@
       <button data-section="events" aria-current="${state.section === 'events'}">Veranstaltungen</button>
       ${d ? html`<div class="navsep">${d.name}</div>${SECTIONS.map((s) => html`<button data-section="${s.id}" aria-current="${state.section === s.id}">${s.label}</button>`)}` : ''}
       <div class="navsep">Alle Veranstaltungen</div>
-      <button data-section="members" aria-current="${state.section === 'members'}">★ Mitglieder</button>
+      <button data-section="members" aria-current="${state.section === 'members'}">★ Mitgliederlisten</button>
       <div class="navsep">System</div>
-      <button data-section="system" aria-current="${state.section === 'system'}">Passwörter & Netzwerk</button>`);
+      <button data-section="system" aria-current="${state.section === 'system'}">Passwörter & Netzwerk</button>
+      <a class="help-link" href="/hilfe#${helpTopic(state.section)}" target="_blank" rel="noopener">? Hilfe zu diesem Bereich</a>`);
     document.getElementById('evTitle').textContent = d ? `${d.name} · ${statusText(d.status)}${state.saved.isActive ? ' · aktiv' : ''}` : '';
   }
   nav.addEventListener('click', async (e) => {
@@ -157,10 +158,16 @@
     state.section = b.dataset.section;
     if (state.section === 'stats') await loadStats();
     if (state.section === 'access' || state.section === 'system') await loadNetwork();
-    if (state.section === 'members') await loadMembers();
+    if (state.section === 'members' || state.section === 'groups') await loadMembers();
     render();
     window.scrollTo(0, 0);
   });
+
+  // Hilfethema zum aktuellen Bereich (Zuordnung steht in help-content.js)
+  function helpTopic(section) {
+    const t = (window.CB_HELP ? window.CB_HELP.topics : []).find((x) => x.sections.includes(section));
+    return t ? t.id : 'start';
+  }
 
   function statusText(s) { return { draft: 'Entwurf', open: 'geöffnet', closed: 'beendet' }[s] || s; }
 
@@ -187,10 +194,10 @@
   };
   // Prüfmeldungen verlinken auf die betroffene Stelle (Bereich, Eintrag, Feld).
   const ISSUE_SECTIONS = [
-    [/^(name|slug|settings\.(orderPrefix|intro|kioskResetSeconds|idleResetSeconds|hostLabel))/, 'basics'],
+    [/^(name|slug|settings\.(orderPrefix|workflow|intro|kioskResetSeconds|idleResetSeconds|hostLabel))/, 'basics'],
     [/^organizations/, 'orgs'], [/^sponsorRule/, 'sponsor'], [/^(drinks|categories|media)/, 'drinks'], [/^offers/, 'offers'],
-    [/^settings\.donation/, 'donation'], [/^settings\.(guestGroups|exclusiveWindows)/, 'guests'],
-    [/^settings\.(members|guestAccess|mobileOrdering|mobileMaxActiveOrders)/, 'access'],
+    [/^settings\.donation/, 'donation'], [/^settings\.(priorityGroups|exclusiveWindows)/, 'groups'],
+    [/^settings\.(guestAccess|mobileOrdering|mobileMaxActiveOrders)/, 'access'],
     [/^settings\.monitor/, 'monitor'], [/^settings\.texts/, 'texts'],
   ];
   const issueSection = (path) => (ISSUE_SECTIONS.find(([re]) => re.test(path || '')) || [])[1] || null;
@@ -305,6 +312,11 @@
         ${f('Name der Veranstaltung', text('name'))}
         ${f('Gastgeberzeile (Monitor, Poster)', text('settings.hostLabel'), 'z. B. „verdigado eG & netzbegrünung e.V.“ – ersetzt nicht den Sponsor am Drink.')}
         ${f('Präfix der Bestellnummer', text('settings.orderPrefix', 'maxlength="2"'), 'Ergibt z. B. A-042. Leer lassen für 042.')}
+        ${f('Ablauf an der Bar', select('settings.workflow', [
+          { value: 'full', label: 'Ausführlich: Übernehmen, Abholbereit, Ausgegeben (3 Tipps)' },
+          { value: 'simple', label: 'Einfacher Ablauf: Fertig, Ausgegeben (2 Tipps)' },
+          { value: 'direct', label: 'Sehr einfach: nur Ausgegeben (1 Tipp, ohne Monitor-Aufruf)' },
+        ], { empty: false }), html`<strong>Ausführlich</strong> lohnt sich, wenn viel los ist und eine Person mixt, während eine andere ausgibt: „Übernehmen“ zeigt den anderen, wer gerade dran ist. <strong>Einfacher Ablauf</strong> (empfohlen bei wenig Andrang): „Fertig“ ruft die Nummer auf dem Monitor auf, „Ausgegeben“ schließt ab. <strong>Sehr einfach</strong> passt, wenn der Gast an der Theke wartet; der Monitor zeigt dann keine Abholnummern. Umstellen geht jederzeit, auch während der Veranstaltung.`, true)}
         ${f('Automatischer Rücksprung nach Bestätigung (Sekunden)', num('settings.kioskResetSeconds', 'min="20" max="600"'), 'Lang genug zum Lesen der Nummer und Scannen eines QR-Codes.')}
         ${f('Rücksprung bei Inaktivität auf der Karte (Sekunden)', num('settings.idleResetSeconds', 'min="30" max="900"'))}
       </div></section>
@@ -556,7 +568,7 @@
           ${f('Offene Bestellungen pro Handy', num('settings.mobileMaxActiveOrders', 'min="1" max="5"'), 'Schutz gegen Mehrfachbestellungen. Neue Bestellung erst nach Abholung.')}
         </div>
       </section>
-      ${viewMemberSettings()}
+      <p class="small muted">Mitglieder, Ehrengäste und andere bevorzugte Gruppen: Bereich <button class="btn btn-sm btn-ghost" data-section-jump="groups">★ Bevorzugte Gruppen</button>.</p>
       <section class="card stack"><h3 style="margin:0">Variante A: lokales Gäste-WLAN</h3>
         <p class="small muted">Gäste verbinden sich mit dem Stand-WLAN und öffnen die Bestellseite direkt auf diesem Rechner.</p>
         <div class="form-grid">
@@ -573,7 +585,11 @@
       <p class="small muted">Gestaltung und Rufnamen des Abholmonitors: Bereich „Abholmonitor gestalten“.</p>`;
   }
 
-  const GUEST_GROUP_DEFAULTS = { numberPrefix: 'E', label: 'Ehrengast', welcomeText: 'Während eures Treffens bestellt ihr bequem am Handy und werdet an der Bar bevorzugt.', groups: [] };
+  const GROUP_TEMPLATES = {
+    personal: { name: 'Mitglieder', label: 'Mitglied', access: 'personal', numberPrefix: 'M', welcomeText: 'Schön, dass du da bist! Als Mitglied bestellst du bequem am Handy und wirst an der Bar bevorzugt.' },
+    link: { name: '', label: 'Ehrengast', access: 'link', numberPrefix: 'E', window: 'time', welcomeText: 'Während eures Treffens bestellt ihr bequem am Handy und werdet an der Bar bevorzugt.' },
+  };
+  const GROUP_BASE = { active: true, organizations: [], confirmedOnly: false, code: '', window: 'event', from: '', until: '', exclusive: false, drinksPerOrder: 1, maxDrinksPerEvent: null, allowWhenPaused: false };
 
   function groupLink(code) {
     const ga = state.draft.settings.guestAccess || {};
@@ -581,87 +597,85 @@
     return `${base}${base.includes('?') ? '&' : '?'}gruppe=${encodeURIComponent(code)}`;
   }
 
-  function fmtWindow(from, until) {
-    if (!from || !until) return 'kein Zeitfenster';
+  function fmtWindow(g) {
+    if (g.window !== 'time') return 'ganze Veranstaltung';
+    if (!g.from || !g.until) return 'Zeitfenster fehlt';
     const day = (v) => new Date(v).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' });
-    return `${day(from)} ${from.slice(11)}–${from.slice(0, 10) === until.slice(0, 10) ? '' : `${day(until)} `}${until.slice(11)} Uhr`;
+    return `${day(g.from)} ${g.from.slice(11)}–${g.from.slice(0, 10) === g.until.slice(0, 10) ? '' : `${day(g.until)} `}${g.until.slice(11)} Uhr`;
   }
 
-  function viewGuests() {
+  // Wie viele Personen der Liste passen zu einer Gruppe mit persönlichem Zugang?
+  function groupPeople(g) {
+    const orgs = (g.organizations || []).map((o) => o.toLowerCase());
+    const list = (state.members || []).filter((m) => m.active !== false && (!orgs.length || orgs.includes((m.organization || '').toLowerCase())));
+    return { total: list.length, confirmed: list.filter((m) => m.eventRsvp === 'confirmed').length };
+  }
+
+  function viewGroups() {
     const d = state.draft;
-    d.settings.guestGroups = { ...GUEST_GROUP_DEFAULTS, ...(d.settings.guestGroups || {}) };
+    d.settings.priorityGroups = d.settings.priorityGroups || [];
     d.settings.exclusiveWindows = d.settings.exclusiveWindows || [];
-    const gg = d.settings.guestGroups;
-    const saved = ((state.saved.settings.guestGroups || {}).groups || []);
-    const issues = (state.saved && state.saved.issues ? state.saved.issues : []).filter((i) => i.path.startsWith('settings.guestGroups') || i.path.startsWith('settings.exclusiveWindows'));
-    const mem = d.settings.members || {};
-    return html`<h2>★ Ehrengäste & Zeitfenster</h2>
-      <p class="muted">Gruppen anderer Organisationen, z. B. eine BAG, die sich am Stand trifft. Jede Gruppe bekommt einen Gruppenlink bzw. QR-Code. Wer ihn öffnet, bestellt <strong>nur im Zeitfenster der Gruppe</strong> wie ein Mitglied: am Handy, auch wenn die Handybestellung sonst aus ist, mit eigener Nummer (${gg.numberPrefix || 'E'}-001) und an der Bar oben. Vorher und danach ist man ein ganz normaler Gast. Pro Handy gilt das übliche Limit offener Bestellungen.</p>
+    const saved = state.saved.settings.priorityGroups || [];
+    const issues = (state.saved && state.saved.issues ? state.saved.issues : []).filter((i) => i.path.startsWith('settings.priorityGroups') || i.path.startsWith('settings.exclusiveWindows'));
+    const knownOrgs = [...new Set([...(state.memberOrgs || []), ...d.settings.priorityGroups.flatMap((g) => g.organizations || [])])];
+    const sameEvent = state.memberEventId === d.id;
+    return html`<h2>★ Bevorzugte Gruppen</h2>
+      <p class="muted">Mitglieder, Ehrengäste anderer Organisationen und alle anderen, die bevorzugt bestellen sollen. Jede Gruppe funktioniert gleich: Sie bestellt am Handy, auch wenn die Handybestellung für andere aus ist, bekommt eigene Nummern, steht an der Bar oben und ist dort markiert. Unterschiedlich ist nur, <strong>wie</strong> man sich ausweist und <strong>wann</strong> der Vorzug gilt.</p>
+      <div class="banner banner-info small"><strong>Persönliche Codes:</strong> jede Person hat einen eigenen Link aus der Mitgliederliste (<button class="btn btn-sm btn-ghost" data-section-go="members">★ Mitgliederlisten</button>, gilt für alle Veranstaltungen, mit Import, Zusagen und Serienmail). Einzeln sperrbar, Höchstzahl pro Person.<br>
+        <strong>Gruppenlink:</strong> ein Link bzw. QR-Code für alle, z. B. für eine BAG, die sich am Stand trifft. Keine Namensliste nötig, Höchstzahl pro Handy.</div>
       ${issues.length ? html`<ul class="issues">${issueItems(issues)}</ul>` : ''}
-      <section class="card stack"><h3 style="margin:0">Einstellungen</h3>
-        <div class="form-grid">
-          ${f('Bezeichnung', text('settings.guestGroups.label', 'maxlength="24"'), 'Markierung an der Bar und am Handy.')}
-          ${f('Nummernpräfix', text('settings.guestGroups.numberPrefix', 'maxlength="2" style="width:5rem"'), `Normal ${d.settings.orderPrefix || 'A'}-…, Mitglieder ${mem.numberPrefix || 'M'}-…`)}
-          ${f('Begrüßung', area('settings.guestGroups.welcomeText', 'rows="2" maxlength="300"'), '', true)}
-        </div>
-      </section>
-      ${gg.groups.map((g) => {
-        const p = `settings.guestGroups.groups.#${g.id}`;
+      ${d.settings.priorityGroups.map((g) => {
+        const p = `settings.priorityGroups.#${g.id}`;
         const sv = saved.find((x) => x.id === g.id);
-        const link = sv && sv.code && sv.code === g.code ? groupLink(g.code) : '';
-        return html`<div class="list-item">
-          <div class="list-head"><h3>${g.name || 'Neue Gruppe'}</h3><span class="pill pill-muted">${fmtWindow(g.from, g.until)}</span><span class="spacer"></span>${check(`${p}.active`, 'aktiv')}<button class="btn btn-sm btn-ghost" data-groupremove="${g.id}">Löschen</button></div>
+        const link = g.access === 'link' && sv && sv.code && sv.code === g.code && sv.access === 'link' ? groupLink(g.code) : '';
+        const people = g.access === 'personal' ? groupPeople(g) : null;
+        return html`<div class="list-item" id="grp-${g.id}">
+          <div class="list-head"><h3>${g.name || 'Neue Gruppe'}</h3><span class="pill pill-muted">${g.access === 'link' ? 'Gruppenlink' : 'persönliche Codes'}</span><span class="pill pill-muted">${fmtWindow(g)}</span><span class="spacer"></span>${check(`${p}.active`, 'aktiv')}<button class="btn btn-sm btn-ghost" data-groupremove="${g.id}">Löschen</button></div>
           <div class="form-grid" style="margin-top:.75rem">
-            ${f('Name der Gruppe', text(`${p}.name`, 'maxlength="80" placeholder="z. B. BAG Digitales und Medien"'), '', true)}
-            ${f('Bevorzugt ab', dtl(`${p}.from`))}
-            ${f('bis', dtl(`${p}.until`))}
-            <div class="f wide">${check(`${p}.exclusive`, 'In diesem Zeitfenster bestellen nur Mitglieder und Ehrengäste')}<small>Andere Gäste sehen am iPad, am Handy und auf dem Monitor einen Hinweis. Die Theke kann weiter für alle bestellen.</small></div>
+            ${f('Name der Gruppe', text(`${p}.name`, 'maxlength="80" placeholder="z. B. netzbegrünung-Mitglieder oder BAG Digitales und Medien"'))}
+            ${f('Markierung', text(`${p}.label`, 'maxlength="24"'), 'An der Bar und am Handy, z. B. „Mitglied“ oder „Ehrengast“.')}
+            ${f('Zugang', select(`${p}.access`, [{ value: 'personal', label: 'Persönliche Codes (Mitgliederliste)' }, { value: 'link', label: 'Ein Gruppenlink für alle' }], { empty: false, rerender: true }))}
+            ${f('Nummernpräfix', text(`${p}.numberPrefix`, 'maxlength="2" style="width:5rem"'), `Normale Bestellungen: ${d.settings.orderPrefix || 'A'}-…`)}
           </div>
-          ${link ? html`<div class="row" style="margin-top:.75rem;align-items:flex-start;gap:1rem">
+          ${g.access === 'personal' ? html`<div class="stack" style="margin-top:.75rem">
+              <div class="f wide"><span>Personen aus diesen Organisationen</span>
+                <div class="row" style="flex-wrap:wrap;gap:.25rem 1rem">${knownOrgs.length ? knownOrgs.map((o) => html`<label class="check"><input type="checkbox" data-grouporg="${g.id}" value="${o}" ${(g.organizations || []).includes(o) ? 'checked' : ''}> ${o}</label>`) : html`<span class="small muted">Noch keine Organisationen in der Mitgliederliste.</span>`}</div>
+                <small>Nichts angehakt = alle Personen der Liste. ${people.total} Personen passen${sameEvent ? `, davon ${people.confirmed} mit Zusage` : ''}.</small></div>
+              <div class="f wide">${check(`${p}.confirmedOnly`, 'Nur Personen mit Zusage zu dieser Veranstaltung')}<small>Zusagen trägst du unter „★ Mitgliederlisten“ ein oder importierst sie als CSV.</small></div>
+            </div>` : link ? html`<div class="row" style="margin-top:.75rem;align-items:flex-start;gap:1rem">
               <img src="${CB.qrUrl(link)}" alt="QR-Code Gruppenlink" style="width:120px;height:120px;background:#fff;padding:4px;border-radius:8px">
               <div style="display:flex;flex-direction:column;gap:.4rem;min-width:0"><strong>Gruppenlink</strong><code style="word-break:break-all">${link}</code>
                 <div class="row"><button class="btn btn-sm" data-copy="${link}">Link kopieren</button><button class="btn btn-sm btn-ghost" data-groupnewcode="${g.id}">Neuer Code</button></div>
-                <small class="muted">Gültig nur im Zeitfenster. „Neuer Code“ macht den alten Link sofort ungültig (nach dem Speichern). Für Links per E-Mail im Gästezugang die öffentliche Adresse eintragen.</small></div>
+                <small class="muted">„Neuer Code“ macht den alten Link nach dem Speichern ungültig. Für Links per E-Mail im Gästezugang die öffentliche Adresse eintragen.</small></div>
             </div>` : html`<p class="small muted">Link und QR-Code erscheinen nach dem Speichern.</p>`}
+          <div class="form-grid" style="margin-top:.75rem">
+            ${f('Wann gilt der Vorzug?', select(`${p}.window`, [{ value: 'event', label: 'Während der ganzen Veranstaltung' }, { value: 'time', label: 'Nur in einem Zeitfenster' }], { empty: false, rerender: true }), 'Außerhalb des Fensters bestellt man wie alle Gäste.')}
+            ${g.window === 'time' ? html`${f('ab', dtl(`${p}.from`))}${f('bis', dtl(`${p}.until`))}
+              <div class="f wide">${check(`${p}.exclusive`, 'In diesem Zeitfenster bestellen nur bevorzugte Gruppen')}<small>Andere Gäste sehen am iPad, am Handy und auf dem Monitor einen Hinweis. Die Theke kann weiter für alle bestellen.</small></div>` : ''}
+            ${f('Drinks pro Bestellung', num(`${p}.drinksPerOrder`, 'min="1" max="4"'), '2 = man kann einen Gast zum Gespräch auf einen Drink einladen.')}
+            ${f(g.access === 'link' ? 'Höchstzahl pro Handy' : 'Höchstzahl pro Person', num(`${p}.maxDrinksPerEvent`, 'min="1" placeholder="unbegrenzt"'), 'Für die ganze Veranstaltung. Leer = unbegrenzt, Stornos zählen nicht.')}
+            <div class="f wide">${check(`${p}.allowWhenPaused`, 'Auch während einer Annahmepause bestellen')}</div>
+            ${f('Begrüßung am Handy', area(`${p}.welcomeText`, 'rows="2" maxlength="300"'), '', true)}
+          </div>
         </div>`;
       })}
-      <p class="row" style="margin-top:1rem"><button class="btn btn-primary" data-act="add-group">+ Ehrengast-Gruppe</button></p>
+      <p class="row" style="margin-top:1rem">
+        <button class="btn btn-primary" data-act="add-group" data-access="personal">+ Gruppe mit persönlichen Codes</button>
+        <button class="btn btn-primary" data-act="add-group" data-access="link">+ Gruppe mit Gruppenlink</button>
+      </p>
 
       <h2 style="margin-top:2rem">Exklusive Zeitfenster</h2>
-      <p class="muted">In diesen Zeiten bestellen am iPad und am Handy nur Mitglieder (mit persönlichem Link) und Ehrengäste in ihrem Zeitfenster. Alle anderen sehen den Hinweis aus „Texte“ (z. B. „Von 18:30 bis 19:30 Uhr bestellen nur Mitglieder und Ehrengäste“), der Monitor kündigt das Fenster eine Stunde vorher an. Die Theke kann immer bestellen. Zeitfenster einer Gruppe mit Haken oben zählen automatisch dazu.</p>
-      ${!mem.enabled ? html`<p class="banner banner-warn">Die Mitgliederbestellung ist bei dieser Veranstaltung aus (Gästezugang & QR-Codes). In exklusiven Zeitfenstern können dann nur Ehrengäste bestellen.</p>` : ''}
+      <p class="muted">Zusätzlich zu den Zeitfenstern der Gruppen: In diesen Zeiten bestellen am iPad und am Handy nur bevorzugte Gruppen, deren Vorzug gerade gilt. Alle anderen sehen den Hinweis aus „Texte“, der Monitor kündigt das Fenster eine Stunde vorher an. Die Theke kann immer bestellen.</p>
       ${d.settings.exclusiveWindows.map((w) => {
         const p = `settings.exclusiveWindows.#${w.id}`;
         return html`<div class="list-item"><div class="form-grid">
-          ${f('Nur Mitglieder und Ehrengäste ab', dtl(`${p}.from`))}
+          ${f('Nur bevorzugte Gruppen ab', dtl(`${p}.from`))}
           ${f('bis', dtl(`${p}.until`))}
           ${f('Notiz (nur intern)', text(`${p}.label`, 'maxlength="80" placeholder="z. B. Mitgliederstunde"'))}
           <div class="f"><span>&nbsp;</span><button class="btn btn-sm btn-ghost" data-windowremove="${w.id}">Löschen</button></div>
         </div></div>`;
       })}
       <p class="row" style="margin-top:1rem"><button class="btn" data-act="add-window">+ Exklusives Zeitfenster</button></p>`;
-  }
-
-  const MEMBER_DEFAULTS = { enabled: false, numberPrefix: 'M', label: 'Mitglied', orgId: null, welcomeText: 'Schön, dass du da bist! Als Mitglied bestellst du bequem am Handy und wirst an der Bar bevorzugt.', allowWhenPaused: false, confirmedOnly: false, drinksPerOrder: 1, maxDrinksPerEvent: null };
-
-  function viewMemberSettings() {
-    const d = state.draft;
-    d.settings.members = { ...MEMBER_DEFAULTS, ...(d.settings.members || {}) };
-    const m = d.settings.members;
-    return html`<section class="card stack" id="memberSettings"><h3 style="margin:0">★ Bevorzugte Bestellung für Mitglieder</h3>
-      <p class="small muted">Mitglieder bestellen mit ihrem persönlichen Link am Handy, ohne sich anzustellen. Ihre Bestellungen bekommen eigene Nummern (z. B. ${m.numberPrefix || 'M'}-001), stehen an der Bar ganz oben und sind markiert. Die Handybestellung muss dafür für andere Gäste nicht freigegeben sein. Die Mitglieder selbst pflegst du unter <button class="btn btn-sm btn-ghost" data-section-go="members">★ Mitglieder</button>, sie gelten für alle Veranstaltungen.</p>
-      ${check('settings.members.enabled', 'Mitgliederbestellung bei dieser Veranstaltung annehmen', 'data-rerender')}
-      ${m.enabled ? html`<div class="form-grid">
-        ${f('Bezeichnung', text('settings.members.label', 'maxlength="24"'), 'Erscheint als Markierung, z. B. „Mitglied“ oder „Genoss*in“.')}
-        ${f('Nummernpräfix', text('settings.members.numberPrefix', 'maxlength="2" style="width:5rem"'), `Normale Bestellungen: ${d.settings.orderPrefix || 'A'}-…`)}
-        ${f('Mitglieder von', select('settings.members.orgId', orgOptions(), { empty: '– keine Angabe –' }), 'Nur für die Anzeige („Mitglied bei …?“).')}
-        ${f('Begrüßung für Mitglieder', area('settings.members.welcomeText', 'rows="2" maxlength="300"'), '', true)}
-        ${f('Drinks pro Mitgliederbestellung', num('settings.members.drinksPerOrder', 'min="1" max="4"'), '2 = das Mitglied kann einen Gast zum Gespräch auf einen Drink einladen.')}
-        ${f('Drinks pro Mitglied für die ganze Veranstaltung', num('settings.members.maxDrinksPerEvent', 'min="1" placeholder="unbegrenzt"'), 'Leer = unbegrenzt. Stornierte Bestellungen zählen nicht.')}
-        <div class="f wide">${check('settings.members.allowWhenPaused', 'Mitglieder dürfen auch während einer Annahmepause bestellen')}</div>
-        <div class="f wide">${check('settings.members.confirmedOnly', 'Nur Mitglieder mit Zusage zu dieser Veranstaltung dürfen als Mitglied bestellen')}<small>Zusagen trägst du unter „★ Mitglieder“ ein oder importierst sie als CSV.</small></div>
-      </div>` : ''}
-    </section>`;
   }
 
   // -------------------------------------------------------------------------
@@ -917,9 +931,8 @@ Bis bald am Stand!`;
         <div class="card kpi"><div class="v">${st.byStatus.cancelled}</div><div class="l">storniert</div></div>
         <div class="card kpi"><div class="v">${fmtDur(st.medianSecondsToReady)}</div><div class="l">Median Bestellung → abholbereit</div></div>
         <div class="card kpi"><div class="v">${fmtDur(st.medianSecondsReadyToPickup)}</div><div class="l">Median abholbereit → ausgegeben</div></div>
-        ${(st.byGuestGroup || []).map((g) => html`<div class="card kpi"><div class="v">${g.orders}</div><div class="l">★ ${g.name} (${g.drinks} Drinks)</div></div>`)}
-        ${st.memberOrders ? html`<div class="card kpi"><div class="v">${st.memberOrders}</div><div class="l">★ Mitgliederbestellungen (${st.distinctMembers} Mitglieder)</div></div>
-        <div class="card kpi"><div class="v">${fmtDur(st.medianSecondsToReadyMembers)}</div><div class="l">★ Median Mitglieder → abholbereit</div></div>` : ''}
+        ${(st.byPriorityGroup || []).map((g) => html`<div class="card kpi"><div class="v">${g.orders}</div><div class="l">★ ${g.name} (${g.drinks} Drinks)</div></div>`)}
+        ${st.memberOrders ? html`<div class="card kpi"><div class="v">${fmtDur(st.medianSecondsToReadyMembers)}</div><div class="l">★ Median persönliche Codes → abholbereit</div></div>` : ''}
       </div>
       <section class="card stack"><h3 style="margin:0">Drinks je Sponsor</h3><p class="small muted">Gemeinsam gesponserte Drinks zählen bei jeder beteiligten Organisation.</p>
         ${bars(st.bySponsor, 'name', 'drinks')}
@@ -963,7 +976,7 @@ Bis bald am Stand!`;
     else {
       out = {
         overview: viewOverview, basics: viewBasics, orgs: viewOrgs, sponsor: viewSponsor, drinks: viewDrinks,
-        offers: viewOffers, donation: viewDonation, access: viewAccess, guests: viewGuests, monitor: viewMonitor, texts: viewTexts, stats: viewStats, system: viewSystem,
+        offers: viewOffers, donation: viewDonation, access: viewAccess, groups: viewGroups, monitor: viewMonitor, texts: viewTexts, stats: viewStats, system: viewSystem,
       }[state.section]();
     }
     main.innerHTML = String(out);
@@ -1016,6 +1029,16 @@ Bis bald am Stand!`;
       if (state.memberImport) {
         try { state.memberImport.preview = await api('/api/admin/members/import', { method: 'POST', body: { csv: state.memberImport.csv, eventId: state.memberEventId, organization: state.memberOrg, dryRun: true } }); } catch (err) { CB.toast(err.message, 'error'); }
         render();
+      }
+      return;
+    }
+    if (el.dataset.grouporg) {
+      const g = state.draft.settings.priorityGroups.find((x) => x.id === el.dataset.grouporg);
+      if (g) {
+        const set = new Set(g.organizations || []);
+        if (el.checked) set.add(el.value); else set.delete(el.value);
+        g.organizations = [...set];
+        changed({ rerender: true });
       }
       return;
     }
@@ -1223,9 +1246,10 @@ Bis bald am Stand!`;
       }
       if (ds.groupremove) {
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Wirklich löschen?'; b.classList.add('btn-danger'); return; }
-        d.settings.guestGroups.groups = d.settings.guestGroups.groups.filter((g) => g.id !== ds.groupremove); changed({ rerender: true }); return;
+        d.settings.priorityGroups = d.settings.priorityGroups.filter((g) => g.id !== ds.groupremove); changed({ rerender: true }); return;
       }
-      if (ds.groupnewcode) { const g = d.settings.guestGroups.groups.find((x) => x.id === ds.groupnewcode); if (g) g.code = ''; changed({ rerender: true }); return; }
+      if (ds.groupnewcode) { const g = d.settings.priorityGroups.find((x) => x.id === ds.groupnewcode); if (g) g.code = ''; changed({ rerender: true }); return; }
+      if (ds.sectionJump) { state.section = ds.sectionJump; if (ds.sectionJump === 'groups') await loadMembers(); render(); window.scrollTo(0, 0); return; }
       if (ds.windowremove) { d.settings.exclusiveWindows = d.settings.exclusiveWindows.filter((w) => w.id !== ds.windowremove); changed({ rerender: true }); return; }
       if (ds.offerremove) { d.offers = d.offers.filter((o) => o.id !== ds.offerremove); changed({ rerender: true }); return; }
 
@@ -1245,8 +1269,11 @@ Bis bald am Stand!`;
           changed({ rerender: true }); break;
         }
         case 'add-group': {
-          d.settings.guestGroups = { ...GUEST_GROUP_DEFAULTS, ...(d.settings.guestGroups || {}) };
-          d.settings.guestGroups.groups = [...(d.settings.guestGroups.groups || []), { id: `grp_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: '', code: '', from: '', until: '', active: true, exclusive: false }];
+          const tpl = GROUP_TEMPLATES[ds.access] || GROUP_TEMPLATES.personal;
+          const used = new Set([d.settings.orderPrefix || 'A', 'T', ...(d.settings.priorityGroups || []).map((g) => g.numberPrefix)]);
+          const prefix = [tpl.numberPrefix, ...'MEGVBHKP'.split('')].find((x) => !used.has(x)) || tpl.numberPrefix;
+          const hasMembers = (d.settings.priorityGroups || []).some((g) => g.access === 'personal');
+          d.settings.priorityGroups = [...(d.settings.priorityGroups || []), { ...GROUP_BASE, ...tpl, name: tpl.access === 'personal' && hasMembers ? '' : tpl.name, numberPrefix: prefix, id: `pg_${CB.uuid().replace(/-/g, '').slice(0, 12)}` }];
           changed({ rerender: true }); break;
         }
         case 'add-window':

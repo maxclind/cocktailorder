@@ -74,6 +74,8 @@
     banner.innerHTML = String(out);
   }
 
+  const workflow = () => (state.event && state.event.workflow) || 'full';
+
   function orderCard(o) {
     const mins = minutesSince(o.createdAt);
     const late = (o.status === 'new' || o.status === 'in_progress') && mins >= 10;
@@ -82,12 +84,18 @@
     let actions = '';
     if (state.confirmCancel === o.id) {
       actions = html`<div class="actions"><button class="btn btn-danger" data-do="cancel" data-id="${o.id}" ${dis}>Wirklich stornieren</button><button class="btn" data-do="cancel-abort">Nein</button></div>`;
+    } else if ((o.status === 'new' || o.status === 'in_progress') && workflow() === 'direct') {
+      // Einfacher Ablauf, 1 Tipp: Gast wartet an der Theke
+      actions = html`<div class="actions"><button class="btn btn-primary btn-lg" data-do="picked_up" data-id="${o.id}" ${dis}>Ausgegeben</button></div>`;
+    } else if ((o.status === 'new' || o.status === 'in_progress') && workflow() === 'simple') {
+      // Einfacher Ablauf, 2 Tipps: Fertig ruft die Nummer auf dem Monitor auf
+      actions = html`<div class="actions"><button class="btn btn-primary btn-lg" data-do="ready" data-id="${o.id}" ${dis}>Fertig · Nummer aufrufen</button></div>`;
     } else if (o.status === 'new') {
       actions = html`<div class="actions"><button class="btn" data-do="in_progress" data-id="${o.id}" ${dis}>Übernehmen</button><button class="btn btn-primary" data-do="ready" data-id="${o.id}" ${dis}>Abholbereit</button></div>`;
     } else if (o.status === 'in_progress') {
       actions = html`<div class="actions"><button class="btn btn-primary btn-lg" data-do="ready" data-id="${o.id}" ${dis}>Abholbereit</button></div><div class="row small"><button class="btn btn-sm btn-ghost" data-do="new" data-id="${o.id}" ${dis}>Freigeben</button></div>`;
     } else if (o.status === 'ready') {
-      actions = html`<div class="actions"><button class="btn btn-primary btn-lg" data-do="picked_up" data-id="${o.id}" ${dis}>Ausgegeben</button></div><div class="row small"><button class="btn btn-sm btn-ghost" data-do="in_progress" data-id="${o.id}" ${dis}>Zurück in Zubereitung</button></div>`;
+      actions = html`<div class="actions"><button class="btn btn-primary btn-lg" data-do="picked_up" data-id="${o.id}" ${dis}>Ausgegeben</button></div><div class="row small"><button class="btn btn-sm btn-ghost" data-do="${workflow() === 'full' ? 'in_progress' : 'new'}" data-id="${o.id}" ${dis}>Zurück in Zubereitung</button></div>`;
     } else if (o.status === 'picked_up') {
       actions = html`<div class="row small"><button class="btn btn-sm" data-do="ready" data-id="${o.id}" ${dis}>Doch nicht ausgegeben</button></div>`;
     } else if (o.status === 'cancelled') {
@@ -104,10 +112,11 @@
       ${showRecipe ? html`<div class="small muted">Zutaten: ${l.ingredients.join(', ')}</div>` : ''}
       </div>`;
     };
-    const memberLabel = (state.event && state.event.members && state.event.members.label) || 'Mitglied';
-    const groupLabel = (state.event && state.event.guestGroups && state.event.guestGroups.label) || 'Ehrengast';
-    return html`<article class="order st-${o.status} ${late ? 'late' : ''} ${o.member || o.guestGroupId ? 'is-member' : ''}">
-      <div class="row"><span class="num">${o.number}</span>${o.member ? html`<span class="member-tag" title="Bevorzugt zubereiten">★ ${memberLabel}${o.memberOrg ? html` · ${o.memberOrg}` : ''}</span>` : ''}${o.guestGroupId ? html`<span class="member-tag" title="Bevorzugt zubereiten">★ ${groupLabel} · ${o.guestGroupName}</span>` : ''}<span class="spacer"></span><span class="pill ${o.status === 'ready' ? '' : 'pill-muted'}">${statusLabel(o.status)}</span></div>
+    // Markierung: Bezeichnung der Gruppe, dazu Organisation (persönlicher Code) bzw. Gruppenname
+    const prioLabel = o.priorityLabel || (o.guestGroupId ? 'Ehrengast' : o.member ? 'Mitglied' : '');
+    const prioDetail = o.memberOrg || o.priorityGroupName || o.guestGroupName || '';
+    return html`<article class="order st-${o.status} ${late ? 'late' : ''} ${o.priority ? 'is-member' : ''}">
+      <div class="row"><span class="num">${o.number}</span>${o.priority ? html`<span class="member-tag" title="Bevorzugt zubereiten${o.priorityGroupName ? ` · Gruppe ${o.priorityGroupName}` : ''}">★ ${prioLabel}${prioDetail ? html` · ${prioDetail}` : ''}</span>` : ''}<span class="spacer"></span><span class="pill ${o.status === 'ready' ? '' : 'pill-muted'}">${statusLabel(o.status)}</span></div>
       ${o.callName ? html`<div class="callname">Rufname: <strong>${o.callName}</strong></div>` : html`<div class="callname muted">ohne Rufnamen · Nummer aufrufen</div>`}
       ${o.lines.length > 1 ? html`<div class="pill pill-warn" style="margin:.3rem 0">${o.lines.length} Drinks</div>` : ''}
       ${o.lines.map(lineBlock)}
@@ -238,9 +247,8 @@
       <h2>Bestellung an der Theke erfassen</h2>
       <label class="f"><span>Drink</span><select name="itemId" required>${avail.map((d) => html`<option value="${d.id}">${d.name} · ${d.sponsors.join(' & ')}</option>`)}</select></label>
       <label class="f"><span>Rufname (freiwillig)</span><input type="text" name="callName" maxlength="30"></label>
-      ${e.members && e.members.enabled ? html`<label class="switch"><input type="checkbox" name="member"> ★ ${e.members.label} (wird bevorzugt zubereitet)</label>
-        <label class="f"><span>Mitgliedscode (freiwillig, sonst nur als Mitglied markiert)</span><input type="text" name="memberCode" maxlength="20" autocapitalize="characters" spellcheck="false"></label>` : ''}
-      ${e.guestGroups && e.guestGroups.groups.length ? html`<label class="f"><span>★ ${e.guestGroups.label}-Gruppe (bevorzugt)</span><select name="guestGroupId"><option value="">– keine –</option>${e.guestGroups.groups.map((g) => html`<option value="${g.id}">${g.name} (${g.from.slice(11)}–${g.until.slice(11)}${g.state === 'active' ? ', jetzt' : ''})</option>`)}</select></label>` : ''}
+      ${(e.priorityGroups || []).length ? html`<label class="f"><span>★ Bevorzugte Gruppe (wird oben einsortiert)</span><select name="priorityGroupId"><option value="">– normaler Gast –</option>${e.priorityGroups.map((g) => html`<option value="${g.id}">${g.name} (${g.label}${g.window === 'time' ? `, ${g.from.slice(11)}–${g.until.slice(11)}` : ''}${g.window === 'time' && g.state === 'active' ? ', jetzt' : ''})</option>`)}</select></label>
+        ${e.priorityGroups.some((g) => g.access === 'personal') ? html`<label class="f"><span>Persönlicher Code (freiwillig, ordnet die Person zu)</span><input type="text" name="memberCode" maxlength="20" autocapitalize="characters" spellcheck="false"></label>` : ''}` : ''}
       <div class="sheet-actions"><button type="button" class="btn" data-close>Abbrechen</button><button class="btn btn-primary">Anlegen</button></div>
     </form></div>`);
     const form = document.getElementById('manualForm');
@@ -250,7 +258,7 @@
       const fd = new FormData(form);
       form.querySelector('.btn-primary').disabled = true;
       try {
-        const { order } = await api('/api/bar/orders', { method: 'POST', body: { eventId: e.id, itemId: fd.get('itemId'), callName: fd.get('callName'), member: fd.get('member') === 'on' || !!fd.get('memberCode'), memberCode: fd.get('memberCode') || undefined, guestGroupId: fd.get('guestGroupId') || undefined, idempotencyKey: key } });
+        const { order } = await api('/api/bar/orders', { method: 'POST', body: { eventId: e.id, itemId: fd.get('itemId'), callName: fd.get('callName'), memberCode: fd.get('memberCode') || undefined, priorityGroupId: fd.get('priorityGroupId') || undefined, idempotencyKey: key } });
         modal.innerHTML = String(html`<div class="sheet-backdrop"><div class="sheet" style="text-align:center"><p>Bestellnummer für den Gast:</p><div class="num" style="font-size:5rem;font-weight:900">${order.number}</div><p class="handover text">${order.lines[0].sponsorText}</p><button class="btn btn-primary btn-lg" data-close>OK</button></div></div>`);
         load();
       } catch (err) {

@@ -7,6 +7,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { createApp } = require('../server/app');
 
+// Bevorzugte Gruppe für Tests (persönliche Codes, ganze Veranstaltung)
+function grp(extra = {}) {
+  return { id: `pg_${Math.random().toString(36).slice(2, 10)}`, name: 'Mitglieder', label: 'Mitglied', access: 'personal', numberPrefix: 'M', window: 'event', active: true, ...extra };
+}
+
 function client(base) {
   let cookie = '';
   return async function call(method, url, body, headers = {}) {
@@ -301,7 +306,7 @@ test('Mitglieder bestellen mit persönlichem Code bevorzugt', async (t) => {
   const other = client(base);
   await staff('POST', '/api/login', { password: 'admin-geheim-1' });
   let { data: { event: ev } } = await staff('GET', `/api/admin/events/${await app.repo.getActiveEventId()}`);
-  assert.equal(ev.settings.members.enabled, false);
+  assert.deepEqual(ev.settings.priorityGroups, []);
   // Mitglieder nur für Admin
   assert.equal((await phone('GET', '/api/admin/members')).status, 401);
   let r = await staff('POST', '/api/admin/members', { names: ['Anna Beispiel', ' Ben  Muster ', ''] });
@@ -316,12 +321,12 @@ test('Mitglieder bestellen mit persönlichem Code bevorzugt', async (t) => {
   r = await phone('POST', '/api/guest/member-check', { code: anna.code });
   assert.equal(r.status, 409);
   // Einschalten, Handybestellung für alle bleibt aus, Veranstaltung öffnen
-  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { mobileOrdering: false, members: { enabled: true, numberPrefix: 'm' } } });
+  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { mobileOrdering: false, priorityGroups: [grp({ numberPrefix: 'm' })] } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
-  assert.equal(r.data.event.settings.members.numberPrefix, 'M');
+  assert.equal(r.data.event.settings.priorityGroups[0].numberPrefix, 'M');
   assert.equal((await staff('POST', `/api/admin/events/${ev.id}/open`, {})).status, 200);
   const pub = (await phone('GET', '/api/guest/event')).data.event;
-  assert.equal(pub.members.enabled, true);
+  assert.equal(pub.priority.personal, true);
   assert.ok(!JSON.stringify(pub).includes(anna.code), 'Codes nie öffentlich');
 
   r = await phone('POST', '/api/guest/member-check', { code: 'falsch-123' });
@@ -355,7 +360,7 @@ test('Mitglieder bestellen mit persönlichem Code bevorzugt', async (t) => {
   const mo = bar.orders.find((o) => o.number === 'M-001');
   assert.equal(mo.priority, true);
   assert.equal(mo.memberName, 'Anna Beispiel');
-  assert.equal(bar.event.members.enabled, true);
+  assert.equal(bar.event.priorityGroups.length, 1);
   r = await staff('POST', '/api/bar/orders', { eventId: pub.id, itemId: drink.id, idempotencyKey: 'b1', member: true });
   assert.equal(r.data.order.number, 'M-002');
   // Pause: Mitglieder nur, wenn erlaubt
@@ -363,7 +368,7 @@ test('Mitglieder bestellen mit persönlichem Code bevorzugt', async (t) => {
   r = await phone('POST', '/api/guest/orders', { eventId: pub.id, itemId: drink.id, idempotencyKey: 'm3', channel: 'mobile', clientId: 'c-ben', memberCode: ben.code });
   assert.equal(r.data.code, 'paused');
   ev = (await staff('GET', `/api/admin/events/${ev.id}`)).data.event;
-  await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { members: { allowWhenPaused: true } } });
+  await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { priorityGroups: [{ ...ev.settings.priorityGroups[0], allowWhenPaused: true }] } });
   r = await phone('POST', '/api/guest/orders', { eventId: pub.id, itemId: drink.id, idempotencyKey: 'm3', channel: 'mobile', clientId: 'c-ben', memberCode: ben.code });
   assert.equal(r.status, 201, JSON.stringify(r.data));
   assert.equal(r.data.order.number, 'M-003');
@@ -510,12 +515,12 @@ test('Mitglieder: CSV-Import/Export, Zusagen, mehrere Drinks', async (t) => {
   r = await staff('POST', '/api/admin/members/import', { csv: exp, eventId: ev.id, dryRun: true });
   assert.equal(r.data.created, 0);
   // Einstellungen: nur Zusagen, 2 Drinks pro Bestellung, 3 pro Veranstaltung
-  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { members: { enabled: true, confirmedOnly: true, drinksPerOrder: '2', maxDrinksPerEvent: '3' } } });
+  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { priorityGroups: [grp({ confirmedOnly: true, drinksPerOrder: '2', maxDrinksPerEvent: '3' })] } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
-  assert.equal(r.data.event.settings.members.drinksPerOrder, 2);
+  assert.equal(r.data.event.settings.priorityGroups[0].drinksPerOrder, 2);
   await staff('POST', `/api/admin/events/${ev.id}/open`, {});
   const pub = (await phone('GET', '/api/guest/event')).data.event;
-  assert.equal(pub.members.drinksPerOrder, 2);
+  assert.equal(pub.priority.personal, true);
   const ben = list.find((m) => m.externalId === '1002');
   r = await phone('POST', '/api/guest/member-check', { eventId: ev.id, code: ben.code });
   assert.equal(r.data.code, 'member_not_confirmed');
@@ -664,21 +669,22 @@ test('Ehrengäste mit Zeitfenster und exklusive Zeitfenster', async (t) => {
   const H = 3600 * 1000;
   let r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: {
     mobileOrdering: false,
-    members: { enabled: true },
-    guestGroups: { numberPrefix: 'e', groups: [
-      { name: 'BAG Digitales und Medien', from: localStr(now - H), until: localStr(now + H) },
-      { name: 'Später', from: localStr(now + 2 * H), until: localStr(now + 3 * H) },
-    ] },
+    priorityGroups: [
+      grp(),
+      grp({ name: 'BAG Digitales und Medien', label: 'Ehrengast', access: 'link', numberPrefix: 'e', window: 'time', from: localStr(now - H), until: localStr(now + H) }),
+      grp({ name: 'Später', label: 'Ehrengast', access: 'link', numberPrefix: 'E', window: 'time', from: localStr(now + 2 * H), until: localStr(now + 3 * H) }),
+    ],
   } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   ev = r.data.event;
-  const [bag, spaeter] = ev.settings.guestGroups.groups;
+  const [, bag, spaeter] = ev.settings.priorityGroups;
   assert.match(bag.code, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
   assert.notEqual(bag.code, spaeter.code);
-  assert.equal(ev.settings.guestGroups.numberPrefix, 'E');
+  assert.equal(bag.numberPrefix, 'E');
+  assert.equal(ev.settings.priorityGroups[0].code, '', 'persönliche Gruppe ohne Gruppencode');
   assert.equal((await staff('POST', `/api/admin/events/${ev.id}/open`, {})).status, 200);
   const pub = (await phone('GET', '/api/guest/event')).data.event;
-  assert.equal(pub.guestGroups.enabled, true);
+  assert.equal(pub.priority.link, true);
   assert.ok(!JSON.stringify(pub).includes(bag.code), 'Gruppencodes nie öffentlich');
   assert.deepEqual(pub.exclusiveWindows, []);
 
@@ -701,7 +707,7 @@ test('Ehrengäste mit Zeitfenster und exklusive Zeitfenster', async (t) => {
   r = await order(phone, { channel: 'mobile', groupCode: bag.code });
   assert.equal(r.status, 201, JSON.stringify(r.data));
   assert.equal(r.data.order.number, 'E-001');
-  assert.equal(r.data.order.guestGroup, 'BAG Digitales und Medien');
+  assert.equal(r.data.order.priorityGroup, 'BAG Digitales und Medien');
   // Außerhalb des Fensters: normaler Gast, Handybestellung ist aus
   r = await order(late, { channel: 'mobile', groupCode: spaeter.code });
   assert.equal(r.status, 409);
@@ -710,9 +716,10 @@ test('Ehrengäste mit Zeitfenster und exklusive Zeitfenster', async (t) => {
   const bar = (await staff('GET', '/api/bar/state')).data;
   const o = bar.orders.find((x) => x.number === 'E-001');
   assert.equal(o.priority, true);
-  assert.equal(o.guestGroupName, 'BAG Digitales und Medien');
+  assert.equal(o.priorityGroupName, 'BAG Digitales und Medien');
+  assert.equal(o.priorityLabel, 'Ehrengast');
   // Theke kann als Ehrengast bestellen
-  r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemId: drink.id, idempotencyKey: 'theke-g1', guestGroupId: spaeter.id });
+  r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemId: drink.id, idempotencyKey: 'theke-g1', priorityGroupId: spaeter.id });
   assert.equal(r.status, 201, JSON.stringify(r.data));
   assert.equal(r.data.order.number, 'E-002');
 
@@ -722,10 +729,10 @@ test('Ehrengäste mit Zeitfenster und exklusive Zeitfenster', async (t) => {
   assert.equal(r.status, 200, JSON.stringify(r.data));
   // Gruppe „exclusive“ hängt das Fenster an
   ev = r.data.event;
-  const groups = ev.settings.guestGroups.groups.map((g) => (g.id === bag.id ? { ...g, exclusive: true } : g));
-  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { guestGroups: { ...ev.settings.guestGroups, groups } } });
+  const groups = ev.settings.priorityGroups.map((g) => (g.id === bag.id ? { ...g, exclusive: true } : g));
+  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { priorityGroups: groups } });
   assert.equal(r.status, 200);
-  assert.equal(r.data.event.settings.guestGroups.groups[0].code, bag.code, 'Code bleibt beim Speichern');
+  assert.equal(r.data.event.settings.priorityGroups[1].code, bag.code, 'Code bleibt beim Speichern');
   const pub2 = (await kiosk('GET', '/api/guest/event')).data.event;
   assert.equal(pub2.exclusiveWindows.length, 1, 'überlappende Fenster zusammengefasst');
   assert.match(pub2.exclusiveWindows[0].message, /nur Mitglieder und Ehrengäste/);
@@ -748,10 +755,115 @@ test('Ehrengäste mit Zeitfenster und exklusive Zeitfenster', async (t) => {
   // Auswertung und Export
   const stats = (await staff('GET', `/api/admin/events/${ev.id}/stats`)).data;
   const st = stats.stats || stats;
-  assert.equal(st.byGuestGroup.find((g) => g.name === 'BAG Digitales und Medien').orders, 1);
+  assert.equal(st.byPriorityGroup.find((g) => g.name === 'BAG Digitales und Medien').orders, 1);
   // Duplizieren erzeugt neue Gruppencodes
   r = await staff('POST', `/api/admin/events/${ev.id}/duplicate`, {});
   assert.equal(r.status, 201, JSON.stringify(r.data).slice(0, 200));
   const copy = r.data.event;
-  assert.notEqual(copy.settings.guestGroups.groups[0].code, bag.code);
+  assert.notEqual(copy.settings.priorityGroups[1].code, bag.code);
+  assert.equal(copy.settings.priorityGroups.length, 3);
+});
+
+test('Bevorzugte Gruppen: Organisationen, Zeitfenster, Migration alter Daten', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
+  // Alte Daten: settings.members + settings.guestGroups
+  {
+    const app0 = await createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
+    const ev0 = await require('../server/seed').seedDemoEvent(app0.repo);
+    delete ev0.settings.priorityGroups;
+    ev0.settings.members = { enabled: true, numberPrefix: 'M', label: 'Mitglied', drinksPerOrder: 2, confirmedOnly: false, allowWhenPaused: true };
+    ev0.settings.guestGroups = { numberPrefix: 'E', label: 'Ehrengast', groups: [{ id: 'grp_alt12345', name: 'BAG', code: 'ABCD-EFGH', from: '2030-01-01T18:30', until: '2030-01-01T19:30', active: true, exclusive: true }] };
+    ev0.counters.nextMemberSeq = 7;
+    await app0.repo.saveEvent(ev0);
+    app0.closeStreams();
+  }
+  const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  let ev = await app.repo.getActiveEvent();
+  assert.equal(ev.settings.members, undefined);
+  assert.equal(ev.settings.guestGroups, undefined);
+  const [m, g] = ev.settings.priorityGroups;
+  assert.equal(m.access, 'personal');
+  assert.equal(m.drinksPerOrder, 2);
+  assert.equal(m.allowWhenPaused, true);
+  assert.equal(g.access, 'link');
+  assert.equal(g.code, 'ABCD-EFGH');
+  assert.equal(g.window, 'time');
+  assert.equal(g.exclusive, true);
+  assert.equal(ev.counters.prio_M, 7, 'Nummern laufen weiter');
+
+  const staff = client(base);
+  const phone = client(base);
+  await staff('POST', '/api/login', { password: 'admin-geheim-1' });
+  ev = (await staff('GET', `/api/admin/events/${ev.id}`)).data.event;
+  const now = Date.now();
+  const H = 3600e3;
+  // Zwei Gruppen mit persönlichem Code: netzbegrünung ganze Veranstaltung, verdigado nur später
+  let r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { mobileOrdering: false, priorityGroups: [
+    grp({ name: 'netzbegrünung Mitglieder', organizations: ['netzbegrünung e.V.'] }),
+    grp({ name: 'verdigado Mitglieder', label: 'Genoss*in', numberPrefix: 'V', organizations: ['verdigado eG'], window: 'time', from: localStr(now + H), until: localStr(now + 2 * H) }),
+    grp({ name: 'Gäste-Link', label: 'Ehrengast', access: 'link', numberPrefix: 'E', maxDrinksPerEvent: 1 }),
+  ] } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  ev = r.data.event;
+  const link = ev.settings.priorityGroups[2];
+  await staff('POST', `/api/admin/events/${ev.id}/open`, {});
+  r = await staff('POST', '/api/admin/members/import', { csv: 'Name;Organisation;Mitgliedsnummer\nNina Netz;netzbegrünung e.V.;1\nVera Verdi;verdigado eG;1\nOtto Ohne;Andere Org;1\n', eventId: ev.id });
+  const people = (await staff('GET', '/api/admin/members')).data.members;
+  const code = (n) => people.find((p) => p.name === n).code;
+  r = await phone('POST', '/api/guest/member-check', { code: code('Nina Netz') });
+  assert.equal(r.data.group.name, 'netzbegrünung Mitglieder');
+  assert.equal(r.data.group.state, 'active');
+  r = await phone('POST', '/api/guest/member-check', { code: code('Vera Verdi') });
+  assert.equal(r.data.group.state, 'before');
+  r = await phone('POST', '/api/guest/member-check', { code: code('Otto Ohne') });
+  assert.equal(r.data.code, 'member_no_group');
+  const drink = ev.drinks.find((d) => d.status === 'published');
+  const order = (extra, cid) => phone('POST', '/api/guest/orders', { eventId: ev.id, itemId: drink.id, idempotencyKey: `k-${Math.random()}`, channel: 'mobile', clientId: cid, ...extra });
+  r = await order({ memberCode: code('Nina Netz') }, 'c1');
+  assert.equal(r.data.order.number, 'M-007');
+  assert.equal(r.data.order.priorityLabel, 'Mitglied');
+  // Vera vor ihrem Fenster: normale Gästin, Handybestellung ist aus
+  r = await order({ memberCode: code('Vera Verdi') }, 'c2');
+  assert.equal(r.data.code, 'mobile_off');
+  // Theke darf Vera trotzdem bevorzugt eintragen
+  r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemId: drink.id, idempotencyKey: 'th1', memberCode: code('Vera Verdi') });
+  assert.equal(r.data.order.number, 'V-001');
+  assert.equal(r.data.order.memberOrg, 'verdigado eG');
+  // Gruppenlink mit Höchstzahl pro Handy
+  r = await phone('POST', '/api/guest/group-check', { code: link.code, clientId: 'c3' });
+  assert.equal(r.data.group.left, 1);
+  r = await order({ groupCode: link.code }, 'c3');
+  assert.equal(r.data.order.number, 'E-001');
+  const oid = (await app.repo.listOrders({ eventId: ev.id })).find((o) => o.number === 'E-001').id;
+  await staff('POST', `/api/bar/orders/${oid}/status`, { status: 'ready' });
+  await staff('POST', `/api/bar/orders/${oid}/status`, { status: 'picked_up' });
+  r = await order({ groupCode: link.code }, 'c3');
+  assert.equal(r.data.code, 'member_quota');
+});
+
+test('Einfacher Ablauf: Fertig/Ausgegeben bzw. direkt Ausgegeben', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
+  const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
+  await require('../server/seed').seedDemoEvent(app.repo);
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const staff = client(base);
+  await staff('POST', '/api/login', { password: 'admin-geheim-1' });
+  let ev = (await staff('GET', `/api/admin/events/${await app.repo.getActiveEventId()}`)).data.event;
+  assert.equal((await staff('GET', '/api/bar/state')).data.event.workflow, 'full');
+  let r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { workflow: 'quatsch' } });
+  assert.equal(r.data.event.settings.workflow, 'full');
+  ev = r.data.event;
+  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { workflow: 'direct' } });
+  assert.equal(r.data.event.settings.workflow, 'direct');
+  assert.equal((await staff('GET', '/api/bar/state')).data.event.workflow, 'direct');
+  const drink = ev.drinks.find((d) => d.status === 'published');
+  r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemId: drink.id, idempotencyKey: 'w1' });
+  r = await staff('POST', `/api/bar/orders/${r.data.order.id}/status`, { status: 'picked_up' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.ok(r.data.order.readyAt && r.data.order.pickedUpAt);
 });

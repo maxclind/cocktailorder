@@ -1,0 +1,188 @@
+'use strict';
+// Inhalt der Hilfeseiten (/hilfe). Wird mit jeder Funktionsänderung im selben Commit gepflegt:
+// - version muss der obersten Version in CHANGELOG.md entsprechen (Test prüft das),
+// - jeder Bereich der Administration braucht ein Thema (sections),
+// - jede Einstellung der Veranstaltung (settings.<name>) muss in einem Thema stehen (covers).
+// Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
+(function (root) {
+  const HELP = {
+    version: '1.3.0',
+    topics: [
+      {
+        id: 'start',
+        title: 'Erste Schritte und Ansichten',
+        sections: ['events'],
+        covers: [],
+        text: `Die App läuft auf einem Laptop am Stand. Alle Geräte (iPads, Monitor, Handys im Stand-WLAN) öffnen sie im Browser, Internet ist nicht nötig.
+
+## Starten
+- Windows: **start.bat** doppelklicken, das Fenster offen lassen. Beim ersten Start erscheinen Admin- und Bar-Passwort einmalig im Fenster.
+- Die Adressen für die Geräte stehen unter „Passwörter & Netzwerk“.
+
+## Die Ansichten
+- **/kiosk** Gäste-iPad: Getränkekarte, Bestellung, Bestätigung mit Nummer.
+- **/m** Gästehandy: dieselbe Bestellung mobil, mit Live-Status.
+- **/bar** Bar und Ausgabe (Bar- oder Admin-Passwort).
+- **/monitor** Abholmonitor für Gäste.
+- **/admin** Administration (Admin-Passwort).
+- **/hilfe** diese Hilfe.
+
+## Mehrere Veranstaltungen
+Unter „Veranstaltungen“ legst du Veranstaltungen an, duplizierst oder importierst sie. Die aktive Veranstaltung erscheint unter den normalen Adressen. Jede Veranstaltung hat zusätzlich eigene Adressen wie /e/messe-2027/m (unter „Gästezugang & QR-Codes“).
+
+## Ansicht wechseln
+In Bar und Administration oben rechts „Ansicht wechseln“. Auf Monitor und Gäste-iPad gibt es ein verstecktes Team-Menü: oben links 2 Sekunden gedrückt halten (am Rechner Taste M).`,
+      },
+      {
+        id: 'einrichten',
+        title: 'Veranstaltung einrichten und öffnen',
+        sections: ['overview', 'basics', 'orgs', 'sponsor', 'drinks', 'offers', 'texts'],
+        covers: ['hostLabel', 'orderPrefix', 'kioskResetSeconds', 'idleResetSeconds', 'intro', 'texts'],
+        text: `Die Bereiche links arbeitest du von oben nach unten ab. Gespeichert wird mit der Leiste unten.
+
+## Reihenfolge
+- **Grunddaten & Einstieg:** Name, Gastgeberzeile, Präfix der Bestellnummer, Rücksprungzeiten des iPads, Ablauf an der Bar und was das iPad vor der Karte zeigt (Text, Bild oder Video).
+- **1. Organisationen:** wer am Stand dabei ist, mit Logo und Website.
+- **2. Sponsorregel:** eine Organisation sponsert alles, alle gemeinsam oder pro Drink festgelegt.
+- **Drinks & Kategorien:** Name, Kurzbeschreibung, Zutaten (Pflicht), Rezept für die Bar, veröffentlichen.
+- **Anschlussangebote:** Links nach der Bestellung, z. B. Mitgliedsantrag.
+- **Texte:** alle Texte für Gäste, mit Platzhaltern wie {drink}, {sponsoren}, {name}.
+
+## Prüfen und öffnen
+„Übersicht & Öffnen“ listet, was noch fehlt. Jede Meldung hat den Link **Zur Stelle →**, der direkt zum Feld springt. Erst ohne Fehler lässt sich die Veranstaltung öffnen. Vorher kannst du am iPad testen: Bestellungen in Entwürfen bekommen T-Nummern und lassen sich wieder löschen.`,
+      },
+      {
+        id: 'bar',
+        title: 'Bar und Ausgabe',
+        sections: [],
+        covers: ['workflow', 'acceptingOrders'],
+        text: `Mehrere iPads können gleichzeitig arbeiten, alle sehen sofort dieselben Bestellungen. Bevorzugte Gruppen (★) stehen immer oben.
+
+## Ablauf an der Bar
+Einstellbar unter Grunddaten („Ablauf an der Bar“), jederzeit änderbar:
+- **Ausführlich (3 Tipps):** Übernehmen, Abholbereit, Ausgegeben. Gut, wenn eine Person mixt und eine andere ausgibt.
+- **Einfacher Ablauf (2 Tipps):** Fertig (ruft die Nummer auf dem Monitor auf), Ausgegeben.
+- **Sehr einfach (1 Tipp):** nur Ausgegeben, wenn der Gast an der Theke wartet. Der Monitor zeigt dann keine Abholnummern.
+
+## Tabs
+- **Zubereitung:** neue und laufende Bestellungen mit Rezept.
+- **Ausgabe:** abholbereite Bestellungen. Bei der Übergabe den grünen Sponsortext sagen, so hat ihn auch der Gast gesehen.
+- **Alle offenen, Verlauf:** Überblick, Storno und Storno zurücknehmen.
+- **Verfügbarkeit:** Drink ausverkauft, Restbestand, **Annahme pausieren** (Gäste sehen den Pausentext) und Handybestellung an/aus.
+
+## Thekenbestellung
+„+ Thekenbestellung“ legt eine Bestellung für einen Gast ohne iPad an, auf Wunsch für eine bevorzugte Gruppe oder mit persönlichem Code.`,
+      },
+      {
+        id: 'gruppen',
+        title: 'Bevorzugte Gruppen: Mitglieder, Ehrengäste, Zeitfenster',
+        sections: ['groups'],
+        covers: ['priorityGroups', 'exclusiveWindows'],
+        text: `Bevorzugte Gruppen bestellen am Handy, auch wenn die Handybestellung für andere aus ist, bekommen eigene Nummern (z. B. M-001), stehen an der Bar oben und sind mit ★ markiert. Alle Gruppen haben dieselben Einstellungen.
+
+## Zugang
+- **Persönliche Codes:** jede Person hat einen eigenen Link aus der Mitgliederliste. Du wählst, aus welchen Organisationen die Personen kommen (z. B. nur netzbegrünung e.V.) und ob nur Personen mit Zusage bevorzugt werden. Einzeln sperrbar.
+- **Gruppenlink:** ein Link bzw. QR-Code für alle, z. B. für eine BAG, die sich am Stand trifft. Keine Namensliste nötig. „Neuer Code“ macht einen weitergegebenen Link ungültig.
+
+## Wann gilt der Vorzug?
+Während der ganzen Veranstaltung oder nur in einem Zeitfenster (z. B. 18:30 bis 19:30). Außerhalb des Fensters bestellt man wie alle Gäste.
+
+## Exklusiv
+Mit dem Haken „In diesem Zeitfenster bestellen nur bevorzugte Gruppen“ oder als eigenes exklusives Zeitfenster: Dann bestellen am iPad und Handy nur bevorzugte Gruppen. Alle anderen sehen einen Hinweis (Text unter „Texte“), der Monitor kündigt das eine Stunde vorher an. Die Theke kann immer bestellen.
+
+## Mengen
+- **Drinks pro Bestellung:** z. B. 2, damit jemand einen Gast zum Gespräch einladen kann.
+- **Höchstzahl:** pro Person (persönliche Codes) bzw. pro Handy (Gruppenlink) für die ganze Veranstaltung.
+- **Auch während einer Annahmepause** bestellen.`,
+      },
+      {
+        id: 'mitglieder',
+        title: 'Mitgliederlisten, Einladung und Zusage',
+        sections: ['members'],
+        covers: [],
+        text: `Die Mitgliederlisten gelten für alle Veranstaltungen. Jede Person hat einen persönlichen Code und Link. Die App speichert keine E-Mail-Adressen.
+
+## Anlegen und importieren
+- Oben die **Organisation** wählen, für die du anlegst oder importierst, oder in der CSV eine Spalte „Organisation“ mitgeben.
+- Eindeutig ist **Organisation + Mitgliedsnummer**. Die Nr. 17 kann es also bei zwei Vereinen geben.
+- Der Import zeigt immer zuerst eine Vorschau. Spalten: Name (oder Vorname + Nachname), Organisation, Mitgliedsnummer, Notiz, Code, Aktiv, Zusage.
+
+## Einladen und zusagen
+- Einladung mit eurem Mail-Tool verschicken, Zusagen dort sammeln.
+- Zusagen als CSV mit Spalte „Zusage“ importieren oder in der Liste setzen.
+- „Nur Zusagen mit Links“ exportieren und als Serienmail verschicken. Vorlagen mit dem Hinweis „nicht übertragbar“ stehen unten auf der Seite.
+- Für Links per E-Mail oben die öffentliche Adresse wählen.
+
+## Sperren
+„Sperren“ oder „Neuer Code“ wirkt sofort, z. B. wenn ein Link weitergegeben wurde.`,
+      },
+      {
+        id: 'gaeste',
+        title: 'Gästezugang, Handybestellung und Poster',
+        sections: ['access'],
+        covers: ['guestAccess', 'mobileOrdering', 'mobileMaxActiveOrders'],
+        text: `Gäste können per QR-Code am eigenen Handy bestellen.
+
+## Zwei Wege
+- **Stand-WLAN:** Gäste verbinden sich mit dem WLAN und öffnen die Bestellseite auf dem Laptop. Funktioniert ohne Internet.
+- **Öffentliche HTTPS-Adresse:** über einen Tunnel (z. B. Cloudflare). Dort sind nur Gästeseiten erreichbar, nie Bar oder Administration. Einrichtung siehe docs/BETRIEB.md.
+
+## Einstellungen
+- **Handybestellung erlauben:** für alle Gäste. Bevorzugte Gruppen dürfen auch ohne.
+- **Offene Bestellungen pro Handy:** neue Bestellung erst nach der Abholung.
+- **Poster:** druckbare Seite mit WLAN- und Bestell-QR-Code.`,
+      },
+      {
+        id: 'monitor',
+        title: 'Abholmonitor',
+        sections: ['monitor'],
+        covers: ['monitor', 'monitorShowNames', 'monitorReadyMinutes'],
+        text: `Der Monitor zeigt die Nummern „In Zubereitung“ und „Abholbereit“, auf Wunsch mit Rufnamen.
+
+- Farben, Headergrafik, Überschriften und Fußzeile stellst du unter „Abholmonitor gestalten“ ein, mit Live-Vorschau.
+- Bei einer Pause und in exklusiven Zeitfenstern erscheint ein Hinweis.
+- Ein Spenden-QR-Code kann in der Fußzeile stehen (Bereich „Freiwillige Spende“).
+- Vollbild: einmal auf den Bildschirm tippen bzw. klicken.`,
+      },
+      {
+        id: 'spende',
+        title: 'Freiwillige Spende',
+        sections: ['donation'],
+        covers: ['donation'],
+        text: `Nach der Bestellung sehen Gäste, wie sie die Vereinsarbeit unterstützen können. Der Drink bleibt kostenlos, die App erfährt nichts über Zahlungen.
+
+- **GiroCode:** QR-Code für die Banking-App mit Empfänger, IBAN und Verwendungszweck. Am Handy stehen die Bankdaten zum Kopieren.
+- **PayPal-Link** und **SumUp-Link:** öffnen die Seite des Anbieters.
+- Gezählt werden nur Aufrufe der Links vom Handy (Auswertung).`,
+      },
+      {
+        id: 'auswertung',
+        title: 'Auswertung und Export',
+        sections: ['stats'],
+        covers: [],
+        text: `Kennzahlen pro Veranstaltung: Bestellungen, Drinks je Sponsor (gemeinsam gesponserte zählen bei jeder Organisation), Wartezeiten, bevorzugte Gruppen, Aufrufe von Angeboten und Spendenlinks.
+
+- **CSV-Export** aller Bestellungen mit Sponsor, Sponsortext und Gruppe.
+- **Veranstaltung exportieren** als Datei, um sie auf einem anderen Laptop zu importieren.
+- Testbestellungen (T-Nummern) zählen nicht und lassen sich löschen.`,
+      },
+      {
+        id: 'betrieb',
+        title: 'Passwörter, Netzwerk, Sicherung',
+        sections: ['system'],
+        covers: [],
+        text: `## Passwörter
+Bar-Passwort für Bar und Ausgabe, Admin-Passwort für alles. Mindestens 10 Zeichen. Ein Wechsel meldet die anderen Geräte dieser Rolle ab. Vergessen? start.bat --admin-password NEUES-PASSWORT.
+
+## Netzwerk
+Unter „Passwörter & Netzwerk“ stehen die Adressen dieses Laptops für iPads und Monitor.
+
+## Wenn etwas hakt
+- **Gerät zeigt „Verbindung unterbrochen“:** WLAN prüfen, die Seite verbindet sich von selbst neu. Bestellungen gehen nicht verloren, eine unklare Bestellung wird mit demselben Schlüssel erneut geprüft.
+- **Daten sichern:** Ordner data/ kopieren (db.json, Sicherungskopien in backups/, Medien in media/).`,
+      },
+    ],
+  };
+  if (typeof module === 'object' && module.exports) module.exports = HELP;
+  else root.CB_HELP = HELP;
+})(typeof window !== 'undefined' ? window : globalThis);

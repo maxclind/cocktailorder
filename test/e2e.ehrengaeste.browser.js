@@ -15,7 +15,7 @@ const localStr = (ms) => { const d = new Date(ms); const p = (n) => String(n).pa
   const ev = await seedDemoEvent(app.repo);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  ev.status = 'open'; ev.settings.mobileOrdering = false; ev.settings.members.enabled = true; ev.settings.guestAccess.localUrl = `${base}/m`;
+  ev.status = 'open'; ev.settings.mobileOrdering = false; ev.settings.priorityGroups = [{ id: 'pg_mitglied1', active: true, name: 'Mitglieder', label: 'Mitglied', access: 'personal', organizations: [], window: 'event', numberPrefix: 'M', drinksPerOrder: 1 }]; ev.settings.guestAccess.localUrl = `${base}/m`;
   await app.repo.saveEvent(ev);
   const browser = await playwright.chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
   const errors = [];
@@ -28,12 +28,13 @@ const localStr = (ms) => { const d = new Date(ms); const p = (n) => String(n).pa
     await admin.goto(`${base}/login?next=/admin`);
     await admin.fill('#password', 'messe-admin-2026'); await admin.click('button:has-text("Anmelden")');
     await admin.waitForURL(/\/admin/);
-    await admin.click('nav >> text=Ehrengäste & Zeitfenster');
-    await admin.click('[data-act=add-group]');
-    await admin.fill('input[data-bind$=".name"][data-bind^="settings.guestGroups"]', 'BAG Digitales und Medien');
-    await admin.fill('input[data-bind$=".from"][data-bind^="settings.guestGroups"]', localStr(now - H / 2));
-    await admin.fill('input[data-bind$=".until"][data-bind^="settings.guestGroups"]', localStr(now + H / 2));
-    await admin.check('input[data-bind$=".exclusive"]');
+    await admin.click('nav >> text=Bevorzugte Gruppen');
+    await admin.click('[data-act=add-group][data-access=link]');
+    const item = admin.locator('.list-item').nth(1);
+    await item.locator('input[data-bind$=".name"]').fill('BAG Digitales und Medien');
+    await item.locator('input[data-bind$=".from"]').fill(localStr(now - H / 2));
+    await item.locator('input[data-bind$=".until"]').fill(localStr(now + H / 2));
+    await item.locator('input[data-bind$=".exclusive"]').check();
     await admin.click('#save'); await admin.waitForSelector('text=Gespeichert');
     await admin.waitForSelector('text=Gruppenlink');
     const link = await admin.locator('.list-item code').first().textContent();

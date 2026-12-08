@@ -1,0 +1,25 @@
+# Änderungen
+
+Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
+
+## 1.3.0 – 2026-12-08
+- **Bevorzugte Gruppen:** Mitglieder und Ehrengäste sind zu einem Bereich zusammengeführt. Jede Gruppe hat dieselben Einstellungen: Zugang per persönlichem Code (aus den Mitgliederlisten, wählbar nach Organisation, optional nur mit Zusage) oder per Gruppenlink, Vorzug für die ganze Veranstaltung oder ein Zeitfenster (optional exklusiv), Drinks pro Bestellung, Höchstzahl pro Person bzw. Handy, Bestellung während der Pause, Begrüßung. Bestehende Einstellungen werden beim Start automatisch umgewandelt, Nummern laufen weiter.
+- **Einfacher Ablauf an der Bar:** wählbar 3 Tipps (Übernehmen, Abholbereit, Ausgegeben), 2 Tipps (Fertig, Ausgegeben) oder 1 Tipp (nur Ausgegeben, ohne Monitor-Aufruf).
+- **Hilfeseiten** unter /hilfe, aus Administration und Bar-Menü erreichbar, mit Thema passend zum Bereich.
+- Bereich „★ Mitglieder“ heißt jetzt „★ Mitgliederlisten“.
+
+## 1.2.0 – 2026-12-08
+- Prüfmeldungen verlinken mit „Zur Stelle →“ direkt auf das betroffene Feld.
+- Ehrengäste mit Gruppenlink und Zeitfenster, exklusive Zeitfenster mit Hinweis auf iPad, Handy und Monitor.
+- Vorbereitung Onlinebetrieb: Speicherschicht, Adressen pro Veranstaltung (/e/<kurzname>/…), Einstellungen für Tunnel/Proxy (TRUST_PROXY, sichere Cookies).
+- Mitglieder mehrerer Organisationen (Schlüssel Organisation + Mitgliedsnummer).
+
+## 1.1.0 – 2026-12-08
+- Mitglieder bestellen bevorzugt mit persönlichem Code, CSV-Import/Export, Zusagen pro Veranstaltung, Gast-Drink und Kontingent.
+- Freiwillige Spende nach der Bestellung (GiroCode, PayPal, SumUp).
+- Ansicht wechseln im selben Fenster mit Vollbild, verstecktes Team-Menü.
+- Abholmonitor pro Veranstaltung gestaltbar.
+- Bar- und Admin-Passwort statt Team-PIN.
+
+## 1.0.0 – 2026-12-07
+- Erste Version: Bestellung am iPad und Handy, Sponsorregel, Bar und Ausgabe, Abholmonitor, Auswertung.

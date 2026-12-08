@@ -24,15 +24,13 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await admin.goto(`${base}/login?next=/admin`);
     await admin.fill('#password', 'messe-admin-2026'); await admin.click('button:has-text("Anmelden")');
     await admin.waitForURL(/\/admin/);
-    await admin.click('nav >> text=Gästezugang');
-    await admin.check('input[data-bind="settings.members.enabled"]');
-    await admin.waitForSelector('text=Begrüßung für Mitglieder');
-    await admin.selectOption('select[data-bind="settings.members.orgId"]', { label: 'netzbegrünung e.V.' });
-    await admin.fill('input[data-bind="settings.members.drinksPerOrder"]', '2');
+    await admin.click('nav >> text=Bevorzugte Gruppen');
+    await admin.click('[data-act=add-group][data-access=personal]');
+    await admin.fill('input[data-bind$=".drinksPerOrder"]', '2');
     await admin.click('#save'); await admin.waitForSelector('text=Gespeichert');
     await admin.waitForTimeout(800);
-    await admin.locator('#memberSettings').screenshot({ path: path.join(shots, '40-admin-mitglieder-einstellung.png') });
-    await admin.click('nav >> text=Mitglieder');
+    await admin.locator('.list-item').first().screenshot({ path: path.join(shots, '40-admin-gruppe-mitglieder.png') });
+    await admin.click('nav >> text=Mitgliederlisten');
     await admin.fill('textarea[name=names]', 'Anna Beispiel\nBen Muster\nCem Probe');
     await admin.click('text=Anlegen und Codes erzeugen');
     await admin.waitForSelector('text=3 Mitglieder');
@@ -105,11 +103,11 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await shot(bar, '45-bar-mitglieder-oben');
     assert.equal(await bar.locator('.order.is-member >> nth=0 >> .order-line').count(), 2);
     console.log('✓ Bar: Reihenfolge', nums.join(', '));
-    await bar.click('#manualBtn'); await bar.waitForSelector('#manualForm input[name=member]');
+    await bar.click('#manualBtn'); await bar.waitForSelector('#manualForm select[name=priorityGroupId]');
     await bar.locator('#manualForm').screenshot({ path: path.join(shots, '46-bar-theke-mitglied.png') });
 
     await admin.click('nav >> text=Veranstaltungen'); 
-    await admin.click('nav >> text=Mitglieder');
+    await admin.click('nav >> text=Mitgliederlisten');
     await admin.waitForSelector('.members-table');
     assert.deepEqual(errors, []);
     console.log('✓ keine Browserfehler');

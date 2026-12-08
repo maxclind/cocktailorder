@@ -45,6 +45,7 @@ const PAGES = {
   '/admin': 'admin.html',
   '/login': 'login.html',
   '/poster': 'poster.html',
+  '/hilfe': 'help.html',
 };
 const STAFF_PAGES = { '/bar': 'bar', '/admin': 'admin', '/poster': 'admin' };
 const SESSION_COOKIE = 'cb_staff';
@@ -139,7 +140,8 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     for (const ev of evs) {
       const slug = D.uniqueSlug(ev.slug || D.slugify(ev.name), seen);
       seen.add(slug);
-      if (slug !== ev.slug) { ev.slug = slug; await repo.saveEvent(ev); }
+      const migrated = D.migratePriorityGroups(ev); // Mitglieder/Ehrengäste → bevorzugte Gruppen
+      if (slug !== ev.slug || migrated) { ev.slug = slug; await repo.saveEvent(ev); }
     }
   }
   const port_ = config.port;
@@ -331,7 +333,9 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       channel: order.channel,
       test: !!order.test,
       member: !!order.member,
-      guestGroup: order.guestGroupName || '',
+      priority: !!order.priority,
+      priorityLabel: order.priorityLabel || '',
+      priorityGroup: order.priorityGroupName || order.guestGroupName || '',
       createdAt: order.createdAt,
       readyAt: order.readyAt,
       pickedUpAt: order.pickedUpAt,
@@ -346,7 +350,11 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
 
   // Legt eine Bestellung an. Läuft immer innerhalb von repo.withLock (siehe handle), damit derselbe
   // Idempotenzschlüssel auch bei gleichzeitigen Anfragen nur eine Bestellung ergibt.
-  async function createOrder(ev, input, { channel, test, clientId, ip, member = null, group = null }) {
+  // prio = { group, person } für bevorzugte Gruppen (person nur bei persönlichem Zugang; an der
+  // Theke auch ohne Person möglich).
+  async function createOrder(ev, input, { channel, test, clientId, ip, prio = null }) {
+    const group = prio ? prio.group : null;
+    const member = prio && prio.person ? prio.person : null;
     const key = String(input.idempotencyKey || '').slice(0, 100);
     if (!key) throw new HttpError(400, 'Es fehlt ein Bestellschlüssel.');
     const existing = await repo.findOrderByKey(key, ev.id);
@@ -354,14 +362,11 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
 
     if (ev.status === 'closed') throw new HttpError(409, 'Die Veranstaltung ist beendet.', { code: 'closed' });
     if (ev.status === 'draft' && !test) throw new HttpError(409, 'Die Veranstaltung ist noch nicht geöffnet.', { code: 'not_open' });
-    const mem = D.memberSettings(ev);
-    const gg = D.guestGroupSettings(ev);
-    if (member) group = null;
-    const privileged = !!(member || group);
+    const privileged = !!group;
     // Exklusives Zeitfenster: am iPad und Handy nur Mitglieder und Ehrengäste. Die Theke darf immer.
     const excl = channel !== 'counter' && !privileged ? D.activeExclusiveWindow(ev) : null;
     if (excl) throw new HttpError(409, D.exclusiveMessage(ev, excl), { code: 'exclusive', until: new Date(excl.untilMs).toISOString() });
-    if (!ev.settings.acceptingOrders && channel !== 'counter' && !(privileged && mem.allowWhenPaused)) {
+    if (!ev.settings.acceptingOrders && channel !== 'counter' && !(privileged && group.allowWhenPaused)) {
       throw new HttpError(409, D.fillTemplate(ev.settings.texts.pauseMessage || D.DEFAULT_TEXTS.pauseMessage, {}), { code: 'paused' });
     }
     const maxOpen = Number(ev.settings.mobileMaxActiveOrders) || 1;
@@ -386,17 +391,18 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     // Positionen: normal genau ein Drink. Mitglieder dürfen je nach Einstellung mehrere
     // Drinks in einer Bestellung aufgeben (z. B. einen für einen Gast am Stand).
     const itemIds = (Array.isArray(input.itemIds) && input.itemIds.length ? input.itemIds : [input.itemId]).map(String).slice(0, 10);
-    const perOrder = member ? Math.max(1, Math.min(4, Number(mem.drinksPerOrder) || 1)) : 1;
+    const perOrder = group ? Math.max(1, Math.min(4, Number(group.drinksPerOrder) || 1)) : 1;
     if (itemIds.length > perOrder) {
       throw new HttpError(409, perOrder === 1 ? 'Pro Bestellung gibt es einen Drink.' : `Pro Bestellung gibt es höchstens ${perOrder} Drinks.`, { code: 'too_many' });
     }
-    if (member && member.id && !test) {
-      const maxEvent = Number(mem.maxDrinksPerEvent) || 0;
+    const quotaKey = group && !test ? (member && member.id ? { memberId: member.id } : group.access === 'link' && clientId ? { clientId, groupId: group.id } : null) : null;
+    if (quotaKey) {
+      const maxEvent = Number(group.maxDrinksPerEvent) || 0;
       if (maxEvent > 0) {
-        const used = await memberDrinksUsed(ev.id, member.id);
+        const used = await drinksUsed(ev.id, quotaKey);
         if (used + itemIds.length > maxEvent) {
           const left = Math.max(0, maxEvent - used);
-          throw new HttpError(409, left ? `Als Mitglied kannst du bei dieser Veranstaltung noch ${left} Drink${left === 1 ? '' : 's'} bestellen.` : 'Dein Kontingent für diese Veranstaltung ist aufgebraucht. Du kannst gern ganz normal am iPad am Stand bestellen.', { code: 'member_quota', left });
+          throw new HttpError(409, left ? `Bevorzugt kannst du bei dieser Veranstaltung noch ${left} Drink${left === 1 ? '' : 's'} bestellen.` : 'Dein Kontingent für diese Veranstaltung ist aufgebraucht. Du kannst gern ganz normal am iPad am Stand bestellen.', { code: 'member_quota', left });
         }
       }
     }
@@ -416,10 +422,10 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       return sponsors;
     });
     let callName = String(input.callName || '').replace(/\s+/g, ' ').trim().slice(0, 30);
-    if (!callName && member) callName = D.firstName(member.name).slice(0, 30);
-    const seqKey = test ? 'nextTestSeq' : member ? 'nextMemberSeq' : group ? 'nextGroupSeq' : 'nextOrderSeq';
+    if (!callName && member && member.name) callName = D.firstName(member.name).slice(0, 30);
+    const basePrefix = group ? group.numberPrefix : '';
+    const seqKey = test ? 'nextTestSeq' : group ? `prio_${basePrefix}` : 'nextOrderSeq';
     const seq = await repo.nextSequence(ev.id, seqKey);
-    const basePrefix = member ? mem.numberPrefix : group ? gg.numberPrefix : '';
     const prefix = test ? `T${basePrefix}` : basePrefix || ev.settings.orderPrefix;
     const now = D.nowIso();
     const order = {
@@ -428,13 +434,14 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       seq,
       number: D.formatOrderNumber(prefix, seq),
       test: !!test,
-      member: !!member,
+      member: !!(group && group.access === 'personal'),
       memberId: member ? member.id : null,
       memberName: member ? member.name || null : null,
       memberOrg: member ? member.organization || '' : '',
-      guestGroupId: group ? group.id : null,
-      guestGroupName: group ? group.name : '',
       priority: privileged,
+      priorityGroupId: group ? group.id : null,
+      priorityGroupName: group ? group.name : '',
+      priorityLabel: group ? group.label : '',
       idempotencyKey: key,
       channel,
       clientId: clientId || null,
@@ -477,14 +484,15 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     return { order, replay: false };
   }
 
-  async function memberDrinksUsed(eventId, memberId) {
-    const orders = await repo.listOrders({ eventId, memberId, test: false });
+  async function drinksUsed(eventId, { memberId, clientId, groupId }) {
+    const orders = (await repo.listOrders(memberId ? { eventId, memberId, test: false } : { eventId, clientId, test: false }))
+      .filter((o) => !groupId || o.priorityGroupId === groupId);
     return orders.filter((o) => o.status !== 'cancelled').reduce((n, o) => n + o.lines.reduce((m, l) => m + (l.quantity || 1), 0), 0);
   }
 
   const TRANSITIONS = {
-    new: ['in_progress', 'ready', 'cancelled'],
-    in_progress: ['new', 'ready', 'cancelled'],
+    new: ['in_progress', 'ready', 'picked_up', 'cancelled'], // picked_up direkt: Ablauf „1 Tipp“
+    in_progress: ['new', 'ready', 'picked_up', 'cancelled'],
     ready: ['in_progress', 'picked_up', 'cancelled'],
     picked_up: ['ready'],
     cancelled: ['new'],
@@ -498,7 +506,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     if (next === 'in_progress') { order.startedAt = order.startedAt || now; order.claimedBy = by || order.claimedBy; }
     if (next === 'new') { order.claimedBy = ''; order.cancelledAt = null; }
     if (next === 'ready') order.readyAt = now;
-    if (next === 'picked_up') order.pickedUpAt = now;
+    if (next === 'picked_up') { order.pickedUpAt = now; order.readyAt = order.readyAt || now; }
     if (next === 'cancelled') { order.cancelledAt = now; order.cancelReason = String(reason || '').slice(0, 200); }
     if (order.status === 'picked_up' && next === 'ready') order.pickedUpAt = null;
     order.history.push({ status: next, at: now, by: by || '' });
@@ -521,7 +529,6 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       next.settings.intro = { ...current.settings.intro, ...(input.settings.intro || {}) };
       next.settings.guestAccess = { ...current.settings.guestAccess, ...(input.settings.guestAccess || {}) };
       next.settings.monitor = { ...D.DEFAULT_MONITOR, ...(current.settings.monitor || {}), ...(input.settings.monitor || {}) };
-      next.settings.members = { ...D.DEFAULT_MEMBERS, ...(current.settings.members || {}), ...(input.settings.members || {}) };
       next.settings.donation = { ...D.DEFAULT_DONATION, ...(current.settings.donation || {}), ...(input.settings.donation || {}) };
       next.settings.donation.options = (Array.isArray(next.settings.donation.options) ? next.settings.donation.options : []).slice(0, 10).map((o) => ({
         id: /^don_[a-z0-9]{4,24}$/i.test(o.id || '') ? o.id : D.newId('don'),
@@ -536,40 +543,51 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         purpose: String(o.purpose || '').slice(0, 140),
         amount: o.amount === '' || o.amount == null ? null : Number(o.amount),
       }));
-      next.settings.guestGroups = { ...D.DEFAULT_GUEST_GROUPS, ...(current.settings.guestGroups || {}), ...(input.settings.guestGroups || {}) };
       const usedCodes = new Set();
-      next.settings.guestGroups.numberPrefix = String(next.settings.guestGroups.numberPrefix || '').toUpperCase().trim();
-      next.settings.guestGroups.label = String(next.settings.guestGroups.label || '').slice(0, 40);
-      next.settings.guestGroups.welcomeText = String(next.settings.guestGroups.welcomeText || '').slice(0, 300);
       const localDt = (v) => (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(v || '')) ? String(v) : '');
-      next.settings.guestGroups.groups = (Array.isArray(next.settings.guestGroups.groups) ? next.settings.guestGroups.groups : []).slice(0, 30).map((g) => {
-        let code = D.normalizeMemberCode(g.code).length === 8 ? String(g.code).toUpperCase() : '';
-        while (!code || usedCodes.has(D.normalizeMemberCode(code))) code = D.generateMemberCode();
-        usedCodes.add(D.normalizeMemberCode(code));
+      const srcGroups = Array.isArray(input.settings.priorityGroups) ? input.settings.priorityGroups : D.priorityGroups(current);
+      next.settings.priorityGroups = srcGroups.slice(0, 40).map((raw) => {
+        const g = D.normalizeGroup(raw);
+        const access = D.GROUP_ACCESS.includes(g.access) ? g.access : 'personal';
+        let code = '';
+        if (access === 'link') {
+          code = D.normalizeMemberCode(g.code).length === 8 ? String(g.code).toUpperCase() : '';
+          while (!code || usedCodes.has(D.normalizeMemberCode(code))) code = D.generateMemberCode();
+          usedCodes.add(D.normalizeMemberCode(code));
+        }
         return {
-          id: /^grp_[a-z0-9]{4,24}$/i.test(g.id || '') ? g.id : D.newId('grp'),
+          id: /^pg_[a-z0-9]{4,24}$/i.test(g.id || '') ? g.id : D.newId('pg'),
+          active: g.active !== false,
           name: String(g.name || '').slice(0, 80),
+          label: String(g.label || '').slice(0, 24) || 'Mitglied',
+          access,
+          organizations: access === 'personal' ? [...new Set(g.organizations.map(cleanOrg).filter(Boolean))].slice(0, 20) : [],
+          confirmedOnly: access === 'personal' && !!g.confirmedOnly,
           code,
+          window: g.window === 'time' ? 'time' : 'event',
           from: localDt(g.from),
           until: localDt(g.until),
-          active: g.active !== false,
-          exclusive: !!g.exclusive,
+          exclusive: g.window === 'time' && !!g.exclusive,
+          numberPrefix: String(g.numberPrefix || '').toUpperCase().trim().slice(0, 2),
+          drinksPerOrder: Math.max(1, Math.min(4, Math.floor(Number(g.drinksPerOrder) || 1))),
+          maxDrinksPerEvent: Number(g.maxDrinksPerEvent) > 0 ? Math.floor(Number(g.maxDrinksPerEvent)) : null,
+          allowWhenPaused: !!g.allowWhenPaused,
+          welcomeText: String(g.welcomeText || '').slice(0, 300),
         };
       });
+      delete next.settings.members;
+      delete next.settings.guestGroups;
       next.settings.exclusiveWindows = (Array.isArray(next.settings.exclusiveWindows) ? next.settings.exclusiveWindows : []).slice(0, 20).map((w) => ({
         id: /^exw_[a-z0-9]{4,24}$/i.test(w.id || '') ? w.id : D.newId('exw'),
         from: localDt(w.from),
         until: localDt(w.until),
         label: String(w.label || '').slice(0, 80),
       }));
-      next.settings.members.numberPrefix = String(next.settings.members.numberPrefix || '').toUpperCase().trim();
-      next.settings.members.drinksPerOrder = Math.max(1, Math.min(4, Math.floor(Number(next.settings.members.drinksPerOrder) || 1)));
-      next.settings.members.maxDrinksPerEvent = Number(next.settings.members.maxDrinksPerEvent) > 0 ? Math.floor(Number(next.settings.members.maxDrinksPerEvent)) : null;
-      next.settings.members.confirmedOnly = !!next.settings.members.confirmedOnly;
       next.settings.kioskResetSeconds = Number(next.settings.kioskResetSeconds);
       next.settings.idleResetSeconds = Number(next.settings.idleResetSeconds) || 120;
       next.settings.mobileMaxActiveOrders = Math.max(1, Number(next.settings.mobileMaxActiveOrders) || 1);
       next.settings.orderPrefix = String(next.settings.orderPrefix || '').toUpperCase().trim();
+      next.settings.workflow = D.WORKFLOWS.includes(next.settings.workflow) ? next.settings.workflow : 'full';
     }
     // Verfügbarkeit wird live an der Bar gesteuert und hier nicht überschrieben.
     const currentDrinks = new Map(current.drinks.map((d) => [d.id, d]));
@@ -601,7 +619,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   }
 
   async function adminEventView(ev) {
-    if (!ev.settings.members) ev.settings.members = { ...D.DEFAULT_MEMBERS };
+    D.migratePriorityGroups(ev);
     const orders = await repo.listOrders({ eventId: ev.id });
     const issues = D.validateEvent(ev);
     return {
@@ -696,24 +714,32 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     send(res, 200, { event: view });
   });
 
-  async function memberForGuest(req, ev, code) {
-    if (!D.memberSettings(ev).enabled) throw new HttpError(409, 'Die Mitgliederbestellung ist bei dieser Veranstaltung nicht aktiv. Du kannst ganz normal bestellen.', { code: 'member_off' });
-    const member = D.findMemberByCode(await repo.listMembers(), code);
-    if (!member) throw new HttpError(403, 'Dein Mitgliedscode ist nicht (mehr) gültig. Du kannst ganz normal bestellen oder an der Theke fragen.', { code: 'member_invalid' });
-    if (!D.memberMayOrder(ev, member)) throw new HttpError(403, 'Für diese Veranstaltung liegt von dir keine Zusage vor. Du kannst ganz normal bestellen oder an der Theke fragen.', { code: 'member_not_confirmed' });
-    return member;
+  // Persönlicher Code: Person suchen und die passende bevorzugte Gruppe dieser Veranstaltung.
+  // state = 'active' heißt: jetzt bevorzugt. Sonst bestellt die Person als normaler Gast.
+  async function personForGuest(ev, code) {
+    const personal = D.priorityGroups(ev).filter((g) => g.active && g.access === 'personal');
+    if (!personal.length) throw new HttpError(409, 'Bei dieser Veranstaltung gibt es keine Bestellung mit persönlichem Code. Du kannst ganz normal bestellen.', { code: 'member_off' });
+    const person = D.findMemberByCode(await repo.listMembers(), code);
+    if (!person) throw new HttpError(403, 'Dein persönlicher Code ist nicht (mehr) gültig. Du kannst ganz normal bestellen oder an der Theke fragen.', { code: 'member_invalid' });
+    const group = D.pickGroup(D.groupsForPerson(ev, person));
+    if (!group) {
+      const orgFits = personal.some((g) => !g.organizations.length || g.organizations.some((o) => sameOrg(o, person.organization)));
+      if (orgFits) throw new HttpError(403, 'Für diese Veranstaltung liegt von dir keine Zusage vor. Du kannst ganz normal bestellen oder an der Theke fragen.', { code: 'member_not_confirmed' });
+      throw new HttpError(403, 'Für deine Organisation gibt es bei dieser Veranstaltung keine bevorzugte Bestellung. Du kannst ganz normal bestellen.', { code: 'member_no_group' });
+    }
+    return { person, group, state: D.groupState(group) };
   }
 
-  // Gruppenlink der Ehrengäste: gibt nur im Zeitfenster Vorzug, sonst normaler Gast.
-  function groupForGuest(ev, code) {
-    const group = D.findGuestGroup(ev, code);
+  function linkGroupForGuest(ev, code) {
+    const group = D.findLinkGroup(ev, code);
     if (!group) throw new HttpError(403, 'Dieser Gruppenlink ist nicht (mehr) gültig. Du kannst ganz normal bestellen.', { code: 'group_invalid' });
-    return { group, state: D.windowState(group.from, group.until) };
+    return { group, state: D.groupState(group) };
   }
 
-  function groupInfo(ev, group, state) {
-    const gg = D.guestGroupSettings(ev);
-    return { name: group.name, label: gg.label, welcomeText: gg.welcomeText, state, from: new Date(D.parseLocalDateTime(group.from)).toISOString(), until: new Date(D.parseLocalDateTime(group.until)).toISOString() };
+  async function quotaLeft(ev, group, key) {
+    const max = Number(group.maxDrinksPerEvent) || 0;
+    if (!max || !key) return null;
+    return Math.max(0, max - await drinksUsed(ev.id, key));
   }
 
   route('POST', '/api/guest/group-check', async (req, res, { query }) => {
@@ -721,8 +747,11 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const ev = await resolveEvent({ query, body });
     if (!ev || !await guestMayAccess(req, ev)) throw new HttpError(404, 'Veranstaltung nicht gefunden.');
     if (!rateLimit(`member:${clientIp(req)}`, 15, 10 * 60 * 1000)) throw new HttpError(429, 'Zu viele Versuche. Bitte kurz warten.');
-    const { group, state } = groupForGuest(ev, body.code);
-    send(res, 200, { ok: true, group: groupInfo(ev, group, state), serverTime: D.nowIso() });
+    const { group } = linkGroupForGuest(ev, body.code);
+    const clientId = String(body.clientId || '').slice(0, 64) || null;
+    const info = D.publicGroupInfo(group);
+    info.left = await quotaLeft(ev, group, clientId ? { clientId, groupId: group.id } : null);
+    send(res, 200, { ok: true, group: info, serverTime: D.nowIso() });
   });
 
   route('POST', '/api/guest/orders', async (req, res) => {
@@ -732,18 +761,15 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     if (!ev) throw new HttpError(404, 'Veranstaltung nicht gefunden.');
     if (!await guestMayAccess(req, ev)) throw new HttpError(409, 'Diese Veranstaltung ist gerade nicht aktiv.', { code: 'not_active' });
     const test = ev.status === 'draft' && !!staffSession(req) && !isPublicHost(req);
-    let member = null;
-    if (body.memberCode) {
+    let prio = null;
+    if (body.memberCode || body.groupCode) {
       if (!rateLimit(`member:${clientIp(req)}`, 30, 10 * 60 * 1000)) throw new HttpError(429, 'Zu viele Versuche. Bitte kurz warten.');
-      member = await memberForGuest(req, ev, body.memberCode);
+      const found = body.memberCode ? await personForGuest(ev, body.memberCode) : linkGroupForGuest(ev, body.groupCode);
+      // Außerhalb des Zeitfensters: normaler Gast (Rufname bleibt)
+      if (found.state === 'active') prio = { group: found.group, person: found.person || null };
+      else if (found.person && !body.callName) body.callName = D.firstName(found.person.name);
     }
-    let group = null;
-    if (!member && body.groupCode) {
-      if (!rateLimit(`member:${clientIp(req)}`, 30, 10 * 60 * 1000)) throw new HttpError(429, 'Zu viele Versuche. Bitte kurz warten.');
-      const g = groupForGuest(ev, body.groupCode);
-      if (g.state === 'active') group = g.group; // außerhalb des Fensters: normaler Gast
-    }
-    const { order, replay } = await createOrder(ev, body, { channel, test, member, group, clientId: String(body.clientId || '').slice(0, 64) || null, ip: clientIp(req) });
+    const { order, replay } = await createOrder(ev, body, { channel, test, prio, clientId: String(body.clientId || '').slice(0, 64) || null, ip: clientIp(req) });
     if (!replay) broadcast('orders', ev.id);
     send(res, replay ? 200 : 201, { order: guestOrderView(order), replay });
   });
@@ -754,13 +780,12 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const ev = await resolveEvent({ query, body });
     if (!ev || !await guestMayAccess(req, ev)) throw new HttpError(404, 'Veranstaltung nicht gefunden.');
     if (!rateLimit(`member:${clientIp(req)}`, 15, 10 * 60 * 1000)) throw new HttpError(429, 'Zu viele Versuche. Bitte kurz warten.');
-    const member = await memberForGuest(req, ev, body.code);
-    member.lastSeenAt = D.nowIso();
-    await repo.updateMember(member);
-    const ms = D.memberSettings(ev);
-    const maxEvent = Number(ms.maxDrinksPerEvent) || 0;
-    const used = maxEvent > 0 ? await memberDrinksUsed(ev.id, member.id) : 0;
-    send(res, 200, { ok: true, member: { firstName: D.firstName(member.name), organization: member.organization || '', drinksPerOrder: Math.max(1, Math.min(4, Number(ms.drinksPerOrder) || 1)), left: maxEvent > 0 ? Math.max(0, maxEvent - used) : null } });
+    const { person, group } = await personForGuest(ev, body.code);
+    person.lastSeenAt = D.nowIso();
+    await repo.updateMember(person);
+    const info = D.publicGroupInfo(group);
+    info.left = await quotaLeft(ev, group, { memberId: person.id });
+    send(res, 200, { ok: true, member: { firstName: D.firstName(person.name), organization: person.organization || '', drinksPerOrder: info.drinksPerOrder, left: info.left }, group: info, serverTime: D.nowIso() });
   });
 
   route('GET', '/api/guest/orders/by-key/:key', async (req, res, { params, query }) => {
@@ -851,11 +876,8 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         status: ev.status,
         acceptingOrders: ev.settings.acceptingOrders,
         mobileOrdering: ev.settings.mobileOrdering,
-        members: { enabled: !!D.memberSettings(ev).enabled, label: D.memberSettings(ev).label },
-        guestGroups: (() => {
-          const gg = D.guestGroupSettings(ev);
-          return { label: gg.label, groups: gg.groups.filter((g) => g.active !== false).map((g) => ({ id: g.id, name: g.name, state: D.windowState(g.from, g.until), from: g.from, until: g.until })) };
-        })(),
+        workflow: D.WORKFLOWS.includes(ev.settings.workflow) ? ev.settings.workflow : 'full',
+        priorityGroups: D.priorityGroups(ev).filter((g) => g.active).map((g) => ({ id: g.id, name: g.name, label: g.label, access: g.access, state: D.groupState(g), window: g.window, from: g.from, until: g.until })),
         drinks: ev.drinks.map((d) => ({ id: d.id, name: d.name, status: d.status, soldOut: d.soldOut, stock: d.stock, station: d.station, kind: d.kind, recipe: d.recipe, sponsors: D.resolveSponsors(ev, d).map((o) => o.name) })),
         categories: ev.categories,
       },
@@ -883,22 +905,23 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const ev = await resolveEvent({ query, body });
     if (!ev) throw new HttpError(404, 'Keine aktive Veranstaltung');
     const test = ev.status === 'draft';
-    let member = null;
-    if (body.member) {
-      if (body.memberCode) {
-        member = D.findMemberByCode(await repo.listMembers(), body.memberCode);
-        if (!member) throw new HttpError(403, 'Unbekannter oder gesperrter Mitgliedscode.', { code: 'member_invalid' });
-        if (!D.memberMayOrder(ev, member)) throw new HttpError(403, `Für ${member.name} ist keine Zusage zu dieser Veranstaltung eingetragen.`, { code: 'member_not_confirmed' });
-      } else {
-        member = { id: null, name: '' }; // an der Theke als Mitglied erkannt, ohne Code
-      }
+    // Theke: bevorzugte Gruppe wählen und/oder persönlichen Code eingeben. Das Team darf auch
+    // außerhalb eines Zeitfensters bevorzugt bestellen (Entscheidung vor Ort).
+    let prio = null;
+    const groups = D.priorityGroups(ev).filter((g) => g.active);
+    if (body.memberCode) {
+      const person = D.findMemberByCode(await repo.listMembers(), body.memberCode);
+      if (!person) throw new HttpError(403, 'Unbekannter oder gesperrter Code.', { code: 'member_invalid' });
+      const fits = D.groupsForPerson(ev, person);
+      const group = fits.find((g) => g.id === body.priorityGroupId) || D.pickGroup(fits);
+      if (!group) throw new HttpError(403, `${person.name} gehört zu keiner bevorzugten Gruppe dieser Veranstaltung (Organisation oder Zusage).`, { code: 'member_not_confirmed' });
+      prio = { group, person };
+    } else if (body.priorityGroupId || body.member) {
+      const group = body.priorityGroupId ? groups.find((g) => g.id === body.priorityGroupId) : groups.find((g) => g.access === 'personal');
+      if (!group) throw new HttpError(404, 'Bevorzugte Gruppe nicht gefunden.');
+      prio = { group, person: null };
     }
-    let group = null;
-    if (!member && body.guestGroupId) {
-      group = D.guestGroupSettings(ev).groups.find((g) => g.id === body.guestGroupId && g.active !== false);
-      if (!group) throw new HttpError(404, 'Ehrengast-Gruppe nicht gefunden.');
-    }
-    const { order, replay } = await createOrder(ev, body, { channel: 'counter', test, member, group, clientId: null, ip: clientIp(req) });
+    const { order, replay } = await createOrder(ev, body, { channel: 'counter', test, prio, clientId: null, ip: clientIp(req) });
     if (!replay) broadcast('orders', ev.id);
     send(res, replay ? 200 : 201, { order });
   });
@@ -965,7 +988,9 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     requireStaff(req, 'admin');
     const body = await readJson(req);
     if (!body || !body.event || !Array.isArray(body.event.drinks)) throw new HttpError(400, 'Keine gültige Exportdatei.');
-    const ev = D.duplicateEvent({ ...D.emptyEvent(), ...body.event, settings: { ...D.emptyEvent().settings, ...body.event.settings } }, body.name || `${body.event.name} (Import)`);
+    const settings = { ...D.emptyEvent().settings, ...body.event.settings };
+    if (!Array.isArray((body.event.settings || {}).priorityGroups)) delete settings.priorityGroups; // altes Format → umwandeln
+    const ev = D.duplicateEvent({ ...D.emptyEvent(), ...body.event, settings }, body.name || `${body.event.name} (Import)`);
     ev.rev = 1;
     ev.slug = D.uniqueSlug(ev.name, await takenSlugs());
     await repo.insertEvent(ev);
@@ -1129,8 +1154,8 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   route('GET', '/api/admin/events/:id/orders.csv', async (req, res, { params }) => {
     requireStaff(req, 'admin');
     const ev = await getEventOr404(params.id);
-    const header = ['Nummer', 'Status', 'Test', 'Mitglied', 'Organisation des Mitglieds', 'Ehrengast-Gruppe', 'Kanal', 'Rufname', 'Drink', 'Sponsoren', 'Sponsortext', 'Bestellt', 'Abholbereit', 'Ausgegeben', 'Storniert', 'Stornogrund'];
-    const rows = (await repo.listOrders({ eventId: ev.id })).map((o) => [o.number, o.status, o.test ? 'ja' : 'nein', o.member ? 'ja' : 'nein', o.memberOrg || '', o.guestGroupName || '', o.channel, o.callName, o.lines.map((l) => l.name).join(' + '), o.lines.map((l) => l.sponsors.map((s) => s.name).join(' & ')).join(' | '), o.lines.map((l) => l.sponsorText).join(' | '), o.createdAt, o.readyAt, o.pickedUpAt, o.cancelledAt, o.cancelReason]);
+    const header = ['Nummer', 'Status', 'Test', 'Mitglied', 'Organisation des Mitglieds', 'Bevorzugte Gruppe', 'Kanal', 'Rufname', 'Drink', 'Sponsoren', 'Sponsortext', 'Bestellt', 'Abholbereit', 'Ausgegeben', 'Storniert', 'Stornogrund'];
+    const rows = (await repo.listOrders({ eventId: ev.id })).map((o) => [o.number, o.status, o.test ? 'ja' : 'nein', o.member ? 'ja' : 'nein', o.memberOrg || '', o.priorityGroupName || o.guestGroupName || '', o.channel, o.callName, o.lines.map((l) => l.name).join(' + '), o.lines.map((l) => l.sponsors.map((s) => s.name).join(' & ')).join(' | '), o.lines.map((l) => l.sponsorText).join(' | '), o.createdAt, o.readyAt, o.pickedUpAt, o.cancelledAt, o.cancelReason]);
     const csv = '﻿' + [header, ...rows].map((r) => r.map(csvEscape).join(';')).join('\r\n');
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="bestellungen-${ev.slug}.csv"` });
     res.end(csv);
