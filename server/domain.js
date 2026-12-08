@@ -258,6 +258,14 @@ function slugify(s) {
     .slice(0, 40) || 'event';
 }
 
+// Eindeutiger Kurzname: „messe“, „messe-2“, „messe-3“ …
+function uniqueSlug(base, taken) {
+  const b = slugify(base);
+  const set = taken instanceof Set ? taken : new Set(taken || []);
+  if (!set.has(b)) return b;
+  for (let n = 2; ; n++) if (!set.has(`${b}-${n}`)) return `${b}-${n}`;
+}
+
 function emptyEvent(name) {
   const createdAt = nowIso();
   return {
@@ -767,6 +775,7 @@ function computeStats(event, orders, offerClicks, donationClicks) {
 }
 
 module.exports = {
+  uniqueSlug,
   DEFAULT_DONATION,
   DONATION_TYPES,
   donationSettings,

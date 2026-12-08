@@ -18,8 +18,8 @@ try { playwright = require('playwright'); } catch { playwright = require(process
   const shots = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'cb-shots'));
   fs.mkdirSync(shots, { recursive: true });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-e2e-'));
-  const app = createApp({ dataDir: dir, port: 0, adminPassword: 'messe-admin-2026', barPassword: 'messe-bar-2026', log: () => {} });
-  seedDemoEvent(app.store);
+  const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'messe-admin-2026', barPassword: 'messe-bar-2026', log: () => {} });
+  await seedDemoEvent(app.repo);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const browser = await playwright.chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
@@ -187,7 +187,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await shot(kiosk, '11-ipad-verbindung-unterbrochen');
     await kiosk.waitForSelector('.confirm .number', { timeout: 15000 });
     const retryNumber = await kiosk.textContent('.confirm .number');
-    const kimOrders = app.store.data.orders.filter((o) => o.callName === 'Kim');
+    const kimOrders = (await app.repo.listOrders()).filter((o) => o.callName === 'Kim');
     assert.equal(kimOrders.length, 1, 'genau eine Bestellung trotz Wiederholung');
     assert.equal(retryNumber, kimOrders[0].number);
     step(`Netzabbruch: dieselbe Bestellung ${retryNumber} aufgelöst, keine Doppelbestellung`);

@@ -30,6 +30,23 @@ const CB = (() => {
     return [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
   }
 
+  // Veranstaltung aus der Adresse: /e/<kurzname>/<seite>. Ohne Kurzname gilt die aktive Veranstaltung.
+  const scopeMatch = location.pathname.match(/^\/e\/([a-z0-9-]{1,60})(\/[a-z]+)?\/?$/);
+  const scope = scopeMatch ? scopeMatch[1] : null;
+  const page = scopeMatch ? (scopeMatch[2] || '/m') : (location.pathname.replace(/\/+$/, '') || '/');
+  const SCOPED_API = /^\/api\/(guest\/|monitor|stream|bar\/state|bar\/orders$|bar\/accepting)/;
+  // Hängt ?event=<kurzname> an Schnittstellen, die eine Veranstaltung auswählen.
+  function scopedApi(path) {
+    if (!scope || !SCOPED_API.test(path) || /[?&](event|eventId)=/.test(path)) return path;
+    return `${path}${path.includes('?') ? '&' : '?'}event=${encodeURIComponent(scope)}`;
+  }
+  // Seitenadresse im selben Veranstaltungsbereich: '/bar?view=prep' → '/e/<kurzname>/bar?view=prep'
+  function pageUrl(href) {
+    if (!scope) return href;
+    const m = href.match(/^\/(kiosk|m|monitor|bar)(\?.*)?$/);
+    return m ? `/e/${scope}/${m[1]}${m[2] || ''}` : href;
+  }
+
   class ApiError extends Error {
     constructor(message, status, data, network) {
       super(message);
@@ -44,7 +61,7 @@ const CB = (() => {
     const t = setTimeout(() => ctrl.abort(), timeout);
     let res;
     try {
-      res = await fetch(path, {
+      res = await fetch(scopedApi(path), {
         method,
         headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -59,7 +76,7 @@ const CB = (() => {
     }
     let data = null;
     try { data = await res.json(); } catch { data = {}; }
-    const staffPage = !location.pathname.startsWith('/login') && !['/kiosk', '/m', '/monitor'].includes(location.pathname);
+    const staffPage = !location.pathname.startsWith('/login') && !['/kiosk', '/m', '/monitor'].includes(page);
     if (res.status === 401 && staffPage) {
       location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
     }
@@ -79,7 +96,7 @@ const CB = (() => {
       if (v) onChange && onChange({ topic: 'reconnect' });
     };
     function connect() {
-      es = new EventSource('/api/stream');
+      es = new EventSource(scopedApi('/api/stream'));
       es.addEventListener('hello', () => setStatus(true));
       es.addEventListener('change', (e) => {
         try { onChange && onChange(JSON.parse(e.data)); } catch { /* ignorieren */ }
@@ -220,7 +237,7 @@ const CB = (() => {
   async function menuHtml(current) {
     let role = null;
     try { role = (await api('/api/session')).role; } catch { /* offline: Menü trotzdem zeigen */ }
-    const item = (href, label) => html`<a href="${navTarget(href)}" data-nav ${current === href ? raw('aria-current="page"') : ''}>${label}</a>`;
+    const item = (href, label) => html`<a href="${navTarget(pageUrl(href))}" data-nav ${current === href ? raw('aria-current="page"') : ''}>${label}</a>`;
     return { role, markup: html`
         ${item('/bar?view=prep', 'Bar · Zubereitung')}
         ${item('/bar?view=pickup', 'Ausgabe')}
@@ -294,5 +311,5 @@ const CB = (() => {
     window.addEventListener('keydown', (e) => { if ((e.key === 'm' || e.key === 'M') && !/input|textarea/i.test((e.target.tagName || ''))) open(); });
   }
 
-  return { staffNav, hiddenStaffMenu, enterFullscreen, isFullscreen, esc, html, raw, uuid, api, ApiError, live, qrUrl, fmtTime, minutesSince, joinNames, fill, toast, statusLabel, channelLabel, connectionBadge };
+  return { scope, page, pageUrl, scopedApi, staffNav, hiddenStaffMenu, enterFullscreen, isFullscreen, esc, html, raw, uuid, api, ApiError, live, qrUrl, fmtTime, minutesSince, joinNames, fill, toast, statusLabel, channelLabel, connectionBadge };
 })();

@@ -1,0 +1,82 @@
+'use strict';
+// Zentrale Konfiguration. Quellen: Kommandozeile (--name wert) vor Umgebungsvariablen vor Standard.
+// Für den lokalen Messebetrieb muss nichts gesetzt werden.
+//
+//   PORT / --port                 Standard 8080
+//   HOST / --host                 Standard 0.0.0.0
+//   DATA_DIR / --data             Standard ./data
+//   STORAGE / --storage           json (derzeit einzige Möglichkeit)
+//   PUBLIC_HOSTS                  zusätzliche öffentliche Hostnamen (nur Gästeseiten), durch Komma getrennt
+//   PUBLIC_BASE_URL               öffentliche Basisadresse, z. B. https://drinks.example.org (Host zählt als öffentlich)
+//   TRUST_PROXY                   false (Standard) | true | loopback | Liste von IP-Adressen
+//                                 Nur dann werden X-Forwarded-For / CF-Connecting-IP / X-Forwarded-Proto ausgewertet,
+//                                 und nur, wenn die Verbindung direkt von einem vertrauenswürdigen Proxy kommt.
+//   COOKIE_SECURE                 auto (Standard: Secure bei HTTPS) | true | false
+
+const path = require('node:path');
+
+function readArg(argv, name) {
+  const i = argv.indexOf(`--${name}`);
+  if (i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--')) return argv[i + 1];
+  return undefined;
+}
+
+function parseTrustProxy(v) {
+  const s = String(v == null ? '' : v).trim().toLowerCase();
+  if (!s || s === 'false' || s === '0' || s === 'no' || s === 'nein') return { enabled: false, any: false, list: [] };
+  if (s === 'true' || s === '1' || s === 'yes' || s === 'ja') return { enabled: true, any: true, list: [] };
+  const list = s.split(',').map((x) => x.trim()).filter(Boolean);
+  return { enabled: true, any: false, list };
+}
+
+function normalizeIp(ip) {
+  const s = String(ip || '').trim();
+  return s.startsWith('::ffff:') ? s.slice(7) : s;
+}
+
+function isLoopback(ip) {
+  const s = normalizeIp(ip);
+  return s === '::1' || s.startsWith('127.');
+}
+
+function loadConfig({ argv = process.argv, env = process.env, overrides = {} } = {}) {
+  const pick = (argName, envName, fallback) => {
+    if (overrides[argName] !== undefined) return overrides[argName];
+    const a = readArg(argv, argName);
+    if (a !== undefined) return a;
+    if (env[envName] !== undefined && env[envName] !== '') return env[envName];
+    return fallback;
+  };
+  const publicBaseUrl = String(pick('public-base-url', 'PUBLIC_BASE_URL', '') || '').replace(/\/+$/, '');
+  if (publicBaseUrl) {
+    let u;
+    try { u = new URL(publicBaseUrl); } catch { throw new Error(`PUBLIC_BASE_URL ist keine gültige Adresse: ${publicBaseUrl}`); }
+    if (u.protocol !== 'https:') throw new Error('PUBLIC_BASE_URL muss mit https:// beginnen.');
+  }
+  const cookieSecure = String(pick('cookie-secure', 'COOKIE_SECURE', 'auto')).toLowerCase();
+  if (!['auto', 'true', 'false'].includes(cookieSecure)) throw new Error('COOKIE_SECURE muss auto, true oder false sein.');
+  const publicHosts = String(pick('public-hosts', 'PUBLIC_HOSTS', '') || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+  if (publicBaseUrl) publicHosts.push(new URL(publicBaseUrl).host.toLowerCase());
+  return {
+    port: Number(pick('port', 'PORT', 8080)),
+    host: pick('host', 'HOST', '0.0.0.0'),
+    dataDir: path.resolve(pick('data', 'DATA_DIR', path.join(__dirname, '..', 'data'))),
+    storage: String(pick('storage', 'STORAGE', 'json')).toLowerCase(),
+    publicHosts: [...new Set(publicHosts)],
+    publicBaseUrl,
+    trustProxy: parseTrustProxy(pick('trust-proxy', 'TRUST_PROXY', '')),
+    cookieSecure,
+    adminPassword: pick('admin-password', 'ADMIN_PASSWORD', undefined),
+    barPassword: pick('bar-password', 'BAR_PASSWORD', undefined),
+  };
+}
+
+// Kommt diese Verbindung direkt von einem Proxy, dem wir vertrauen?
+function peerIsTrustedProxy(trust, remoteAddress) {
+  if (!trust || !trust.enabled) return false;
+  if (trust.any) return true;
+  const ip = normalizeIp(remoteAddress);
+  return trust.list.some((t) => (t === 'loopback' ? isLoopback(ip) : normalizeIp(t) === ip));
+}
+
+module.exports = { loadConfig, parseTrustProxy, peerIsTrustedProxy, normalizeIp, isLoopback };

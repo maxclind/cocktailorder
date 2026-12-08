@@ -70,11 +70,12 @@ function buildDemoEvent() {
   return ev;
 }
 
-function seedDemoEvent(store) {
+// Legt die Beispielveranstaltung über die Speicherschicht an und macht sie aktiv.
+async function seedDemoEvent(repo) {
   const ev = buildDemoEvent();
-  store.data.events.push(ev);
-  store.data.activeEventId = ev.id;
-  store.save();
+  ev.slug = D.uniqueSlug(ev.name, new Set((await repo.listEvents()).map((e) => e.slug)));
+  await repo.insertEvent(ev);
+  await repo.setActiveEventId(ev.id);
   return ev;
 }
 

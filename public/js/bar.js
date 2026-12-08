@@ -106,7 +106,7 @@
     };
     const memberLabel = (state.event && state.event.members && state.event.members.label) || 'Mitglied';
     return html`<article class="order st-${o.status} ${late ? 'late' : ''} ${o.member ? 'is-member' : ''}">
-      <div class="row"><span class="num">${o.number}</span>${o.member ? html`<span class="member-tag" title="Bevorzugt zubereiten">★ ${memberLabel}</span>` : ''}<span class="spacer"></span><span class="pill ${o.status === 'ready' ? '' : 'pill-muted'}">${statusLabel(o.status)}</span></div>
+      <div class="row"><span class="num">${o.number}</span>${o.member ? html`<span class="member-tag" title="Bevorzugt zubereiten">★ ${memberLabel}${o.memberOrg ? html` · ${o.memberOrg}` : ''}</span>` : ''}<span class="spacer"></span><span class="pill ${o.status === 'ready' ? '' : 'pill-muted'}">${statusLabel(o.status)}</span></div>
       ${o.callName ? html`<div class="callname">Rufname: <strong>${o.callName}</strong></div>` : html`<div class="callname muted">ohne Rufnamen · Nummer aufrufen</div>`}
       ${o.lines.length > 1 ? html`<div class="pill pill-warn" style="margin:.3rem 0">${o.lines.length} Drinks</div>` : ''}
       ${o.lines.map(lineBlock)}

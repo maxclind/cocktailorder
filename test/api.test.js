@@ -26,7 +26,7 @@ function client(base) {
 
 test('Ablauf vom Einrichten bis zur Ausgabe', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
-  const app = createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
+  const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -244,10 +244,10 @@ test('Ablauf vom Einrichten bis zur Ausgabe', async (t) => {
 
   // Daten liegen dauerhaft auf der Platte und überleben einen Neustart, Passwörter bleiben gültig
   const logs = [];
-  const reloaded = createApp({ dataDir: dir, port: 0, log: (m) => logs.push(m) });
+  const reloaded = await createApp({ dataDir: dir, port: 0, log: (m) => logs.push(m) });
   assert.equal(logs.length, 0, 'keine neuen Passwörter beim Neustart');
-  assert.ok(!JSON.stringify(reloaded.store.data.config).includes('admin-geheim-1'), 'Passwort nur als Hash gespeichert');
-  assert.equal(reloaded.store.data.orders.filter((o) => o.eventId === ev.id).length, 3);
+  assert.ok(!JSON.stringify(await reloaded.repo.getConfig()).includes('admin-geheim-1'), 'Passwort nur als Hash gespeichert');
+  assert.equal((await reloaded.repo.listOrders({ eventId: ev.id })).length, 3);
   reloaded.server.close();
 
   // Duplizieren für Folgeveranstaltung
@@ -259,23 +259,23 @@ test('Ablauf vom Einrichten bis zur Ausgabe', async (t) => {
   assert.equal(r.data.event.drinks.find((d) => d.name === 'Gartenfizz').soldOut, false);
 });
 
-test('Erster Start erzeugt Passwörter, alte PIN wird abgelöst', () => {
+test('Erster Start erzeugt Passwörter, alte PIN wird abgelöst', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
   fs.writeFileSync(path.join(dir, 'db.json'), JSON.stringify({ events: [], orders: [], sessions: { alt: { expiresAt: '2999-01-01' } }, config: { staffPin: '123456' } }));
   const logs = [];
-  const app = createApp({ dataDir: dir, port: 0, log: (m) => logs.push(m) });
+  const app = await createApp({ dataDir: dir, port: 0, log: (m) => logs.push(m) });
   assert.ok(logs.some((l) => /Admin-Passwort: [a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}/.test(l)));
   assert.ok(logs.some((l) => /Bar-Passwort:/.test(l)));
-  assert.equal(app.store.data.config.staffPin, undefined);
-  assert.deepEqual(app.store.data.sessions, {});
-  assert.throws(() => createApp({ dataDir: dir, port: 0, adminPassword: '12345678901', log: () => {} }), /Ziffern/);
+  assert.equal((await app.repo.getConfig()).staffPin, undefined);
+  assert.equal(await app.repo.getSession('alt'), null);
+  await assert.rejects(() => createApp({ dataDir: dir, port: 0, adminPassword: '12345678901', log: () => {} }), /Ziffern/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('Öffentlicher Host zeigt nur Gästeseiten', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
   process.env.PUBLIC_HOSTS = 'drinks.example.org';
-  const app = createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
+  const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   t.after(() => { delete process.env.PUBLIC_HOSTS; app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -291,8 +291,8 @@ test('Öffentlicher Host zeigt nur Gästeseiten', async (t) => {
 
 test('Mitglieder bestellen mit persönlichem Code bevorzugt', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
-  const app = createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
-  require('../server/seed').seedDemoEvent(app.store);
+  const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
+  await require('../server/seed').seedDemoEvent(app.repo);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -300,7 +300,7 @@ test('Mitglieder bestellen mit persönlichem Code bevorzugt', async (t) => {
   const phone = client(base);
   const other = client(base);
   await staff('POST', '/api/login', { password: 'admin-geheim-1' });
-  let { data: { event: ev } } = await staff('GET', `/api/admin/events/${app.store.data.activeEventId}`);
+  let { data: { event: ev } } = await staff('GET', `/api/admin/events/${await app.repo.getActiveEventId()}`);
   assert.equal(ev.settings.members.enabled, false);
   // Mitglieder nur für Admin
   assert.equal((await phone('GET', '/api/admin/members')).status, 401);
@@ -397,15 +397,15 @@ test('Mitglieder bestellen mit persönlichem Code bevorzugt', async (t) => {
 
 test('Freiwillige Spende: GiroCode, PayPal, SumUp', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
-  const app = createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
-  require('../server/seed').seedDemoEvent(app.store);
+  const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
+  await require('../server/seed').seedDemoEvent(app.repo);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   const staff = client(base);
   const guest = client(base);
   await staff('POST', '/api/login', { password: 'admin-geheim-1' });
-  let ev = (await staff('GET', `/api/admin/events/${app.store.data.activeEventId}`)).data.event;
+  let ev = (await staff('GET', `/api/admin/events/${await app.repo.getActiveEventId()}`)).data.event;
   assert.equal((await guest('GET', '/api/guest/event')).data.event.donation.enabled, false);
   const orgId = ev.organizations[1].id;
   const options = [
@@ -456,24 +456,24 @@ test('Freiwillige Spende: GiroCode, PayPal, SumUp', async (t) => {
 
 test('Mitglieder: CSV-Import/Export, Zusagen, mehrere Drinks', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
-  const app = createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
-  require('../server/seed').seedDemoEvent(app.store);
+  const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
+  await require('../server/seed').seedDemoEvent(app.repo);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   const staff = client(base);
   const phone = client(base);
   await staff('POST', '/api/login', { password: 'admin-geheim-1' });
-  let ev = (await staff('GET', `/api/admin/events/${app.store.data.activeEventId}`)).data.event;
+  let ev = (await staff('GET', `/api/admin/events/${await app.repo.getActiveEventId()}`)).data.event;
   const csv = '﻿Vorname;Nachname;Mitgliedsnummer;Zusage\r\nAnna;Beispiel;1001;ja\r\nBen;"Muster; jr.";1002;nein\r\nCem;Probe;1003;\r\n;;;\r\nDora;X;1004;vielleicht\r\n';
   // Vorschau ändert nichts
-  let r = await staff('POST', '/api/admin/members/import', { csv, eventId: ev.id, dryRun: true });
+  let r = await staff('POST', '/api/admin/members/import', { csv, eventId: ev.id, dryRun: true, organization: 'netzbegrünung e.V.' });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.created, 4);
   assert.equal(r.data.rsvpSet, 2);
   assert.equal(r.data.problems.length, 1, 'vielleicht nicht erkannt');
   assert.equal((await staff('GET', '/api/admin/members')).data.members.length, 0);
-  r = await staff('POST', '/api/admin/members/import', { csv, eventId: ev.id });
+  r = await staff('POST', '/api/admin/members/import', { csv, eventId: ev.id, organization: 'netzbegrünung e.V.' });
   let list = (await staff('GET', `/api/admin/members?eventId=${ev.id}`)).data.members;
   assert.equal(list.length, 4);
   const anna = list.find((m) => m.externalId === '1001');
@@ -481,9 +481,22 @@ test('Mitglieder: CSV-Import/Export, Zusagen, mehrere Drinks', async (t) => {
   assert.equal(anna.eventRsvp, 'confirmed');
   assert.equal(list.find((m) => m.externalId === '1002').name, 'Ben Muster; jr.');
   // Zweiter Import über Mitgliedsnummer aktualisiert statt zu verdoppeln
-  r = await staff('POST', '/api/admin/members/import', { csv: 'Name,Mitgliedsnummer,Zusage\nCem Probe-Neu,1003,ja\nEva Neu,1005,ja\n', eventId: ev.id });
+  r = await staff('POST', '/api/admin/members/import', { csv: 'Name,Organisation,Mitgliedsnummer,Zusage\nCem Probe-Neu,netzbegrünung e.V.,1003,ja\nEva Neu,netzbegrünung e.V.,1005,ja\n', eventId: ev.id });
   assert.equal(r.data.created, 1);
   assert.equal(r.data.updated, 1);
+  // Gleiche Mitgliedsnummer bei einer anderen Organisation ist ein anderes Mitglied
+  r = await staff('POST', '/api/admin/members/import', { csv: 'Vorname;Nachname;Mitgliedsnummer\nVera;Digado;1001\n', organization: 'verdigado eG' });
+  assert.equal(r.data.created, 1);
+  r = await staff('POST', '/api/admin/members/import', { csv: 'Name;Mitgliedsnummer\nOhne Org;9999\n' });
+  assert.equal(r.data.created, 0, 'Nummer ohne Organisation wird abgelehnt');
+  let all = (await staff('GET', `/api/admin/members?eventId=${ev.id}`)).data;
+  assert.deepEqual(all.organizations, ['netzbegrünung e.V.', 'verdigado eG']);
+  const vera = all.members.find((m) => m.name === 'Vera Digado');
+  assert.equal(vera.organization, 'verdigado eG');
+  assert.equal((await staff('PATCH', `/api/admin/members/${vera.id}`, { organization: 'netzbegrünung e.V.' })).status, 409, 'Nummer 1001 bei netzbegrünung schon vergeben');
+  const csvV = (await staff('GET', `/api/admin/members.csv?org=${encodeURIComponent('verdigado eG')}`)).data;
+  assert.equal(csvV.trim().split('\r\n').length, 2);
+  await staff('DELETE', `/api/admin/members/${vera.id}`);
   list = (await staff('GET', `/api/admin/members?eventId=${ev.id}`)).data.members;
   assert.equal(list.length, 5);
   const cem = list.find((m) => m.externalId === '1003');
@@ -515,12 +528,13 @@ test('Mitglieder: CSV-Import/Export, Zusagen, mehrere Drinks', async (t) => {
   r = await phone('POST', '/api/guest/orders', { eventId: ev.id, itemIds: [d1.id, d2.id], idempotencyKey: 'x2', channel: 'mobile', clientId: 'a', memberCode: anna.code });
   assert.equal(r.status, 201, JSON.stringify(r.data));
   assert.deepEqual(r.data.order.lines.map((l) => l.name), [d1.name, d2.name]);
+  assert.equal((await app.repo.findOrderByKey('x2')).memberOrg, 'netzbegrünung e.V.');
   assert.ok(r.data.order.lines.every((l) => l.sponsorText));
   // Nicht-Mitglied: nur ein Drink
   r = await phone('POST', '/api/guest/orders', { eventId: ev.id, itemIds: [d1.id, d2.id], idempotencyKey: 'x3', channel: 'kiosk' });
   assert.equal(r.data.code, 'too_many');
   // Kontingent: Bestellung abschließen, dann noch 1 übrig
-  const oid = app.store.data.orders.find((o) => o.idempotencyKey === 'x2').id;
+  const oid = (await app.repo.findOrderByKey('x2')).id;
   await staff('POST', `/api/bar/orders/${oid}/status`, { status: 'ready' });
   await staff('POST', `/api/bar/orders/${oid}/status`, { status: 'picked_up' });
   r = await phone('POST', '/api/guest/orders', { eventId: ev.id, itemIds: [d1.id, d1.id], idempotencyKey: 'x4', channel: 'mobile', clientId: 'a', memberCode: anna.code });
@@ -534,4 +548,95 @@ test('Mitglieder: CSV-Import/Export, Zusagen, mehrere Drinks', async (t) => {
   assert.equal((await phone('POST', '/api/guest/member-check', { eventId: ev.id, code: ben.code })).status, 200);
   const st = (await staff('GET', `/api/admin/events/${ev.id}/stats`)).data.stats;
   assert.equal(st.memberOrders, 2);
+});
+
+test('Onlinebetrieb vorbereitet: Kurzname-Adressen, Proxy, Cookies, gleichzeitige Bestellungen', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
+  const { loadConfig } = require('../server/config');
+  const config = loadConfig({ argv: [], env: { TRUST_PROXY: 'loopback', PUBLIC_BASE_URL: 'https://drinks.example.org' }, overrides: { data: dir, port: 0 } });
+  config.adminPassword = 'admin-geheim-1';
+  config.barPassword = 'bar-geheim-22';
+  const app = await createApp({ config, log: () => {} });
+  const evA = await require('../server/seed').seedDemoEvent(app.repo);
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const staff = client(base);
+  // Ohne HTTPS: normales Cookie
+  let r = await staff('POST', '/api/login', { password: 'admin-geheim-1' });
+  assert.match(r.headers.get('set-cookie'), /^cb_staff=/);
+  assert.ok(!/Secure/.test(r.headers.get('set-cookie')));
+  assert.equal(r.headers.get('strict-transport-security'), null);
+  // Per HTTPS über den vertrauenswürdigen Proxy: __Host-Cookie mit Secure und HSTS
+  const https = client(base);
+  r = await https('POST', '/api/login', { password: 'admin-geheim-1' }, { 'X-Forwarded-Proto': 'https' });
+  assert.match(r.headers.get('set-cookie'), /^__Host-cb_staff=.*; Secure/);
+  assert.match(r.headers.get('strict-transport-security'), /max-age=/);
+  assert.equal((await https('GET', '/api/admin/events', undefined, { 'X-Forwarded-Proto': 'https' })).status, 200, '__Host-Cookie wird gelesen');
+  // PUBLIC_BASE_URL macht den Host öffentlich: kein Team-Zugang darüber
+  assert.equal((await https('GET', '/api/admin/events', undefined, { 'X-Forwarded-Host': 'drinks.example.org' })).status, 404);
+
+  // Zweite, geöffnete Veranstaltung über ihren Kurznamen
+  r = await staff('POST', `/api/admin/events/${evA.id}/duplicate`, { name: 'Zweite Messe' });
+  let evB = r.data.event;
+  assert.equal(evB.slug, 'zweite-messe');
+  r = await staff('PUT', `/api/admin/events/${evB.id}`, { rev: evB.rev, slug: evA.slug });
+  assert.equal(r.data.event.slug, `${evA.slug}-2`, 'Kurzname bleibt eindeutig');
+  r = await staff('PUT', `/api/admin/events/${evB.id}`, { rev: r.data.event.rev, slug: 'zweite' });
+  evB = r.data.event;
+  assert.equal(evB.slug, 'zweite');
+  const guest = client(base);
+  assert.equal((await guest('GET', '/e/zweite/kiosk')).status, 200);
+  assert.equal((await guest('GET', '/e/gibtsnicht/kiosk')).status, 404);
+  assert.equal((await guest('GET', '/e/zweite')).headers.get('location'), '/e/zweite/m');
+  assert.equal((await guest('GET', '/e/zweite/bar')).status, 302, 'Bar braucht Anmeldung');
+  // Entwurf ist für Gäste nicht sichtbar, für das Team schon (Vorschau)
+  assert.equal((await guest('GET', '/api/guest/event?event=zweite')).status, 401);
+  assert.equal((await staff('GET', '/api/guest/event?event=zweite')).data.event.id, evB.id);
+  await staff('POST', `/api/admin/events/${evA.id}/open`, {});
+  await staff('POST', `/api/admin/events/${evB.id}/open`, {});
+  await staff('POST', `/api/admin/events/${evA.id}/activate`, {});
+  // Ohne Kurzname: aktive Veranstaltung; mit Kurzname: die gewählte
+  assert.equal((await guest('GET', '/api/guest/event')).data.event.id, evA.id);
+  const pubB = (await guest('GET', '/api/guest/event?event=zweite')).data.event;
+  assert.equal(pubB.id, evB.id);
+  r = await guest('POST', '/api/guest/orders', { eventId: evB.id, itemId: pubB.drinks[0].id, idempotencyKey: 'b-1', channel: 'kiosk' });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal((await guest('GET', '/api/monitor?event=zweite')).data.orders.length, 1);
+  assert.equal((await guest('GET', '/api/monitor')).data.orders.length, 0);
+  assert.equal((await staff('GET', '/api/bar/state?event=zweite')).data.orders.length, 1);
+
+  // Gleicher Schlüssel, gleichzeitig gesendet: genau eine Bestellung
+  const same = await Promise.all([1, 2, 3, 4].map(() => guest('POST', '/api/guest/orders', { eventId: evB.id, itemId: pubB.drinks[0].id, idempotencyKey: 'parallel', channel: 'kiosk' })));
+  assert.equal(new Set(same.map((x) => x.data.order.number)).size, 1);
+  assert.equal(same.filter((x) => x.status === 201).length, 1);
+
+  // IP-Grenze: X-Forwarded-For zählt nur vom vertrauenswürdigen Proxy (hier: loopback).
+  await staff('POST', '/api/bar/accepting', { eventId: evB.id, acceptingOrders: true, mobileOrdering: true });
+  const phone = client(base);
+  let lastStatus = 0;
+  for (let i = 0; i < 21; i++) {
+    r = await phone('POST', '/api/guest/orders', { eventId: evB.id, itemId: pubB.drinks[0].id, idempotencyKey: `ip-${i}`, channel: 'mobile', clientId: `c-${i}` }, { 'X-Forwarded-For': '203.0.113.7' });
+    lastStatus = r.status;
+  }
+  assert.equal(lastStatus, 429, 'dieselbe echte IP wird nach 20 Handybestellungen begrenzt');
+  r = await phone('POST', '/api/guest/orders', { eventId: evB.id, itemId: pubB.drinks[0].id, idempotencyKey: 'ip-other', channel: 'mobile', clientId: 'c-x' }, { 'X-Forwarded-For': '203.0.113.8' });
+  assert.equal(r.status, 201, 'andere IP hinter dem Proxy darf bestellen');
+});
+
+test('Ohne TRUST_PROXY lässt sich die IP-Grenze nicht per Header umgehen', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
+  const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
+  const ev = await require('../server/seed').seedDemoEvent(app.repo);
+  ev.status = 'open'; ev.settings.mobileOrdering = true;
+  await app.repo.saveEvent(ev);
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const phone = client(base);
+  let r;
+  for (let i = 0; i < 21; i++) {
+    r = await phone('POST', '/api/guest/orders', { eventId: ev.id, itemId: ev.drinks[0].id, idempotencyKey: `s-${i}`, channel: 'mobile', clientId: `c-${i}` }, { 'X-Forwarded-For': `198.51.100.${i}`, 'CF-Connecting-IP': `198.51.100.${i}`, 'X-Forwarded-Host': 'drinks.example.org' });
+  }
+  assert.equal(r.status, 429, 'gefälschte Weiterleitungs-Header werden ignoriert');
 });

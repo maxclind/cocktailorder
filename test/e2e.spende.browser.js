@@ -9,9 +9,9 @@ try { playwright = require('playwright'); } catch { playwright = require(process
 (async () => {
   const shots = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'cb-shots')); fs.mkdirSync(shots, { recursive: true });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-d-'));
-  const app = createApp({ dataDir: dir, port: 0, adminPassword: 'messe-admin-2026', barPassword: 'messe-bar-2026', log: () => {} });
-  const ev = seedDemoEvent(app.store);
-  ev.status = 'open'; ev.settings.mobileOrdering = true; app.store.save();
+  const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'messe-admin-2026', barPassword: 'messe-bar-2026', log: () => {} });
+  const ev = await seedDemoEvent(app.repo);
+  ev.status = 'open'; ev.settings.mobileOrdering = true; await app.repo.saveEvent(ev);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const browser = await playwright.chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});

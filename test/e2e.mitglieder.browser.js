@@ -9,9 +9,9 @@ try { playwright = require('playwright'); } catch { playwright = require(process
 (async () => {
   const shots = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'cb-shots')); fs.mkdirSync(shots, { recursive: true });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-m-'));
-  const app = createApp({ dataDir: dir, port: 0, adminPassword: 'messe-admin-2026', barPassword: 'messe-bar-2026', log: () => {} });
-  const ev = seedDemoEvent(app.store);
-  ev.status = 'open'; ev.settings.mobileOrdering = false; ev.settings.guestAccess.publicUrl = 'https://drinks.example.org/m'; app.store.save();
+  const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'messe-admin-2026', barPassword: 'messe-bar-2026', log: () => {} });
+  const ev = await seedDemoEvent(app.repo);
+  ev.status = 'open'; ev.settings.mobileOrdering = false; ev.settings.guestAccess.publicUrl = 'https://drinks.example.org/m'; await app.repo.saveEvent(ev);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const browser = await playwright.chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
@@ -38,7 +38,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await admin.waitForSelector('text=3 Mitglieder');
     // CSV-Import mit Zusage
     const csvPath = path.join(dir, 'import.csv');
-    fs.writeFileSync(csvPath, 'Vorname;Nachname;Mitgliedsnummer;Zusage\nDora;Import;2001;ja\nAnna;Beispiel;;ja\n');
+    fs.writeFileSync(csvPath, 'Vorname;Nachname;Organisation;Mitgliedsnummer;Zusage\nDora;Import;netzbegrünung e.V.;2001;ja\nAnna;Beispiel;;;ja\n');
     await admin.setInputFiles('#memberImportFile', csvPath);
     await admin.waitForSelector('#memberImportBox >> text=1 neu · 1 geändert');
     await admin.screenshot({ path: path.join(shots, '47-admin-import-vorschau.png') });
@@ -91,7 +91,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await kiosk.click('.drink >> nth=1'); await kiosk.click('text=Diesen Drink wählen'); await kiosk.click('button:has-text("Drink bestellen")');
     await kiosk.waitForSelector('.confirm .number');
     // zweite Mitgliederbestellung von Ben über die Code-Eingabe
-    const ben = (await app.store.data.members.find((m) => m.name === 'Ben Muster')).code;
+    const ben = (await app.repo.listMembers()).find((m) => m.name === 'Ben Muster').code;
     await g.fill('#memberCode', ben.toLowerCase()); await g.click('text=Code prüfen');
     await g.waitForSelector('.member-banner');
     await g.click('.drink >> nth=2'); await g.click('text=Diesen Drink wählen'); await g.click('button:has-text("Drink bestellen")');

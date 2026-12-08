@@ -43,6 +43,9 @@
     previewOrientation: 'landscape',
     members: null,
     memberFilter: '',
+    memberOrgs: [], // bekannte Organisationen der Mitglieder
+    memberOrg: localStorage.getItem('cb.admin.memberOrg') || '', // für Anlegen und Import
+    memberOrgFilter: '',
     memberBase: localStorage.getItem('cb.admin.memberBase') || '',
     memberQr: null,
     memberEventId: null,
@@ -111,7 +114,7 @@
     try {
       const { event } = await api(`/api/admin/events/${d.id}`, {
         method: 'PUT',
-        body: { rev: state.saved.rev, name: d.name, settings: d.settings, organizations: d.organizations, sponsorRule: d.sponsorRule, categories: d.categories, drinks: d.drinks, offers: d.offers },
+        body: { rev: state.saved.rev, name: d.name, slug: d.slug, settings: d.settings, organizations: d.organizations, sponsorRule: d.sponsorRule, categories: d.categories, drinks: d.drinks, offers: d.offers },
       });
       state.saved = event;
       state.draft = clone(event);
@@ -498,7 +501,15 @@
     const d = state.draft;
     const net = state.network;
     const suggestions = net ? net.addresses.map((a) => `${a.url}/m`) : [];
+    const origin = location.origin;
+    const savedSlug = state.saved.slug;
     return html`<h2>Gästezugang & QR-Codes</h2>
+      <section class="card stack"><h3 style="margin:0">Eigene Adressen dieser Veranstaltung</h3>
+        <p class="small muted">Die bisherigen Adressen (/kiosk, /m, /monitor, /bar) zeigen immer die aktive Veranstaltung. Über diese Adressen erreicht ihr gezielt diese Veranstaltung, auch wenn eine andere aktiv ist. Gäste sehen sie nur, solange sie geöffnet ist.</p>
+        <div class="form-grid">${f('Kurzname in der Adresse', text('slug', 'maxlength="40" pattern="[a-z0-9-]+"'), 'Nur Kleinbuchstaben, Ziffern und Bindestrich. Wird beim Speichern eindeutig gemacht.')}</div>
+        <table class="t"><tbody>${[['Gäste-iPad', 'kiosk'], ['Gästehandy', 'm'], ['Abholmonitor', 'monitor'], ['Bar', 'bar']].map(([l, pg]) => html`<tr><td>${l}</td><td><code>${origin}/e/${savedSlug}/${pg}</code></td></tr>`)}</tbody></table>
+        ${d.slug !== savedSlug ? html`<p class="small muted">Neuer Kurzname gilt nach dem Speichern.</p>` : ''}
+      </section>
       <section class="card stack">
         ${check('settings.mobileOrdering', 'Handybestellung per Bestell-QR-Code erlauben')}
         <div class="form-grid">
@@ -551,6 +562,7 @@
     if (!state.memberEventId) state.memberEventId = state.selectedId || state.activeEventId || null;
     const data = await api(`/api/admin/members${state.memberEventId ? `?eventId=${encodeURIComponent(state.memberEventId)}` : ''}`);
     state.members = data.members;
+    state.memberOrgs = data.organizations || [];
     if (!state.network) { try { await loadNetwork(); } catch { /* egal */ } }
   }
 
@@ -574,6 +586,7 @@
 
   function memberCsvUrl(onlyConfirmed) {
     const q = new URLSearchParams({ base: state.memberBase || '' });
+    if (state.memberOrgFilter) q.set('org', state.memberOrgFilter);
     if (state.memberEventId) q.set('eventId', state.memberEventId);
     if (onlyConfirmed) q.set('only', 'confirmed');
     return `/api/admin/members.csv?${q}`;
@@ -585,10 +598,11 @@
     if (!p) return html`<p class="muted">Prüfe ${imp.fileName} …</p>`;
     return html`<div class="banner banner-info stack" id="memberImportBox">
       <strong>Import „${imp.fileName}“: Vorschau</strong>
+      <div>Organisation für Zeilen ohne eigene Angabe: <strong>${state.memberOrg || '– keine –'}</strong> (oben änderbar)</div>
       <div>${p.created} neu · ${p.updated} geändert · ${p.unchanged} unverändert${p.rsvpSet ? ` · ${p.rsvpSet} Zusagen gesetzt` : ''}</div>
       ${p.problems.length ? html`<ul style="margin:0;padding-left:1.2rem;font-weight:400">${p.problems.slice(0, 20).map((x) => html`<li>Zeile ${x.line}: ${x.message}</li>`)}${p.problems.length > 20 ? html`<li>… und ${p.problems.length - 20} weitere</li>` : ''}</ul>` : ''}
       <div class="row"><button class="btn btn-primary btn-sm" data-act="member-import-apply" ${p.created + p.updated === 0 ? 'disabled' : ''}>Übernehmen</button><button class="btn btn-sm" data-act="member-import-cancel">Abbrechen</button></div>
-      <p class="small" style="margin:0;font-weight:400">Abgleich zuerst über den Code, dann über die Mitgliedsnummer, sonst wird ein neues Mitglied angelegt. Spalten: Name (oder Vorname + Nachname), Mitgliedsnummer, Notiz, Code, Aktiv, Zusage (ja/nein/eingeladen). Die Zusage gilt für die oben gewählte Veranstaltung.</p>
+      <p class="small" style="margin:0;font-weight:400">Abgleich zuerst über den Code, dann über die Mitgliedsnummer, sonst wird ein neues Mitglied angelegt. Spalten: Name (oder Vorname + Nachname), Organisation, Mitgliedsnummer, Notiz, Code, Aktiv, Zusage (ja/nein/eingeladen). Ohne Spalte „Organisation“ gilt die oben gewählte (${state.memberOrg || 'keine gewählt'}). Die Zusage gilt für die oben gewählte Veranstaltung.</p>
     </div>`;
   }
 
@@ -632,13 +646,18 @@ Bis bald am Stand!`;
   function viewMembers() {
     const list = state.members || [];
     const q = state.memberFilter.trim().toLowerCase();
-    const shown = q ? list.filter((m) => `${m.name} ${m.note || ''} ${m.code}`.toLowerCase().includes(q)) : list;
+    const byOrg = state.memberOrgFilter ? list.filter((m) => (m.organization || '').toLowerCase() === state.memberOrgFilter.toLowerCase()) : list;
+    const shown = q ? byOrg.filter((m) => `${m.name} ${m.organization || ''} ${m.externalId || ''} ${m.note || ''} ${m.code}`.toLowerCase().includes(q)) : byOrg;
+    const orgSuggestions = [...new Set([...state.memberOrgs, ...(state.events || []).flatMap(() => []), ...((state.draft && state.draft.organizations) || []).map((o) => o.name)].filter(Boolean))];
     const bases = memberBaseOptions();
     if (!state.memberBase && bases[0]) state.memberBase = bases[0].value;
     const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString('de-DE') : '–');
     return html`<h2>★ Mitglieder</h2>
       <p class="muted">Jedes Mitglied bekommt einen persönlichen Code und Link. Wer den Link am Handy öffnet, bestellt als Mitglied: eigene Nummer, an der Bar oben und markiert. Gilt bei allen Veranstaltungen, bei denen die Mitgliederbestellung eingeschaltet ist (Gästezugang & QR-Codes). Ein gesperrter Code oder ein neuer Code wirkt sofort.</p>
-      <section class="card stack"><h3 style="margin:0">Mitglieder anlegen</h3>
+      <datalist id="memberOrgList">${orgSuggestions.map((o) => html`<option value="${o}">`)}</datalist>
+      <section class="card stack"><h3 style="margin:0">Mitglieder anlegen oder importieren</h3>
+        <label class="f wide"><span>Organisation</span><input type="text" id="memberOrg" list="memberOrgList" value="${state.memberOrg}" maxlength="80" placeholder="z. B. netzbegrünung e.V.">
+          <small>Gilt für neu angelegte Mitglieder und für Import-Zeilen ohne eigene Spalte „Organisation“. Mitgliedsnummern sind nur innerhalb einer Organisation eindeutig.</small></label>
         <form id="memberAdd" class="stack">
           <label class="f wide"><span>Namen, eine Zeile pro Mitglied</span><textarea name="names" rows="4" placeholder="Anna Beispiel&#10;Ben Muster"></textarea><small>Der Vorname wird als Rufname vorgeschlagen. Weitere Daten (E-Mail usw.) speichert die App bewusst nicht.</small></label>
           <div><button class="btn btn-primary">Anlegen und Codes erzeugen</button></div>
@@ -656,13 +675,14 @@ Bis bald am Stand!`;
         <div class="row" style="flex-wrap:wrap">
           <a class="btn btn-sm" href="${memberCsvUrl(false)}">Alle Mitglieder als CSV</a>
           <a class="btn btn-sm btn-primary" href="${memberCsvUrl(true)}">Nur Zusagen mit Links (für die Link-Mail)</a>
+          <select id="memberOrgFilter"><option value="">Alle Organisationen</option>${state.memberOrgs.map((o) => html`<option value="${o}" ${o === state.memberOrgFilter ? 'selected' : ''}>${o}</option>`)}</select>
           <label class="btn btn-sm">CSV importieren …<input type="file" accept=".csv,text/csv,text/plain" id="memberImportFile" class="hidden"></label>
           <span class="small muted">${list.filter((m) => m.eventRsvp === 'confirmed').length} Zusagen</span>
         </div>
         ${state.memberImport ? viewMemberImport() : ''}
         ${shown.length ? html`<table class="t members-table"><thead><tr><th>Name</th><th>Code</th><th>Zusage</th><th>Status</th><th>Drinks</th><th></th></tr></thead><tbody>
           ${shown.map((m) => html`<tr class="${m.active ? '' : 'muted'}">
-            <td><input type="text" value="${m.name}" data-membername="${m.id}" maxlength="80" style="min-width:10rem"><div class="small muted">${m.externalId ? `Nr. ${m.externalId} · ` : ''}seit ${fmtDate(m.createdAt)}</div></td>
+            <td><input type="text" value="${m.name}" data-membername="${m.id}" maxlength="80" style="min-width:10rem"><div class="small muted">${m.organization ? html`<strong>${m.organization}</strong> · ` : html`<span class="pill pill-warn">ohne Organisation</span> `}${m.externalId ? `Nr. ${m.externalId} · ` : ''}seit ${fmtDate(m.createdAt)}</div></td>
             <td><code>${m.code}</code></td>
             <td><select data-memberrsvp="${m.id}" class="${m.eventRsvp ? `rsvp-${m.eventRsvp}` : ''}">${[['', '–'], ['invited', 'eingeladen'], ['confirmed', 'zugesagt'], ['declined', 'abgesagt']].map(([v, l]) => html`<option value="${v}" ${m.eventRsvp === v ? 'selected' : ''}>${l}</option>`)}</select></td>
             <td>${m.active ? html`<span class="pill">aktiv</span>` : html`<span class="pill pill-danger">gesperrt</span>`}</td>
@@ -879,6 +899,16 @@ Bis bald am Stand!`;
   });
   main.addEventListener('change', async (e) => {
     const el = e.target;
+    if (el.id === 'memberOrg') {
+      state.memberOrg = el.value.trim();
+      localStorage.setItem('cb.admin.memberOrg', state.memberOrg);
+      if (state.memberImport) {
+        try { state.memberImport.preview = await api('/api/admin/members/import', { method: 'POST', body: { csv: state.memberImport.csv, eventId: state.memberEventId, organization: state.memberOrg, dryRun: true } }); } catch (err) { CB.toast(err.message, 'error'); }
+        render();
+      }
+      return;
+    }
+    if (el.id === 'memberOrgFilter') { state.memberOrgFilter = el.value; render(); return; }
     if (el.id === 'memberEvent') { state.memberEventId = el.value; await loadMembers(); render(); return; }
     if (el.dataset.memberrsvp) {
       try { await api(`/api/admin/members/${el.dataset.memberrsvp}/rsvp`, { method: 'POST', body: { eventId: state.memberEventId, rsvp: el.value } }); await loadMembers(); } catch (err) { CB.toast(err.message, 'error'); }
@@ -892,7 +922,7 @@ Bis bald am Stand!`;
       state.memberImport = { csv, fileName: file.name, preview: null };
       render();
       try {
-        state.memberImport.preview = await api('/api/admin/members/import', { method: 'POST', body: { csv, eventId: state.memberEventId, dryRun: true } });
+        state.memberImport.preview = await api('/api/admin/members/import', { method: 'POST', body: { csv, eventId: state.memberEventId, organization: state.memberOrg, dryRun: true } });
       } catch (err) { state.memberImport = null; CB.toast(err.message, 'error', 7000); }
       render();
       return;
@@ -969,7 +999,7 @@ Bis bald am Stand!`;
       const names = String(new FormData(e.target).get('names') || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
       if (!names.length) { CB.toast('Bitte mindestens einen Namen eingeben.', 'error'); return; }
       try {
-        const { members } = await api('/api/admin/members', { method: 'POST', body: { names } });
+        const { members } = await api('/api/admin/members', { method: 'POST', body: { names, organization: state.memberOrg } });
         await loadMembers();
         render();
         CB.toast(`${members.length} Mitglied${members.length === 1 ? '' : 'er'} angelegt.`, 'ok');
@@ -998,7 +1028,7 @@ Bis bald am Stand!`;
       if (ds.memberqr) { state.memberQr = ds.memberqr; render(); return; }
       if (ds.act === 'member-import-cancel') { state.memberImport = null; render(); return; }
       if (ds.act === 'member-import-apply') {
-        const r = await api('/api/admin/members/import', { method: 'POST', body: { csv: state.memberImport.csv, eventId: state.memberEventId } });
+        const r = await api('/api/admin/members/import', { method: 'POST', body: { csv: state.memberImport.csv, eventId: state.memberEventId, organization: state.memberOrg } });
         state.memberImport = null; await loadMembers(); render();
         CB.toast(`Import: ${r.created} neu, ${r.updated} geändert${r.rsvpSet ? `, ${r.rsvpSet} Zusagen` : ''}.`, 'ok', 6000);
         return;

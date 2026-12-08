@@ -4,7 +4,7 @@
 (() => {
   const { html, raw, api, uuid, qrUrl, fill, joinNames } = CB;
   const params = new URLSearchParams(location.search);
-  const MODE = location.pathname.startsWith('/m') ? 'mobile' : 'kiosk';
+  const MODE = CB.page === '/m' ? 'mobile' : 'kiosk';
   const PREVIEW_EVENT = params.get('eventId');
   const PENDING_KEY = `cb.pending.${MODE}`;
   const MY_ORDERS_KEY = 'cb.myOrders';

@@ -7,7 +7,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const { Store } = require('./store');
+const { createRepository } = require('./repository');
+const { loadConfig, peerIsTrustedProxy, normalizeIp } = require('./config');
 const D = require('./domain');
 const qrcode = require('./vendor/qrcode-generator');
 
@@ -32,6 +33,9 @@ const MIME = {
   '.webmanifest': 'application/manifest+json',
 };
 const UPLOAD_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.mp4', '.webm', '.vtt']);
+// Seiten. Zusätzlich gibt es jede Gäste-, Monitor- und Bar-Seite unter /e/<kurzname>/…
+// für eine bestimmte Veranstaltung (die bisherigen Adressen zeigen die aktive Veranstaltung).
+const SCOPED_PAGES = new Set(['/kiosk', '/m', '/monitor', '/bar']);
 const PAGES = {
   '/': 'index.html',
   '/kiosk': 'guest.html',
@@ -44,6 +48,7 @@ const PAGES = {
 };
 const STAFF_PAGES = { '/bar': 'bar', '/admin': 'admin', '/poster': 'admin' };
 const SESSION_COOKIE = 'cb_staff';
+const SESSION_COOKIE_SECURE = '__Host-cb_staff'; // bei HTTPS: nur Secure, nur dieser Host, Path=/
 const SESSION_DAYS = 14;
 
 const PASSWORD_MIN = 10;
@@ -89,39 +94,55 @@ class HttpError extends Error {
   }
 }
 
-function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = console.log } = {}) {
-  const store = new Store(dataDir);
-  const db = store.data;
+// createApp ist async, weil die Speicherschicht async ist.
+// config: Ergebnis von loadConfig(); einzelne Werte (dataDir, port, Passwörter) können direkt übergeben werden.
+async function createApp({ dataDir, port, barPassword, adminPassword, log = console.log, config: givenConfig } = {}) {
+  const config = givenConfig || loadConfig({ argv: [], overrides: { ...(dataDir ? { data: dataDir } : {}), ...(port !== undefined ? { port } : {}) } });
+  if (dataDir) config.dataDir = dataDir;
+  if (port !== undefined) config.port = port;
+  if (barPassword !== undefined) config.barPassword = barPassword;
+  if (adminPassword !== undefined) config.adminPassword = adminPassword;
+  const repo = createRepository({ storage: config.storage, dataDir: config.dataDir });
+
   // Passwörter: getrennt für Bar (Bar & Ausgabe) und Administration (alles). Gespeichert nur als scrypt-Hash.
   const generated = {};
-  if (db.config.staffPin) {
+  let cfg = await repo.getConfig();
+  if (cfg.staffPin) {
     // Umstieg von der früheren Team-PIN: alte Sitzungen ungültig, neue Passwörter erzeugen.
-    delete db.config.staffPin;
-    db.sessions = {};
+    await repo.updateConfig({ staffPin: undefined });
+    await repo.deleteSessions({ all: true });
   }
-  function revokeSessions(role) {
-    for (const [t, sess] of Object.entries(db.sessions)) if (sess.role === role) delete db.sessions[t];
-  }
-  for (const [role, given] of [['bar', barPassword], ['admin', adminPassword]]) {
+  for (const [role, given] of [['bar', config.barPassword], ['admin', config.adminPassword]]) {
     if (given) {
       const problem = passwordProblem(String(given));
       if (problem) throw new Error(`${role === 'admin' ? 'Admin' : 'Bar'}-Passwort: ${problem}`);
-      if (!verifyPassword(String(given), db.config[`${role}PasswordHash`])) {
-        db.config[`${role}PasswordHash`] = hashPassword(String(given));
-        revokeSessions(role);
+      if (!verifyPassword(String(given), cfg[`${role}PasswordHash`])) {
+        await repo.updateConfig({ [`${role}PasswordHash`]: hashPassword(String(given)) });
+        await repo.deleteSessions({ role });
       }
-    } else if (!db.config[`${role}PasswordHash`]) {
+    } else if (!cfg[`${role}PasswordHash`]) {
       generated[role] = generatePassword();
-      db.config[`${role}PasswordHash`] = hashPassword(generated[role]);
+      await repo.updateConfig({ [`${role}PasswordHash`]: hashPassword(generated[role]) });
     }
   }
-  for (const [t, sess] of Object.entries(db.sessions)) if (!sess.role) delete db.sessions[t];
+  await repo.deleteSessions({ withoutRole: true });
+  cfg = await repo.getConfig();
   if (generated.admin || generated.bar) {
     log('Neue Passwörter erzeugt. Bitte notieren, sie werden nur jetzt angezeigt (änderbar in der Administration):');
     if (generated.admin) log(`  Admin-Passwort: ${generated.admin}`);
     if (generated.bar) log(`  Bar-Passwort:   ${generated.bar}`);
   }
-  store.save();
+  // Ältere Daten: jede Veranstaltung bekommt einen eindeutigen Kurznamen für /e/<kurzname>/…
+  {
+    const evs = await repo.listEvents();
+    const seen = new Set();
+    for (const ev of evs) {
+      const slug = D.uniqueSlug(ev.slug || D.slugify(ev.name), seen);
+      seen.add(slug);
+      if (slug !== ev.slug) { ev.slug = slug; await repo.saveEvent(ev); }
+    }
+  }
+  const port_ = config.port;
 
   const sseClients = new Set();
   const rateBuckets = new Map();
@@ -172,29 +193,55 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     return out;
   }
 
-  function staffSession(req) {
-    const token = parseCookies(req)[SESSION_COOKIE];
+  function sessionToken(req) {
+    const c = parseCookies(req);
+    return c[SESSION_COOKIE_SECURE] || c[SESSION_COOKIE] || null;
+  }
+
+  // Wird einmal pro Anfrage ermittelt (siehe handle) und hängt an req.cb.
+  async function loadStaffSession(req) {
+    const token = sessionToken(req);
     if (!token) return null;
-    const s = db.sessions[token];
+    const s = await repo.getSession(token);
     if (!s) return null;
     if (Date.parse(s.expiresAt) < Date.now()) return null;
     return s;
   }
+  const staffSession = (req) => (req.cb ? req.cb.session : null);
+  const isPublicHost = (req) => !!(req.cb && req.cb.publicHost);
 
-  function requestHost(req) {
-    return String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
+  function fromTrustedProxy(req) {
+    return peerIsTrustedProxy(config.trustProxy, req.socket.remoteAddress);
   }
 
-  // Über die öffentliche HTTPS-Adresse sind nur Gästeseiten erreichbar.
-  function isPublicHost(req) {
-    const ev = store.activeEvent();
+  // Öffentlich ist eine Anfrage, wenn Host ODER X-Forwarded-Host ein öffentlicher Hostname ist.
+  // (Das Ausschließen von Bar/Admin darf ein Header nur verschärfen, nie lockern.)
+  async function detectPublicHost(req) {
+    const hosts = new Set(config.publicHosts);
+    const ev = await repo.getActiveEvent();
     const pub = ev && ev.settings.guestAccess.publicUrl;
-    const extra = (process.env.PUBLIC_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
-    const hosts = new Set(extra);
     if (pub) {
       try { hosts.add(new URL(pub).host.toLowerCase()); } catch { /* ignorieren */ }
     }
-    return hosts.has(requestHost(req));
+    const candidates = [req.headers.host, ...String(req.headers['x-forwarded-host'] || '').split(',')].map((h) => String(h || '').trim().toLowerCase()).filter(Boolean);
+    return candidates.some((h) => hosts.has(h));
+  }
+
+  // Kam die Anfrage per HTTPS? Hinter einem Proxy nur, wenn wir ihm vertrauen.
+  function isHttps(req) {
+    if (req.socket.encrypted) return true;
+    if (fromTrustedProxy(req)) {
+      const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+      if (proto === 'https') return true;
+      try { if (JSON.parse(String(req.headers['cf-visitor'] || '{}')).scheme === 'https') return true; } catch { /* egal */ }
+    }
+    return false;
+  }
+
+  function cookieIsSecure(req) {
+    if (config.cookieSecure === 'true') return true;
+    if (config.cookieSecure === 'false') return false;
+    return isHttps(req);
   }
 
   function hasRole(session, role) {
@@ -209,12 +256,20 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     return s;
   }
 
+  // IP des Gastes für Begrenzungen. Weitergeleitete Adressen zählen nur bei TRUST_PROXY und nur,
+  // wenn die Verbindung direkt vom vertrauenswürdigen Proxy kommt. Sonst wäre die Grenze per
+  // gefälschtem Header umgehbar.
   function clientIp(req) {
-    if (isPublicHost(req)) {
-      const fwd = req.headers['cf-connecting-ip'] || String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-      if (fwd) return fwd;
+    const peer = normalizeIp(req.socket.remoteAddress) || 'unbekannt';
+    if (!fromTrustedProxy(req)) return peer;
+    const cf = String(req.headers['cf-connecting-ip'] || '').trim();
+    if (cf) return normalizeIp(cf);
+    const chain = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => normalizeIp(x)).filter(Boolean);
+    // Von rechts: die erste Adresse, die nicht selbst ein vertrauenswürdiger Proxy ist.
+    for (let i = chain.length - 1; i >= 0; i--) {
+      if (!peerIsTrustedProxy(config.trustProxy, chain[i]) || config.trustProxy.any) return chain[i];
     }
-    return req.socket.remoteAddress || 'unbekannt';
+    return chain[0] || peer;
   }
 
   function rateLimit(key, max, windowMs) {
@@ -229,15 +284,33 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     return true;
   }
 
+  // Live-Updates: Ein Abonnent mit Veranstaltung bekommt nur deren Änderungen.
   function broadcast(topic, eventId) {
     const msg = `event: change\ndata: ${JSON.stringify({ topic, eventId, at: Date.now() })}\n\n`;
-    for (const c of sseClients) c.write(msg);
+    for (const c of sseClients) if (!c.cbEventId || !eventId || c.cbEventId === eventId) c.write(msg);
   }
 
-  function getEventOr404(id) {
-    const ev = store.getEvent(id);
+  async function getEventOr404(id) {
+    const ev = await repo.getEvent(id);
     if (!ev) throw new HttpError(404, 'Veranstaltung nicht gefunden');
     return ev;
+  }
+
+  // Welche Veranstaltung meint die Anfrage? ?event=<kurzname> (aus /e/<kurzname>/…), ?eventId=…,
+  // eventId im Body, sonst die aktive Veranstaltung.
+  async function resolveEvent({ query, body } = {}) {
+    const slug = query && query.get('event');
+    if (slug) return repo.getEventBySlug(slug);
+    const id = (query && query.get('eventId')) || (body && body.eventId);
+    if (id) return repo.getEvent(id);
+    return repo.getActiveEvent();
+  }
+  // Darf ein Gast diese Veranstaltung sehen? Aktive und geöffnete immer, Entwürfe nur das Team (Vorschau).
+  async function guestMayAccess(req, ev) {
+    if (!ev) return false;
+    if (ev.id === await repo.getActiveEventId()) return true;
+    if (ev.status === 'open') return true;
+    return !!staffSession(req) && !isPublicHost(req);
   }
 
   function touch(ev) {
@@ -270,10 +343,12 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     return { number: order.number, status: order.status, readyAt: order.readyAt, createdAt: order.createdAt, callName: showNames ? order.callName : undefined };
   }
 
-  function createOrder(ev, input, { channel, test, clientId, ip, member = null }) {
+  // Legt eine Bestellung an. Läuft immer innerhalb von repo.withLock (siehe handle), damit derselbe
+  // Idempotenzschlüssel auch bei gleichzeitigen Anfragen nur eine Bestellung ergibt.
+  async function createOrder(ev, input, { channel, test, clientId, ip, member = null }) {
     const key = String(input.idempotencyKey || '').slice(0, 100);
     if (!key) throw new HttpError(400, 'Es fehlt ein Bestellschlüssel.');
-    const existing = db.orders.find((o) => o.eventId === ev.id && o.idempotencyKey === key);
+    const existing = await repo.findOrderByKey(key, ev.id);
     if (existing) return { order: existing, replay: true };
 
     if (ev.status === 'closed') throw new HttpError(409, 'Die Veranstaltung ist beendet.', { code: 'closed' });
@@ -282,12 +357,12 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     if (!ev.settings.acceptingOrders && channel !== 'counter' && !(member && mem.allowWhenPaused)) {
       throw new HttpError(409, D.fillTemplate(ev.settings.texts.pauseMessage || D.DEFAULT_TEXTS.pauseMessage, {}), { code: 'paused' });
     }
-    if (member) {
+    const maxOpen = Number(ev.settings.mobileMaxActiveOrders) || 1;
+    if (member && member.id && channel === 'mobile') {
       // Auch Mitglieder bekommen nicht unbegrenzt viele offene Bestellungen, damit ein
       // weitergegebener Code die Theke nicht flutet.
-      const max = Number(ev.settings.mobileMaxActiveOrders) || 1;
-      const active = db.orders.filter((o) => o.eventId === ev.id && o.memberId === member.id && D.ACTIVE_ORDER_STATUSES.includes(o.status));
-      if (active.length >= max && channel === 'mobile') {
+      const active = await repo.listOrders({ eventId: ev.id, memberId: member.id, statuses: D.ACTIVE_ORDER_STATUSES });
+      if (active.length >= maxOpen) {
         throw new HttpError(409, `Du hast schon eine offene Bestellung (${active[0].number}). Hol sie zuerst ab, dann kannst du erneut bestellen.`, { code: 'limit', order: guestOrderView(active[0]) });
       }
     }
@@ -295,9 +370,8 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
       if (!ev.settings.mobileOrdering && !member) throw new HttpError(409, 'Die Handybestellung ist gerade nicht aktiv. Bitte bestell am iPad am Stand.', { code: 'mobile_off' });
       if (!rateLimit(`ip:${ip}`, 20, 10 * 60 * 1000)) throw new HttpError(429, 'Zu viele Bestellungen in kurzer Zeit. Bitte wende dich an die Theke.', { code: 'rate' });
       if (clientId) {
-        const max = Number(ev.settings.mobileMaxActiveOrders) || 1;
-        const active = db.orders.filter((o) => o.eventId === ev.id && o.clientId === clientId && D.ACTIVE_ORDER_STATUSES.includes(o.status));
-        if (active.length >= max) {
+        const active = await repo.listOrders({ eventId: ev.id, clientId, statuses: D.ACTIVE_ORDER_STATUSES });
+        if (active.length >= maxOpen) {
           throw new HttpError(409, `Du hast schon eine offene Bestellung (${active[0].number}). Hol sie zuerst ab, dann kannst du erneut bestellen.`, { code: 'limit', order: guestOrderView(active[0]) });
         }
       }
@@ -312,8 +386,7 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     if (member && member.id && !test) {
       const maxEvent = Number(mem.maxDrinksPerEvent) || 0;
       if (maxEvent > 0) {
-        const used = db.orders.filter((o) => o.eventId === ev.id && o.memberId === member.id && !o.test && o.status !== 'cancelled')
-          .reduce((n, o) => n + o.lines.reduce((m, l) => m + (l.quantity || 1), 0), 0);
+        const used = await memberDrinksUsed(ev.id, member.id);
         if (used + itemIds.length > maxEvent) {
           const left = Math.max(0, maxEvent - used);
           throw new HttpError(409, left ? `Als Mitglied kannst du bei dieser Veranstaltung noch ${left} Drink${left === 1 ? '' : 's'} bestellen.` : 'Dein Kontingent für diese Veranstaltung ist aufgebraucht. Du kannst gern ganz normal am iPad am Stand bestellen.', { code: 'member_quota', left });
@@ -338,8 +411,7 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     let callName = String(input.callName || '').replace(/\s+/g, ' ').trim().slice(0, 30);
     if (!callName && member) callName = D.firstName(member.name).slice(0, 30);
     const seqKey = test ? 'nextTestSeq' : member ? 'nextMemberSeq' : 'nextOrderSeq';
-    const seq = ev.counters[seqKey] || 1;
-    ev.counters[seqKey] = seq + 1;
+    const seq = await repo.nextSequence(ev.id, seqKey);
     const prefix = test ? (member ? `T${mem.numberPrefix}` : 'T') : member ? mem.numberPrefix : ev.settings.orderPrefix;
     const now = D.nowIso();
     const order = {
@@ -350,7 +422,8 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
       test: !!test,
       member: !!member,
       memberId: member ? member.id : null,
-      memberName: member ? member.name : null,
+      memberName: member ? member.name || null : null,
+      memberOrg: member ? member.organization || '' : '',
       priority: !!member,
       idempotencyKey: key,
       channel,
@@ -382,10 +455,21 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
         price: drink.price,
       })),
     };
-    if (!test) for (const drink of drinks) if (typeof drink.stock === 'number' && drink.stock > 0) drink.stock -= 1;
-    db.orders.push(order);
-    store.save();
+    if (!test && drinks.some((d) => typeof d.stock === 'number' && d.stock > 0)) {
+      const fresh = await repo.getEvent(ev.id);
+      for (const drink of drinks) {
+        const fd = fresh.drinks.find((d) => d.id === drink.id);
+        if (fd && typeof fd.stock === 'number' && fd.stock > 0) fd.stock -= 1;
+      }
+      await repo.saveEvent(fresh);
+    }
+    await repo.insertOrder(order);
     return { order, replay: false };
+  }
+
+  async function memberDrinksUsed(eventId, memberId) {
+    const orders = await repo.listOrders({ eventId, memberId, test: false });
+    return orders.filter((o) => o.status !== 'cancelled').reduce((n, o) => n + o.lines.reduce((m, l) => m + (l.quantity || 1), 0), 0);
   }
 
   const TRANSITIONS = {
@@ -398,7 +482,7 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
 
   function changeStatus(order, next, by, reason) {
     if (!D.ORDER_STATUSES.includes(next)) throw new HttpError(400, 'Unbekannter Status');
-    if (order.status === next) return order;
+    if (order.status === next) return false;
     if (!TRANSITIONS[order.status].includes(next)) throw new HttpError(409, `Statuswechsel von ${order.status} nach ${next} ist nicht möglich.`);
     const now = D.nowIso();
     if (next === 'in_progress') { order.startedAt = order.startedAt || now; order.claimedBy = by || order.claimedBy; }
@@ -409,8 +493,7 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     if (order.status === 'picked_up' && next === 'ready') order.pickedUpAt = null;
     order.history.push({ status: next, at: now, by: by || '' });
     order.status = next;
-    store.save();
-    return order;
+    return true;
   }
 
   // -------------------------------------------------------------------------
@@ -478,17 +561,16 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     if (blocked.length) {
       throw new HttpError(409, 'Mindestens eine entfernte Organisation wird noch verwendet. Bitte die Verweise zuerst umstellen.', { code: 'org_in_use', blocked });
     }
-    next.slug = D.slugify(next.name);
     return next;
   }
 
-  function adminEventView(ev) {
+  async function adminEventView(ev) {
     if (!ev.settings.members) ev.settings.members = { ...D.DEFAULT_MEMBERS };
-    const orders = store.ordersFor(ev.id);
+    const orders = await repo.listOrders({ eventId: ev.id });
     const issues = D.validateEvent(ev);
     return {
       ...ev,
-      isActive: db.activeEventId === ev.id,
+      isActive: (await repo.getActiveEventId()) === ev.id,
       orderCount: orders.filter((o) => !o.test).length,
       testOrderCount: orders.filter((o) => o.test).length,
       issues,
@@ -499,9 +581,9 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
   function networkInfo() {
     const addrs = [];
     for (const [name, list] of Object.entries(os.networkInterfaces())) {
-      for (const a of list || []) if (a.family === 'IPv4' && !a.internal) addrs.push({ interface: name, address: a.address, url: `http://${a.address}:${port}` });
+      for (const a of list || []) if (a.family === 'IPv4' && !a.internal) addrs.push({ interface: name, address: a.address, url: `http://${a.address}:${port_}` });
     }
-    return { port, addresses: addrs, hostname: os.hostname() };
+    return { port: port_, addresses: addrs, hostname: os.hostname() };
   }
 
   function qrSvg(text, { margin = 2 } = {}) {
@@ -524,110 +606,111 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
   // Routing
 
   const routes = [];
-  const route = (method, pattern, handler) => {
+  const route = (method, pattern, handler, { lock = true } = {}) => {
     const keys = [];
-    const re = new RegExp(`^${pattern.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; })}$`);
-    routes.push({ method, re, keys, handler });
+    const re = new RegExp(`^${pattern.replace(/\./g, '\\.').replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; })}$`);
+    routes.push({ method, re, keys, handler, lock });
   };
 
   // --- Sitzung
   route('POST', '/api/login', async (req, res) => {
     if (isPublicHost(req)) throw new HttpError(404, 'Nicht gefunden');
-    const ip = req.socket.remoteAddress;
-    if (!rateLimit(`login:${ip}`, 10, 5 * 60 * 1000)) throw new HttpError(429, 'Zu viele Versuche. Bitte kurz warten.');
+    if (!rateLimit(`login:${clientIp(req)}`, 10, 5 * 60 * 1000)) throw new HttpError(429, 'Zu viele Versuche. Bitte kurz warten.');
     const body = await readJson(req);
     const pw = String(body.password || '');
+    const cfg = await repo.getConfig();
     let role = null;
-    if (verifyPassword(pw, db.config.adminPasswordHash)) role = 'admin';
-    else if (verifyPassword(pw, db.config.barPasswordHash)) role = 'bar';
+    if (verifyPassword(pw, cfg.adminPasswordHash)) role = 'admin';
+    else if (verifyPassword(pw, cfg.barPasswordHash)) role = 'bar';
     if (!role) throw new HttpError(401, 'Das Passwort ist falsch.');
     if (body.need === 'admin' && role !== 'admin') throw new HttpError(403, 'Das ist das Bar-Passwort. Für die Administration bitte das Admin-Passwort eingeben.', { code: 'admin_required' });
     const token = crypto.randomBytes(24).toString('hex');
     const expiresAt = new Date(Date.now() + SESSION_DAYS * 864e5).toISOString();
-    db.sessions[token] = { role, createdAt: D.nowIso(), expiresAt, device: String(body.device || '').slice(0, 40) };
-    for (const [t, s] of Object.entries(db.sessions)) if (Date.parse(s.expiresAt) < Date.now()) delete db.sessions[t];
-    store.save();
-    send(res, 200, { ok: true, role }, { 'Set-Cookie': `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}` });
+    await repo.putSession(token, { role, createdAt: D.nowIso(), expiresAt, device: String(body.device || '').slice(0, 40) });
+    await repo.deleteSessions({ expired: true });
+    send(res, 200, { ok: true, role }, { 'Set-Cookie': sessionCookie(req, token, SESSION_DAYS * 86400) });
   });
   route('POST', '/api/logout', async (req, res) => {
-    const token = parseCookies(req)[SESSION_COOKIE];
-    if (token && db.sessions[token]) { delete db.sessions[token]; store.save(); }
-    send(res, 200, { ok: true }, { 'Set-Cookie': `${SESSION_COOKIE}=; Path=/; Max-Age=0` });
+    const token = sessionToken(req);
+    if (token) await repo.deleteSession(token);
+    send(res, 200, { ok: true }, { 'Set-Cookie': [sessionCookie(req, '', 0), `${SESSION_COOKIE}=; Path=/; Max-Age=0`] });
   });
   route('GET', '/api/session', async (req, res) => {
     const sess = isPublicHost(req) ? null : staffSession(req);
     send(res, 200, { staff: !!sess, role: sess ? sess.role : null, publicHost: isPublicHost(req) });
   });
 
+  // Cookie für die Team-Sitzung. Bei HTTPS mit __Host-Präfix und Secure.
+  function sessionCookie(req, value, maxAge) {
+    const secure = cookieIsSecure(req);
+    const name = secure ? SESSION_COOKIE_SECURE : SESSION_COOKIE;
+    return `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
+  }
+
   // --- Gäste
   route('GET', '/api/guest/event', async (req, res, { query }) => {
-    let ev = store.activeEvent();
-    let preview = false;
-    if (query.get('eventId')) {
-      ev = store.getEvent(query.get('eventId'));
-      if (ev && ev.id !== db.activeEventId) {
-        requireStaff(req);
-      }
-      preview = true;
-    }
+    const ev = await resolveEvent({ query });
     if (!ev) return send(res, 200, { event: null });
+    const isActive = ev.id === await repo.getActiveEventId();
+    if (!isActive && ev.status !== 'open') requireStaff(req); // Entwürfe nur als Vorschau fürs Team
     const view = D.publicEventView(ev);
-    view.preview = preview && ev.status === 'draft';
+    view.preview = !isActive && ev.status === 'draft';
+    if (query.get('eventId') && ev.status === 'draft') view.preview = true;
     send(res, 200, { event: view });
   });
+
+  async function memberForGuest(req, ev, code) {
+    if (!D.memberSettings(ev).enabled) throw new HttpError(409, 'Die Mitgliederbestellung ist bei dieser Veranstaltung nicht aktiv. Du kannst ganz normal bestellen.', { code: 'member_off' });
+    const member = D.findMemberByCode(await repo.listMembers(), code);
+    if (!member) throw new HttpError(403, 'Dein Mitgliedscode ist nicht (mehr) gültig. Du kannst ganz normal bestellen oder an der Theke fragen.', { code: 'member_invalid' });
+    if (!D.memberMayOrder(ev, member)) throw new HttpError(403, 'Für diese Veranstaltung liegt von dir keine Zusage vor. Du kannst ganz normal bestellen oder an der Theke fragen.', { code: 'member_not_confirmed' });
+    return member;
+  }
 
   route('POST', '/api/guest/orders', async (req, res) => {
     const body = await readJson(req);
     const channel = body.channel === 'mobile' ? 'mobile' : 'kiosk';
-    const ev = store.getEvent(body.eventId) || null;
+    const ev = body.eventId ? await repo.getEvent(body.eventId) : null;
     if (!ev) throw new HttpError(404, 'Veranstaltung nicht gefunden.');
-    if (ev.id !== db.activeEventId && !staffSession(req)) throw new HttpError(409, 'Diese Veranstaltung ist gerade nicht aktiv.', { code: 'not_active' });
+    if (!await guestMayAccess(req, ev)) throw new HttpError(409, 'Diese Veranstaltung ist gerade nicht aktiv.', { code: 'not_active' });
     const test = ev.status === 'draft' && !!staffSession(req) && !isPublicHost(req);
     let member = null;
     if (body.memberCode) {
-      if (!D.memberSettings(ev).enabled) throw new HttpError(409, 'Die Mitgliederbestellung ist bei dieser Veranstaltung nicht aktiv. Du kannst ganz normal bestellen.', { code: 'member_off' });
       if (!rateLimit(`member:${clientIp(req)}`, 30, 10 * 60 * 1000)) throw new HttpError(429, 'Zu viele Versuche. Bitte kurz warten.');
-      member = D.findMemberByCode(db.members, body.memberCode);
-      if (!member) throw new HttpError(403, 'Dein Mitgliedscode ist nicht (mehr) gültig. Du kannst ganz normal bestellen oder an der Theke fragen.', { code: 'member_invalid' });
-      if (!D.memberMayOrder(ev, member)) throw new HttpError(403, 'Für diese Veranstaltung liegt von dir keine Zusage vor. Du kannst ganz normal bestellen oder an der Theke fragen.', { code: 'member_not_confirmed' });
+      member = await memberForGuest(req, ev, body.memberCode);
     }
-    const { order, replay } = createOrder(ev, body, { channel, test, member, clientId: String(body.clientId || '').slice(0, 64) || null, ip: clientIp(req) });
+    const { order, replay } = await createOrder(ev, body, { channel, test, member, clientId: String(body.clientId || '').slice(0, 64) || null, ip: clientIp(req) });
     if (!replay) broadcast('orders', ev.id);
     send(res, replay ? 200 : 201, { order: guestOrderView(order), replay });
   });
 
   // Mitgliedscode prüfen (ohne Bestellung). Begrenzte Versuche gegen Ausprobieren.
-  route('POST', '/api/guest/member-check', async (req, res) => {
+  route('POST', '/api/guest/member-check', async (req, res, { query }) => {
     const body = await readJson(req);
-    const ev = store.getEvent(body.eventId) || store.activeEvent();
-    if (!ev) throw new HttpError(404, 'Veranstaltung nicht gefunden.');
+    const ev = await resolveEvent({ query, body });
+    if (!ev || !await guestMayAccess(req, ev)) throw new HttpError(404, 'Veranstaltung nicht gefunden.');
     if (!rateLimit(`member:${clientIp(req)}`, 15, 10 * 60 * 1000)) throw new HttpError(429, 'Zu viele Versuche. Bitte kurz warten.');
-    if (!D.memberSettings(ev).enabled) throw new HttpError(409, 'Die Mitgliederbestellung ist bei dieser Veranstaltung nicht aktiv. Du kannst ganz normal bestellen.', { code: 'member_off' });
-    const member = D.findMemberByCode(db.members, body.code);
-    if (!member) throw new HttpError(403, 'Dieser Mitgliedscode ist nicht (mehr) gültig.', { code: 'member_invalid' });
-    if (!D.memberMayOrder(ev, member)) throw new HttpError(403, 'Für diese Veranstaltung liegt von dir keine Zusage vor. Du kannst ganz normal bestellen.', { code: 'member_not_confirmed' });
+    const member = await memberForGuest(req, ev, body.code);
     member.lastSeenAt = D.nowIso();
-    store.save();
+    await repo.updateMember(member);
     const ms = D.memberSettings(ev);
     const maxEvent = Number(ms.maxDrinksPerEvent) || 0;
-    const used = db.orders.filter((o) => o.eventId === ev.id && o.memberId === member.id && !o.test && o.status !== 'cancelled').reduce((n, o) => n + o.lines.reduce((m, l) => m + (l.quantity || 1), 0), 0);
-    send(res, 200, { ok: true, member: { firstName: D.firstName(member.name), drinksPerOrder: Math.max(1, Math.min(4, Number(ms.drinksPerOrder) || 1)), left: maxEvent > 0 ? Math.max(0, maxEvent - used) : null } });
+    const used = maxEvent > 0 ? await memberDrinksUsed(ev.id, member.id) : 0;
+    send(res, 200, { ok: true, member: { firstName: D.firstName(member.name), organization: member.organization || '', drinksPerOrder: Math.max(1, Math.min(4, Number(ms.drinksPerOrder) || 1)), left: maxEvent > 0 ? Math.max(0, maxEvent - used) : null } });
   });
 
   route('GET', '/api/guest/orders/by-key/:key', async (req, res, { params, query }) => {
-    const order = db.orders.find((o) => o.idempotencyKey === params.key && (!query.get('eventId') || o.eventId === query.get('eventId')));
+    const order = await repo.findOrderByKey(params.key, query.get('eventId') || undefined);
     if (!order) return send(res, 404, { error: 'Keine Bestellung zu diesem Schlüssel.', code: 'not_found' });
     send(res, 200, { order: guestOrderView(order) });
   });
 
   // Spendenlink vom Gästehandy: zählen und weiterleiten (Zahlung passiert nur beim Anbieter).
   route('GET', '/go/spende/:optionId', async (req, res, { params }) => {
-    for (const ev of db.events) {
+    for (const ev of await repo.listEvents()) {
       const opt = D.publicDonation(ev).options.find((o) => o.id === params.optionId && o.url);
       if (opt) {
-        db.donationClicks[ev.id] = db.donationClicks[ev.id] || {};
-        db.donationClicks[ev.id][opt.id] = (db.donationClicks[ev.id][opt.id] || 0) + 1;
-        store.save();
+        await repo.countClick('donation', ev.id, opt.id);
         res.writeHead(302, { Location: opt.url, 'Cache-Control': 'no-store' });
         return res.end();
       }
@@ -636,12 +719,10 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
   });
 
   route('GET', '/go/:offerId', async (req, res, { params }) => {
-    for (const ev of db.events) {
+    for (const ev of await repo.listEvents()) {
       const offer = ev.offers.find((o) => o.id === params.offerId);
       if (offer && D.isHttpUrl(offer.url)) {
-        db.offerClicks[ev.id] = db.offerClicks[ev.id] || {};
-        db.offerClicks[ev.id][offer.id] = (db.offerClicks[ev.id][offer.id] || 0) + 1;
-        store.save();
+        await repo.countClick('offer', ev.id, offer.id);
         res.writeHead(302, { Location: offer.url, 'Cache-Control': 'no-store' });
         return res.end();
       }
@@ -658,46 +739,50 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
 
   // --- Monitor (öffentlich, nur Nummern und Status)
   route('GET', '/api/monitor', async (req, res, { query }) => {
-    let ev = store.activeEvent();
-    if (query.get('eventId') && query.get('eventId') !== db.activeEventId) {
-      requireStaff(req);
-      ev = getEventOr404(query.get('eventId'));
-    }
+    const ev = await resolveEvent({ query });
     if (!ev) return send(res, 200, { event: null, orders: [] });
+    if (ev.id !== await repo.getActiveEventId() && ev.status !== 'open') requireStaff(req);
     const includeTest = ev.status === 'draft';
     const since = Date.now() - 3 * 60 * 1000;
-    const orders = store.ordersFor(ev.id)
+    const orders = (await repo.listOrders({ eventId: ev.id }))
       .filter((o) => (includeTest || !o.test) && (D.ACTIVE_ORDER_STATUSES.includes(o.status) || (o.status === 'picked_up' && Date.parse(o.pickedUpAt) > since)))
       .map((o) => monitorView(o, ev.settings.monitorShowNames));
     send(res, 200, {
-      event: { id: ev.id, name: ev.name, status: ev.status, acceptingOrders: ev.settings.acceptingOrders, hostLabel: ev.settings.hostLabel, pauseMessage: ev.settings.texts.pauseMessage, readyMinutes: ev.settings.monitorReadyMinutes, monitor: D.monitorSettings(ev), donation: D.monitorDonation(ev), organizations: ev.organizations.map((o) => ({ name: o.name, logoUrl: o.logoUrl })) },
+      event: { id: ev.id, slug: ev.slug, name: ev.name, status: ev.status, acceptingOrders: ev.settings.acceptingOrders, hostLabel: ev.settings.hostLabel, pauseMessage: ev.settings.texts.pauseMessage, readyMinutes: ev.settings.monitorReadyMinutes, monitor: D.monitorSettings(ev), donation: D.monitorDonation(ev), organizations: ev.organizations.map((o) => ({ name: o.name, logoUrl: o.logoUrl })) },
       orders,
       serverTime: D.nowIso(),
     });
   });
 
-  // --- Live-Updates
-  route('GET', '/api/stream', async (req, res) => {
+  // --- Live-Updates (?event=<kurzname> bzw. ?eventId=… : nur Änderungen dieser Veranstaltung)
+  route('GET', '/api/stream', async (req, res, { query }) => {
+    let scope = null;
+    if (query.get('event') || query.get('eventId')) {
+      const ev = await resolveEvent({ query });
+      if (ev) scope = ev.id;
+    }
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.write(`retry: 2000\nevent: hello\ndata: ${JSON.stringify({ at: Date.now() })}\n\n`);
+    res.cbEventId = scope;
     sseClients.add(res);
     req.on('close', () => sseClients.delete(res));
   });
 
   route('GET', '/api/health', async (req, res) => {
-    send(res, 200, { ok: true, time: D.nowIso() });
+    send(res, 200, { ok: true, time: D.nowIso(), storage: repo.kind });
   });
 
   // --- Bar / Ausgabe
   route('GET', '/api/bar/state', async (req, res, { query }) => {
     requireStaff(req);
-    const ev = query.get('eventId') ? store.getEvent(query.get('eventId')) : store.activeEvent();
+    const ev = await resolveEvent({ query });
     if (!ev) return send(res, 200, { event: null, orders: [] });
     const since = Date.now() - 6 * 3600 * 1000;
-    const orders = store.ordersFor(ev.id).filter((o) => D.ACTIVE_ORDER_STATUSES.includes(o.status) || Date.parse(o.pickedUpAt || o.cancelledAt || o.createdAt) > since);
+    const orders = (await repo.listOrders({ eventId: ev.id })).filter((o) => D.ACTIVE_ORDER_STATUSES.includes(o.status) || Date.parse(o.pickedUpAt || o.cancelledAt || o.createdAt) > since);
     send(res, 200, {
       event: {
         id: ev.id,
+        slug: ev.slug,
         name: ev.name,
         status: ev.status,
         acceptingOrders: ev.settings.acceptingOrders,
@@ -714,33 +799,33 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
   route('POST', '/api/bar/orders/:id/status', async (req, res, { params }) => {
     requireStaff(req);
     const body = await readJson(req);
-    const order = db.orders.find((o) => o.id === params.id);
+    const order = await repo.getOrder(params.id);
     if (!order) throw new HttpError(404, 'Bestellung nicht gefunden');
     if (body.expectedStatus && body.expectedStatus !== order.status) {
       throw new HttpError(409, `Die Bestellung ${order.number} wurde inzwischen an einem anderen Gerät geändert.`, { code: 'stale', order });
     }
-    changeStatus(order, body.status, String(body.station || '').slice(0, 30), body.reason);
+    if (changeStatus(order, body.status, String(body.station || '').slice(0, 30), body.reason)) await repo.updateOrder(order);
     broadcast('orders', order.eventId);
     send(res, 200, { order });
   });
 
-  route('POST', '/api/bar/orders', async (req, res) => {
+  route('POST', '/api/bar/orders', async (req, res, { query }) => {
     requireStaff(req);
     const body = await readJson(req);
-    const ev = store.getEvent(body.eventId) || store.activeEvent();
+    const ev = await resolveEvent({ query, body });
     if (!ev) throw new HttpError(404, 'Keine aktive Veranstaltung');
     const test = ev.status === 'draft';
     let member = null;
     if (body.member) {
       if (body.memberCode) {
-        member = D.findMemberByCode(db.members, body.memberCode);
+        member = D.findMemberByCode(await repo.listMembers(), body.memberCode);
         if (!member) throw new HttpError(403, 'Unbekannter oder gesperrter Mitgliedscode.', { code: 'member_invalid' });
         if (!D.memberMayOrder(ev, member)) throw new HttpError(403, `Für ${member.name} ist keine Zusage zu dieser Veranstaltung eingetragen.`, { code: 'member_not_confirmed' });
       } else {
         member = { id: null, name: '' }; // an der Theke als Mitglied erkannt, ohne Code
       }
     }
-    const { order, replay } = createOrder(ev, body, { channel: 'counter', test, member, clientId: null, ip: clientIp(req) });
+    const { order, replay } = await createOrder(ev, body, { channel: 'counter', test, member, clientId: null, ip: clientIp(req) });
     if (!replay) broadcast('orders', ev.id);
     send(res, replay ? 200 : 201, { order });
   });
@@ -748,7 +833,7 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
   route('PATCH', '/api/bar/drinks/:id', async (req, res, { params }) => {
     requireStaff(req);
     const body = await readJson(req);
-    const ev = db.events.find((e) => e.drinks.some((d) => d.id === params.id));
+    const ev = (await repo.listEvents()).find((e) => e.drinks.some((d) => d.id === params.id));
     if (!ev) throw new HttpError(404, 'Drink nicht gefunden');
     const drink = ev.drinks.find((d) => d.id === params.id);
     if ('soldOut' in body) drink.soldOut = !!body.soldOut;
@@ -758,31 +843,38 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
       if (drink.stock > 0 && drink.soldOut && body.soldOut === undefined) drink.soldOut = false;
     }
     touch(ev);
-    store.save();
+    await repo.saveEvent(ev);
     broadcast('event', ev.id);
     send(res, 200, { drink });
   });
 
-  route('POST', '/api/bar/accepting', async (req, res) => {
+  route('POST', '/api/bar/accepting', async (req, res, { query }) => {
     requireStaff(req);
     const body = await readJson(req);
-    const ev = store.getEvent(body.eventId) || store.activeEvent();
+    const ev = await resolveEvent({ query, body });
     if (!ev) throw new HttpError(404, 'Keine aktive Veranstaltung');
     ev.settings.acceptingOrders = !!body.acceptingOrders;
     if (typeof body.mobileOrdering === 'boolean') ev.settings.mobileOrdering = body.mobileOrdering;
     touch(ev);
-    store.save();
+    await repo.saveEvent(ev);
     broadcast('event', ev.id);
     send(res, 200, { acceptingOrders: ev.settings.acceptingOrders, mobileOrdering: ev.settings.mobileOrdering });
   });
 
   // --- Administration
+  async function takenSlugs(exceptId) {
+    return new Set((await repo.listEvents()).filter((e) => e.id !== exceptId).map((e) => e.slug));
+  }
+
   route('GET', '/api/admin/events', async (req, res) => {
     requireStaff(req, 'admin');
-    send(res, 200, {
-      activeEventId: db.activeEventId,
-      events: db.events.map((e) => ({ id: e.id, name: e.name, status: e.status, createdAt: e.createdAt, updatedAt: e.updatedAt, openedAt: e.openedAt, closedAt: e.closedAt, isActive: e.id === db.activeEventId, orderCount: store.ordersFor(e.id).filter((o) => !o.test).length, duplicatedFrom: e.duplicatedFrom })),
-    });
+    const activeEventId = await repo.getActiveEventId();
+    const events = [];
+    for (const e of await repo.listEvents()) {
+      const orderCount = (await repo.listOrders({ eventId: e.id, test: false })).length;
+      events.push({ id: e.id, slug: e.slug, name: e.name, status: e.status, createdAt: e.createdAt, updatedAt: e.updatedAt, openedAt: e.openedAt, closedAt: e.closedAt, isActive: e.id === activeEventId, orderCount, duplicatedFrom: e.duplicatedFrom });
+    }
+    send(res, 200, { activeEventId, events });
   });
 
   route('POST', '/api/admin/events', async (req, res) => {
@@ -790,10 +882,10 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     const body = await readJson(req);
     const ev = D.emptyEvent(String(body.name || '').trim() || 'Neue Veranstaltung');
     ev.rev = 1;
-    db.events.push(ev);
-    if (!db.activeEventId) db.activeEventId = ev.id;
-    store.save();
-    send(res, 201, { event: adminEventView(ev) });
+    ev.slug = D.uniqueSlug(ev.name, await takenSlugs());
+    await repo.insertEvent(ev);
+    if (!await repo.getActiveEventId()) await repo.setActiveEventId(ev.id);
+    send(res, 201, { event: await adminEventView(ev) });
   });
 
   route('POST', '/api/admin/events/import', async (req, res) => {
@@ -802,55 +894,54 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     if (!body || !body.event || !Array.isArray(body.event.drinks)) throw new HttpError(400, 'Keine gültige Exportdatei.');
     const ev = D.duplicateEvent({ ...D.emptyEvent(), ...body.event, settings: { ...D.emptyEvent().settings, ...body.event.settings } }, body.name || `${body.event.name} (Import)`);
     ev.rev = 1;
-    db.events.push(ev);
-    store.save();
-    send(res, 201, { event: adminEventView(ev) });
+    ev.slug = D.uniqueSlug(ev.name, await takenSlugs());
+    await repo.insertEvent(ev);
+    send(res, 201, { event: await adminEventView(ev) });
   });
 
   route('GET', '/api/admin/events/:id', async (req, res, { params }) => {
     requireStaff(req, 'admin');
-    send(res, 200, { event: adminEventView(getEventOr404(params.id)) });
+    send(res, 200, { event: await adminEventView(await getEventOr404(params.id)) });
   });
 
   route('PUT', '/api/admin/events/:id', async (req, res, { params }) => {
     requireStaff(req, 'admin');
-    const ev = getEventOr404(params.id);
+    const ev = await getEventOr404(params.id);
     const body = await readJson(req);
     if (body.rev != null && body.rev !== ev.rev) {
       throw new HttpError(409, 'Die Veranstaltung wurde inzwischen an einem anderen Gerät geändert. Bitte neu laden.', { code: 'rev_conflict' });
     }
     const next = sanitizeEventInput(ev, body);
+    // Kurzname für /e/<kurzname>/…: frei wählbar, sonst aus dem Namen; immer eindeutig.
+    const wanted = body.slug !== undefined ? String(body.slug || '').trim() : (ev.slug || '');
+    next.slug = D.uniqueSlug(wanted || next.name, await takenSlugs(ev.id));
     if (ev.status === 'open') {
       const blocking = D.blockingIssues(D.validateEvent(next));
       if (blocking.length) throw new HttpError(422, 'Die Veranstaltung ist geöffnet. Diese Änderung würde sie ungültig machen und wurde nicht gespeichert.', { code: 'invalid', issues: blocking });
     }
     Object.assign(ev, next);
     touch(ev);
-    store.save();
+    await repo.saveEvent(ev);
     broadcast('event', ev.id);
-    send(res, 200, { event: adminEventView(ev) });
+    send(res, 200, { event: await adminEventView(ev) });
   });
 
   route('DELETE', '/api/admin/events/:id', async (req, res, { params }) => {
     requireStaff(req, 'admin');
-    const ev = getEventOr404(params.id);
+    const ev = await getEventOr404(params.id);
     if (ev.status === 'open') throw new HttpError(409, 'Eine geöffnete Veranstaltung kann nicht gelöscht werden. Bitte zuerst beenden.');
-    db.events = db.events.filter((e) => e.id !== ev.id);
-    db.orders = db.orders.filter((o) => o.eventId !== ev.id);
-    store.data = db;
-    if (db.activeEventId === ev.id) db.activeEventId = null;
-    store.save();
+    await repo.deleteEvent(ev.id);
     send(res, 200, { ok: true });
   });
 
   route('GET', '/api/admin/events/:id/validate', async (req, res, { params }) => {
     requireStaff(req, 'admin');
-    send(res, 200, { issues: D.validateEvent(getEventOr404(params.id)) });
+    send(res, 200, { issues: D.validateEvent(await getEventOr404(params.id)) });
   });
 
   route('POST', '/api/admin/events/:id/sponsor-preview', async (req, res, { params }) => {
     requireStaff(req, 'admin');
-    const ev = getEventOr404(params.id);
+    const ev = await getEventOr404(params.id);
     const body = await readJson(req);
     const base = body.draft ? { ...ev, ...body.draft } : ev;
     send(res, 200, D.previewSponsorRule(base, body.rule || {}));
@@ -858,12 +949,12 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
 
   route('GET', '/api/admin/events/:id/orgs/:orgId/references', async (req, res, { params }) => {
     requireStaff(req, 'admin');
-    send(res, 200, { references: D.organizationReferences(getEventOr404(params.id), params.orgId) });
+    send(res, 200, { references: D.organizationReferences(await getEventOr404(params.id), params.orgId) });
   });
 
   route('POST', '/api/admin/events/:id/orgs/:orgId/reassign', async (req, res, { params }) => {
     requireStaff(req, 'admin');
-    const ev = getEventOr404(params.id);
+    const ev = await getEventOr404(params.id);
     const body = await readJson(req);
     const replacement = body.replacementId || null;
     if (replacement && !ev.organizations.some((o) => o.id === replacement)) throw new HttpError(400, 'Die Ersatzorganisation gehört nicht zur Veranstaltung.');
@@ -874,116 +965,117 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     }
     Object.assign(ev, next);
     touch(ev);
-    store.save();
+    await repo.saveEvent(ev);
     broadcast('event', ev.id);
-    send(res, 200, { event: adminEventView(ev) });
+    send(res, 200, { event: await adminEventView(ev) });
   });
 
   route('POST', '/api/admin/events/:id/activate', async (req, res, { params }) => {
     requireStaff(req, 'admin');
-    const ev = getEventOr404(params.id);
-    db.activeEventId = ev.id;
-    store.save();
-    broadcast('event', ev.id);
-    send(res, 200, { event: adminEventView(ev) });
+    const ev = await getEventOr404(params.id);
+    await repo.setActiveEventId(ev.id);
+    broadcast('event', null);
+    send(res, 200, { event: await adminEventView(ev) });
   });
 
   route('POST', '/api/admin/events/:id/open', async (req, res, { params }) => {
     requireStaff(req, 'admin');
-    const ev = getEventOr404(params.id);
+    const ev = await getEventOr404(params.id);
     const issues = D.validateEvent(ev);
     const blocking = D.blockingIssues(issues);
     if (blocking.length) throw new HttpError(422, 'Die Veranstaltung kann noch nicht geöffnet werden.', { code: 'invalid', issues: blocking });
     const body = await readJson(req);
-    if (body.deleteTestOrders !== false) db.orders = db.orders.filter((o) => !(o.eventId === ev.id && o.test));
-    store.data = db;
+    if (body.deleteTestOrders !== false) await repo.deleteOrders({ eventId: ev.id, test: true });
     ev.status = 'open';
     ev.openedAt = ev.openedAt || D.nowIso();
     ev.closedAt = null;
     ev.settings.acceptingOrders = true;
-    db.activeEventId = ev.id;
     touch(ev);
-    store.save();
-    broadcast('event', ev.id);
+    await repo.saveEvent(ev);
+    await repo.setActiveEventId(ev.id);
+    broadcast('event', null);
     broadcast('orders', ev.id);
-    send(res, 200, { event: adminEventView(ev), warnings: issues.filter((i) => i.severity === 'warning') });
+    send(res, 200, { event: await adminEventView(ev), warnings: issues.filter((i) => i.severity === 'warning') });
   });
 
   route('POST', '/api/admin/events/:id/close', async (req, res, { params }) => {
     requireStaff(req, 'admin');
-    const ev = getEventOr404(params.id);
+    const ev = await getEventOr404(params.id);
     ev.status = 'closed';
     ev.closedAt = D.nowIso();
     touch(ev);
-    store.save();
+    await repo.saveEvent(ev);
     broadcast('event', ev.id);
-    send(res, 200, { event: adminEventView(ev) });
+    send(res, 200, { event: await adminEventView(ev) });
   });
 
   route('POST', '/api/admin/events/:id/reopen-draft', async (req, res, { params }) => {
     requireStaff(req, 'admin');
-    const ev = getEventOr404(params.id);
+    const ev = await getEventOr404(params.id);
     if (ev.status === 'open') throw new HttpError(409, 'Bitte die Veranstaltung zuerst beenden.');
     ev.status = 'draft';
     touch(ev);
-    store.save();
+    await repo.saveEvent(ev);
     broadcast('event', ev.id);
-    send(res, 200, { event: adminEventView(ev) });
+    send(res, 200, { event: await adminEventView(ev) });
   });
 
   route('POST', '/api/admin/events/:id/duplicate', async (req, res, { params }) => {
     requireStaff(req, 'admin');
-    const ev = getEventOr404(params.id);
+    const ev = await getEventOr404(params.id);
     const body = await readJson(req);
     const copy = D.duplicateEvent(ev, String(body.name || '').trim() || undefined);
     copy.rev = 1;
-    db.events.push(copy);
-    store.save();
-    send(res, 201, { event: adminEventView(copy) });
+    copy.slug = D.uniqueSlug(copy.name, await takenSlugs());
+    await repo.insertEvent(copy);
+    send(res, 201, { event: await adminEventView(copy) });
   });
 
   route('DELETE', '/api/admin/events/:id/test-orders', async (req, res, { params }) => {
     requireStaff(req, 'admin');
-    const ev = getEventOr404(params.id);
-    const before = db.orders.length;
-    db.orders = db.orders.filter((o) => !(o.eventId === ev.id && o.test));
-    store.data = db;
-    ev.counters.nextTestSeq = 1;
-    store.save();
+    const ev = await getEventOr404(params.id);
+    const deleted = await repo.deleteOrders({ eventId: ev.id, test: true });
+    await repo.resetSequence(ev.id, 'nextTestSeq');
     broadcast('orders', ev.id);
-    send(res, 200, { deleted: before - db.orders.length });
+    send(res, 200, { deleted });
   });
 
   route('GET', '/api/admin/events/:id/stats', async (req, res, { params }) => {
     requireStaff(req, 'admin');
-    const ev = getEventOr404(params.id);
-    send(res, 200, { stats: D.computeStats(ev, store.ordersFor(ev.id), db.offerClicks[ev.id], db.donationClicks[ev.id]) });
+    const ev = await getEventOr404(params.id);
+    send(res, 200, { stats: D.computeStats(ev, await repo.listOrders({ eventId: ev.id }), await repo.getClicks('offer', ev.id), await repo.getClicks('donation', ev.id)) });
   });
 
   route('GET', '/api/admin/events/:id/export.json', async (req, res, { params }) => {
     requireStaff(req, 'admin');
-    const ev = getEventOr404(params.id);
+    const ev = await getEventOr404(params.id);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="veranstaltung-${ev.slug}.json"` });
     res.end(JSON.stringify({ exportedAt: D.nowIso(), event: ev }, null, 2));
   });
 
   route('GET', '/api/admin/events/:id/orders.csv', async (req, res, { params }) => {
     requireStaff(req, 'admin');
-    const ev = getEventOr404(params.id);
-    const header = ['Nummer', 'Status', 'Test', 'Mitglied', 'Kanal', 'Rufname', 'Drink', 'Sponsoren', 'Sponsortext', 'Bestellt', 'Abholbereit', 'Ausgegeben', 'Storniert', 'Stornogrund'];
-    const rows = store.ordersFor(ev.id).map((o) => [o.number, o.status, o.test ? 'ja' : 'nein', o.member ? 'ja' : 'nein', o.channel, o.callName, o.lines.map((l) => l.name).join(' + '), o.lines.map((l) => l.sponsors.map((s) => s.name).join(' & ')).join(' | '), o.lines.map((l) => l.sponsorText).join(' | '), o.createdAt, o.readyAt, o.pickedUpAt, o.cancelledAt, o.cancelReason]);
+    const ev = await getEventOr404(params.id);
+    const header = ['Nummer', 'Status', 'Test', 'Mitglied', 'Organisation des Mitglieds', 'Kanal', 'Rufname', 'Drink', 'Sponsoren', 'Sponsortext', 'Bestellt', 'Abholbereit', 'Ausgegeben', 'Storniert', 'Stornogrund'];
+    const rows = (await repo.listOrders({ eventId: ev.id })).map((o) => [o.number, o.status, o.test ? 'ja' : 'nein', o.member ? 'ja' : 'nein', o.memberOrg || '', o.channel, o.callName, o.lines.map((l) => l.name).join(' + '), o.lines.map((l) => l.sponsors.map((s) => s.name).join(' & ')).join(' | '), o.lines.map((l) => l.sponsorText).join(' | '), o.createdAt, o.readyAt, o.pickedUpAt, o.cancelledAt, o.cancelReason]);
     const csv = '﻿' + [header, ...rows].map((r) => r.map(csvEscape).join(';')).join('\r\n');
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="bestellungen-${ev.slug}.csv"` });
     res.end(csv);
   });
 
   // -------------------------------------------------------------------------
-  // Mitglieder (veranstaltungsübergreifend, persönliche Codes)
+  // Mitglieder (veranstaltungsübergreifend, persönliche Codes).
+  // Jedes Mitglied gehört zu einer Organisation (Freitext, z. B. „netzbegrünung e.V.“).
+  // Schlüssel für den Abgleich mit der Mitgliederverwaltung: Organisation + Mitgliedsnummer.
 
-  function memberView(m, eventId) {
-    const orders = db.orders.filter((o) => o.memberId === m.id && !o.test && o.status !== 'cancelled');
+  function memberView(m, eventId, orders) {
+    const mine = orders.filter((o) => o.memberId === m.id && !o.test && o.status !== 'cancelled');
     const rsvp = (m.rsvp && eventId && m.rsvp[eventId]) || '';
-    return { ...m, rsvp: undefined, eventRsvp: rsvp, orderCount: orders.length, drinkCount: orders.reduce((n, o) => n + o.lines.length, 0), lastOrderAt: orders.length ? orders[orders.length - 1].createdAt : null };
+    return { ...m, rsvp: undefined, eventRsvp: rsvp, orderCount: mine.length, drinkCount: mine.reduce((n, o) => n + o.lines.length, 0), lastOrderAt: mine.length ? mine[mine.length - 1].createdAt : null };
+  }
+  async function memberViews(list, eventId) {
+    const orders = await repo.listOrders({ test: false });
+    return list.map((m) => memberView(m, eventId, orders));
   }
   const RSVP_LABEL = { confirmed: 'zugesagt', declined: 'abgesagt', invited: 'eingeladen' };
   function parseRsvp(v) {
@@ -1001,43 +1093,48 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     if (/^(nein|n|no|0|gesperrt|inaktiv|false|falsch)$/.test(s)) return false;
     return def;
   }
-  function uniqueMemberCode() {
+  const cleanOrg = (v) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const sameOrg = (a, b) => cleanOrg(a).toLowerCase() === cleanOrg(b).toLowerCase();
+  function newMemberCode(used) {
     for (;;) {
       const c = D.generateMemberCode();
-      if (!db.members.some((m) => D.normalizeMemberCode(m.code) === D.normalizeMemberCode(c))) return c;
+      if (!used.has(D.normalizeMemberCode(c))) { used.add(D.normalizeMemberCode(c)); return c; }
     }
   }
-  function getMemberOr404(id) {
-    const m = db.members.find((x) => x.id === id);
+  async function getMemberOr404(id) {
+    const m = await repo.getMember(id);
     if (!m) throw new HttpError(404, 'Mitglied nicht gefunden.');
     return m;
   }
 
   route('GET', '/api/admin/members', async (req, res, { query }) => {
     requireStaff(req, 'admin');
-    const eventId = query.get('eventId') || db.activeEventId;
-    send(res, 200, { members: db.members.map((m) => memberView(m, eventId)), eventId });
+    const eventId = query.get('eventId') || await repo.getActiveEventId();
+    const members = await repo.listMembers();
+    const organizations = [...new Set(members.map((m) => cleanOrg(m.organization)).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
+    send(res, 200, { members: await memberViews(members, eventId), eventId, organizations });
   });
 
   // Zusage zu einer Veranstaltung setzen: { eventId, rsvp: 'confirmed'|'declined'|'invited'|'' }
   route('POST', '/api/admin/members/:id/rsvp', async (req, res, { params }) => {
     requireStaff(req, 'admin');
-    const m = getMemberOr404(params.id);
+    const m = await getMemberOr404(params.id);
     const body = await readJson(req);
-    const ev = getEventOr404(body.eventId);
+    const ev = await getEventOr404(body.eventId);
     m.rsvp = m.rsvp || {};
     if (body.rsvp && RSVP_LABEL[body.rsvp]) m.rsvp[ev.id] = body.rsvp; else delete m.rsvp[ev.id];
-    store.save();
-    send(res, 200, { member: memberView(m, ev.id) });
+    await repo.updateMember(m);
+    send(res, 200, { member: (await memberViews([m], ev.id))[0] });
   });
 
-  // CSV-Import. Spalten (Kopfzeile, Reihenfolge egal, ; oder ,): Name, Mitgliedsnummer, Notiz, Code, Aktiv, Zusage.
-  // Abgleich: zuerst über den Code, dann über die Mitgliedsnummer, sonst wird das Mitglied neu angelegt.
-  // dryRun: true zeigt nur, was passieren würde.
+  // CSV-Import. Spalten (Kopfzeile, Reihenfolge egal, ; oder ,): Name (oder Vorname + Nachname),
+  // Organisation, Mitgliedsnummer, Notiz, Code, Aktiv, Zusage. body.organization gilt für Zeilen ohne
+  // eigene Organisation. Abgleich: Code, dann Organisation + Mitgliedsnummer, dann eindeutiger Name
+  // innerhalb der Organisation; sonst neu. dryRun: true zeigt nur, was passieren würde.
   route('POST', '/api/admin/members/import', async (req, res) => {
     requireStaff(req, 'admin');
     const body = await readJson(req, 5 * 1024 * 1024);
-    const ev = body.eventId ? getEventOr404(body.eventId) : null;
+    const ev = body.eventId ? await getEventOr404(body.eventId) : null;
     const rows = D.parseCsv(String(body.csv || ''));
     if (rows.length < 2) throw new HttpError(400, 'Die Datei enthält keine Mitglieder (erste Zeile muss die Spaltenüberschriften enthalten).');
     const head = rows[0].map((h) => h.trim().toLowerCase().replace(/[^a-zäöüß]/g, ''));
@@ -1046,6 +1143,7 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
       name: col('name', 'vollername', 'mitglied'),
       vorname: col('vorname', 'firstname'),
       nachname: col('nachname', 'familienname', 'lastname'),
+      org: col('organisation', 'organization', 'org', 'verein', 'genossenschaft'),
       ext: col('mitgliedsnummer', 'mitgliednr', 'nummer', 'nr', 'id', 'externeid', 'externalid'),
       note: col('notiz', 'bemerkung', 'note'),
       code: col('code', 'mitgliedscode'),
@@ -1054,31 +1152,34 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     };
     if (ci.name < 0 && ci.vorname < 0) throw new HttpError(400, 'Es fehlt eine Spalte „Name“ (oder „Vorname“ und „Nachname“).');
     if (ci.rsvp >= 0 && !ev) throw new HttpError(400, 'Für die Spalte „Zusage“ bitte eine Veranstaltung auswählen.');
+    const defaultOrg = cleanOrg(body.organization);
     const get = (r, i) => (i >= 0 ? String(r[i] == null ? '' : r[i]).trim() : '');
     const result = { created: 0, updated: 0, unchanged: 0, rsvpSet: 0, problems: [] };
-    const work = body.dryRun ? JSON.parse(JSON.stringify(db.members)) : db.members;
+    const work = await repo.listMembers();
     const usedCodes = new Set(work.map((m) => D.normalizeMemberCode(m.code)));
     rows.slice(1).forEach((r, idx) => {
       const line = idx + 2;
       if (r.every((c) => !String(c || '').trim())) return;
       const name = (get(r, ci.name) || `${get(r, ci.vorname)} ${get(r, ci.nachname)}`).replace(/\s+/g, ' ').trim().slice(0, 80);
+      const org = cleanOrg(get(r, ci.org)) || defaultOrg;
       const ext = get(r, ci.ext).slice(0, 40);
       const code = get(r, ci.code);
       const rsvp = parseRsvp(get(r, ci.rsvp));
       if (rsvp === null) result.problems.push({ line, message: `Zusage „${get(r, ci.rsvp)}“ nicht erkannt (ja/nein/eingeladen). Zeile übernommen, Zusage nicht.` });
+      if (ext && !org) { result.problems.push({ line, message: 'Mitgliedsnummer ohne Organisation. Bitte eine Organisation wählen oder eine Spalte „Organisation“ mitliefern. Zeile übersprungen.' }); return; }
       let m = code ? work.find((x) => D.normalizeMemberCode(x.code) === D.normalizeMemberCode(code)) : null;
-      if (!m && ext) m = work.find((x) => x.externalId && x.externalId === ext);
+      if (!m && ext) m = work.find((x) => x.externalId && x.externalId === ext && sameOrg(x.organization, org));
       if (!m && name) {
-        // Ohne Code/Nummer: nur bei eindeutig gleichem Namen und ohne abweichende Mitgliedsnummer zuordnen.
-        const same = work.filter((x) => x.name.toLowerCase() === name.toLowerCase() && (!x.externalId || !ext));
+        // Ohne Code/Nummer: nur bei eindeutig gleichem Namen in derselben Organisation und ohne abweichende Nummer.
+        const same = work.filter((x) => x.name.toLowerCase() === name.toLowerCase() && sameOrg(x.organization, org) && (!x.externalId || !ext));
         if (same.length === 1) m = same[0];
-        else if (same.length > 1) result.problems.push({ line, message: `„${name}“ gibt es mehrfach. Bitte Code oder Mitgliedsnummer angeben. Zeile übersprungen.` });
-        if (same.length > 1) return;
+        else if (same.length > 1) { result.problems.push({ line, message: `„${name}“ gibt es mehrfach. Bitte Code oder Mitgliedsnummer angeben. Zeile übersprungen.` }); return; }
       }
       if (!m && !name) { result.problems.push({ line, message: 'Kein Name und kein bekannter Code/Mitgliedsnummer. Zeile übersprungen.' }); return; }
       if (m) {
         const before = JSON.stringify(m);
         if (name) m.name = name;
+        if (org) m.organization = org;
         if (ext) m.externalId = ext;
         if (ci.note >= 0) m.note = get(r, ci.note).slice(0, 200);
         if (ci.active >= 0) m.active = parseBool(get(r, ci.active), m.active !== false);
@@ -1088,22 +1189,21 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
       }
       let newCode = '';
       const norm = D.normalizeMemberCode(code);
-      if (code && norm.length >= 6 && norm.length <= 16 && !usedCodes.has(norm)) newCode = code.toUpperCase().trim();
+      if (code && norm.length >= 6 && norm.length <= 16 && !usedCodes.has(norm)) { newCode = code.toUpperCase().trim(); usedCodes.add(norm); }
       else {
         if (code) result.problems.push({ line, message: `Code „${code}“ ist zu kurz oder schon vergeben. Es wurde ein neuer Code erzeugt.` });
-        do { newCode = D.generateMemberCode(); } while (usedCodes.has(D.normalizeMemberCode(newCode)));
+        newCode = newMemberCode(usedCodes);
       }
-      usedCodes.add(D.normalizeMemberCode(newCode));
-      const nm = { id: D.newId('mem'), name, externalId: ext || '', note: get(r, ci.note).slice(0, 200), code: newCode, active: parseBool(get(r, ci.active), true), createdAt: D.nowIso() };
+      const nm = { id: D.newId('mem'), name, organization: org, externalId: ext || '', note: get(r, ci.note).slice(0, 200), code: newCode, active: parseBool(get(r, ci.active), true), createdAt: D.nowIso() };
       if (rsvp && ev) { nm.rsvp = { [ev.id]: rsvp }; result.rsvpSet++; }
       work.push(nm);
       result.created++;
     });
-    if (!body.dryRun) store.save();
+    if (!body.dryRun) await repo.replaceMembers(work);
     send(res, 200, { ...result, dryRun: !!body.dryRun });
   });
 
-  // Ein oder mehrere Mitglieder anlegen: { name, note } oder { names: ["…", "…"] }
+  // Ein oder mehrere Mitglieder anlegen: { name, note, organization } oder { names: ["…", "…"], organization }
   route('POST', '/api/admin/members', async (req, res) => {
     requireStaff(req, 'admin');
     const body = await readJson(req);
@@ -1111,18 +1211,16 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     const names = raw.map((n) => String(n || '').replace(/\s+/g, ' ').trim().slice(0, 80)).filter(Boolean);
     if (!names.length) throw new HttpError(400, 'Bitte einen Namen eingeben.');
     if (names.length > 2000) throw new HttpError(400, 'Bitte höchstens 2000 Mitglieder auf einmal anlegen.');
-    const created = names.map((name) => {
-      const m = { id: D.newId('mem'), name, note: Array.isArray(body.names) ? '' : String(body.note || '').slice(0, 200), code: uniqueMemberCode(), active: true, createdAt: D.nowIso() };
-      db.members.push(m);
-      return m;
-    });
-    store.save();
-    send(res, 201, { members: created.map(memberView) });
+    const used = new Set((await repo.listMembers()).map((m) => D.normalizeMemberCode(m.code)));
+    const organization = cleanOrg(body.organization);
+    const created = names.map((name) => ({ id: D.newId('mem'), name, organization, externalId: '', note: Array.isArray(body.names) ? '' : String(body.note || '').slice(0, 200), code: newMemberCode(used), active: true, createdAt: D.nowIso() }));
+    await repo.insertMembers(created);
+    send(res, 201, { members: await memberViews(created) });
   });
 
   route('PATCH', '/api/admin/members/:id', async (req, res, { params }) => {
     requireStaff(req, 'admin');
-    const m = getMemberOr404(params.id);
+    const m = await getMemberOr404(params.id);
     const body = await readJson(req);
     if (body.name !== undefined) {
       const name = String(body.name).replace(/\s+/g, ' ').trim().slice(0, 80);
@@ -1130,45 +1228,51 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
       m.name = name;
     }
     if (body.note !== undefined) m.note = String(body.note).slice(0, 200);
+    if (body.organization !== undefined) m.organization = cleanOrg(body.organization);
     if (body.externalId !== undefined) m.externalId = String(body.externalId).trim().slice(0, 40);
+    if (m.externalId) {
+      const clash = (await repo.listMembers()).find((x) => x.id !== m.id && x.externalId === m.externalId && sameOrg(x.organization, m.organization));
+      if (clash) throw new HttpError(409, `Die Mitgliedsnummer ${m.externalId} gibt es bei ${m.organization || 'dieser Organisation'} schon (${clash.name}).`);
+    }
     if (body.active !== undefined) m.active = !!body.active;
-    store.save();
-    send(res, 200, { member: memberView(m) });
+    await repo.updateMember(m);
+    send(res, 200, { member: (await memberViews([m]))[0] });
   });
 
   // Neuer Code, z. B. wenn ein Link weitergegeben wurde. Der alte Code gilt sofort nicht mehr.
   route('POST', '/api/admin/members/:id/new-code', async (req, res, { params }) => {
     requireStaff(req, 'admin');
-    const m = getMemberOr404(params.id);
-    m.code = uniqueMemberCode();
+    const m = await getMemberOr404(params.id);
+    m.code = newMemberCode(new Set((await repo.listMembers()).map((x) => D.normalizeMemberCode(x.code))));
     m.codeChangedAt = D.nowIso();
-    store.save();
-    send(res, 200, { member: memberView(m) });
+    await repo.updateMember(m);
+    send(res, 200, { member: (await memberViews([m]))[0] });
   });
 
   // Löschen entfernt Name und Code. Bisherige Bestellungen behalten nur die Markierung „Mitglied“.
   route('DELETE', '/api/admin/members/:id', async (req, res, { params }) => {
     requireStaff(req, 'admin');
-    const m = getMemberOr404(params.id);
-    db.members = db.members.filter((x) => x.id !== m.id);
-    for (const o of db.orders) if (o.memberId === m.id) { o.memberName = null; }
-    store.save();
+    const m = await getMemberOr404(params.id);
+    await repo.deleteMember(m.id);
     send(res, 200, { ok: true });
   });
 
-  // Liste mit persönlichen Links, z. B. für einen Serienbrief/Serienmail.
+  // Liste mit persönlichen Links, z. B. für einen Serienbrief/Serienmail. ?org=… filtert nach Organisation.
   route('GET', '/api/admin/members.csv', async (req, res, { query }) => {
     requireStaff(req, 'admin');
     const base = String(query.get('base') || '').trim();
     const link = (code) => (base ? `${base}${base.includes('?') ? '&' : '?'}mitglied=${encodeURIComponent(code)}` : '');
-    const ev = query.get('eventId') ? getEventOr404(query.get('eventId')) : store.activeEvent();
+    const ev = query.get('eventId') ? await getEventOr404(query.get('eventId')) : await repo.getActiveEvent();
     const only = query.get('only'); // 'confirmed' = nur Zusagen
-    const header = ['Name', 'Vorname', 'Mitgliedsnummer', 'Notiz', 'Code', 'Aktiv', 'Zusage', 'Persönlicher Link', 'Bestellungen', 'Drinks'];
-    const rows = db.members.map((m) => memberView(m, ev && ev.id))
+    const org = query.get('org');
+    const header = ['Name', 'Vorname', 'Organisation', 'Mitgliedsnummer', 'Notiz', 'Code', 'Aktiv', 'Zusage', 'Persönlicher Link', 'Bestellungen', 'Drinks'];
+    const rows = (await memberViews(await repo.listMembers(), ev && ev.id))
       .filter((m) => only !== 'confirmed' || m.eventRsvp === 'confirmed')
-      .map((m) => [m.name, D.firstName(m.name), m.externalId || '', m.note, m.code, m.active ? 'ja' : 'nein', RSVP_LABEL[m.eventRsvp] || '', link(m.code), m.orderCount, m.drinkCount]);
-    const csv = '\ufeff' + [header, ...rows].map((r) => r.map(csvEscape).join(';')).join('\r\n');
-    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="mitglieder${only === 'confirmed' ? '-zusagen' : ''}${ev ? `-${ev.slug}` : ''}.csv"` });
+      .filter((m) => !org || sameOrg(m.organization, org))
+      .map((m) => [m.name, D.firstName(m.name), m.organization || '', m.externalId || '', m.note, m.code, m.active ? 'ja' : 'nein', RSVP_LABEL[m.eventRsvp] || '', link(m.code), m.orderCount, m.drinkCount]);
+    const csv = '﻿' + [header, ...rows].map((r) => r.map(csvEscape).join(';')).join('\r\n');
+    const orgPart = org ? `-${D.slugify(org)}` : '';
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="mitglieder${orgPart}${only === 'confirmed' ? '-zusagen' : ''}${ev ? `-${ev.slug}` : ''}.csv"` });
     res.end(csv);
   });
 
@@ -1182,16 +1286,15 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     const body = await readJson(req);
     const role = body.role === 'admin' ? 'admin' : body.role === 'bar' ? 'bar' : null;
     if (!role) throw new HttpError(400, 'Unbekannte Rolle.');
-    if (!verifyPassword(String(body.currentPassword || ''), db.config.adminPasswordHash)) throw new HttpError(403, 'Das aktuelle Admin-Passwort stimmt nicht.');
+    const cfg = await repo.getConfig();
+    if (!verifyPassword(String(body.currentPassword || ''), cfg.adminPasswordHash)) throw new HttpError(403, 'Das aktuelle Admin-Passwort stimmt nicht.');
     const pw = String(body.password || '');
     const problem = passwordProblem(pw);
     if (problem) throw new HttpError(400, problem);
-    if (verifyPassword(pw, db.config[role === 'admin' ? 'barPasswordHash' : 'adminPasswordHash'])) throw new HttpError(400, 'Bar- und Admin-Passwort müssen sich unterscheiden.');
-    db.config[`${role}PasswordHash`] = hashPassword(pw);
+    if (verifyPassword(pw, cfg[role === 'admin' ? 'barPasswordHash' : 'adminPasswordHash'])) throw new HttpError(400, 'Bar- und Admin-Passwort müssen sich unterscheiden.');
+    await repo.updateConfig({ [`${role}PasswordHash`]: hashPassword(pw) });
     // Andere Geräte dieser Rolle müssen sich neu anmelden, das eigene bleibt angemeldet.
-    const own = parseCookies(req)[SESSION_COOKIE];
-    for (const [t, sess] of Object.entries(db.sessions)) if (sess.role === role && t !== own) delete db.sessions[t];
-    store.save();
+    await repo.deleteSessions({ role, exceptToken: sessionToken(req) });
     send(res, 200, { ok: true });
   });
 
@@ -1203,9 +1306,9 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     const buf = await readBody(req, 300 * 1024 * 1024);
     if (!buf.length) throw new HttpError(400, 'Leere Datei');
     const name = `${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}-${D.slugify(path.basename(original, ext))}${ext}`;
-    fs.writeFileSync(path.join(store.mediaDir, name), buf);
+    fs.writeFileSync(path.join(repo.mediaDir, name), buf);
     send(res, 201, { url: `/media/${name}` });
-  });
+  }, { lock: false });
 
   // -------------------------------------------------------------------------
   // Statische Dateien
@@ -1237,28 +1340,52 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
 
   async function handle(req, res) {
     const url = new URL(req.url, 'http://localhost');
-    const pathname = decodeURIComponent(url.pathname);
+    let pathname;
+    try { pathname = decodeURIComponent(url.pathname); } catch { pathname = url.pathname; }
     try {
+      req.cb = { publicHost: await detectPublicHost(req), session: null };
+      if (!req.cb.publicHost) req.cb.session = await loadStaffSession(req);
+      // HTTPS: Browser sollen künftig nur noch HTTPS verwenden (nur wenn die Anfrage per HTTPS kam).
+      if (isHttps(req)) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
       if (pathname.startsWith('/api/') || pathname.startsWith('/go/')) {
         for (const r of routes) {
           if (r.method !== req.method) continue;
           const m = pathname.match(r.re);
           if (!m) continue;
-          const params = Object.fromEntries(r.keys.map((k, i) => [k, m[i + 1]]));
-          await r.handler(req, res, { params, query: url.searchParams });
+          const params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
+          const run = () => r.handler(req, res, { params, query: url.searchParams });
+          // Schreibende Anfragen laufen nacheinander (Lesen-dann-Schreiben ohne Überschneidung).
+          if (req.method !== 'GET' && r.lock !== false) await repo.withLock(run);
+          else if (req.method === 'GET' && pathname.startsWith('/go/')) await repo.withLock(run);
+          else await run();
           return;
         }
         throw new HttpError(404, 'Unbekannte Schnittstelle');
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Methode nicht erlaubt');
-      const page = PAGES[pathname.replace(/\/+$/, '') || '/'];
+      // /e/<kurzname>/<seite> → dieselbe Seite, die Veranstaltung ergibt sich im Browser aus der Adresse.
+      let pagePath = pathname.replace(/\/+$/, '') || '/';
+      let scopedSlug = null;
+      const scoped = pagePath.match(/^\/e\/([a-z0-9-]{1,60})(\/[a-z]+)?$/);
+      if (scoped) {
+        scopedSlug = scoped[1];
+        pagePath = scoped[2] || '/m';
+        if (!SCOPED_PAGES.has(pagePath)) throw new HttpError(404, 'Nicht gefunden');
+        const ev = await repo.getEventBySlug(scopedSlug);
+        if (!ev) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          return res.end('Diese Veranstaltung gibt es nicht (mehr).');
+        }
+        if (!scoped[2]) { res.writeHead(302, { Location: `/e/${scopedSlug}/m` }); return res.end(); }
+      }
+      const page = PAGES[pagePath];
       if (page) {
         const publicHost = isPublicHost(req);
-        if (publicHost && pathname !== '/m') {
-          res.writeHead(302, { Location: '/m' });
+        if (publicHost && pagePath !== '/m') {
+          res.writeHead(302, { Location: scopedSlug ? `/e/${scopedSlug}/m` : '/m' });
           return res.end();
         }
-        const needRole = STAFF_PAGES[pathname.replace(/\/+$/, '')];
+        const needRole = STAFF_PAGES[pagePath];
         if (needRole && !hasRole(staffSession(req), needRole)) {
           res.writeHead(302, { Location: `/login?next=${encodeURIComponent(pathname)}${needRole === 'admin' ? '&need=admin' : ''}` });
           return res.end();
@@ -1266,7 +1393,7 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
         return serveFile(req, res, path.join(PUBLIC_DIR, page), { 'Cache-Control': 'no-store', 'Content-Security-Policy': PAGE_CSP });
       }
       if (pathname.startsWith('/media/')) {
-        const file = path.join(store.mediaDir, path.basename(pathname));
+        const file = path.join(repo.mediaDir, path.basename(pathname));
         return serveFile(req, res, file, { 'Cache-Control': 'public, max-age=86400', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:" });
       }
       const file = path.normalize(path.join(PUBLIC_DIR, pathname));
@@ -1291,7 +1418,7 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     clearInterval(heartbeat);
     for (const c of sseClients) c.end();
   });
-  return { server, store, networkInfo, closeStreams: () => { for (const c of sseClients) c.end(); sseClients.clear(); } };
+  return { server, repo, config, networkInfo, closeStreams: () => { for (const c of sseClients) c.end(); sseClients.clear(); } };
 }
 
 module.exports = { createApp };

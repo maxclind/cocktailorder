@@ -46,6 +46,19 @@ Dann in der Administration die **öffentliche Adresse** eintragen, z. B. `https:
 * Der Tunnel muss den ursprünglichen Host als `Host` oder `X-Forwarded-Host` weitergeben (Cloudflare macht das automatisch).
 * Schutz gegen Missbrauch: pro Handy höchstens eine offene Bestellung (einstellbar) und höchstens 20 Handybestellungen je IP in 10 Minuten. Bei Bedarf schaltet die Bar die Handybestellung unter „Verfügbarkeit“ sofort ab.
 
+### Einstellungen für den Betrieb hinter Tunnel oder Proxy
+
+Ohne diese Variablen läuft alles wie bisher lokal. Sie werden beim Start gesetzt (unter Windows z. B. `set TRUST_PROXY=loopback` vor `start.bat`).
+
+| Variable | Bedeutung |
+|---|---|
+| `PUBLIC_BASE_URL` | Öffentliche Adresse, z. B. `https://drinks.example.org`. Muss `https://` sein. Ihr Hostname gilt automatisch als öffentlicher Host (nur Gästeseiten). |
+| `PUBLIC_HOSTS` | Weitere öffentliche Hostnamen, durch Komma getrennt. |
+| `TRUST_PROXY` | Wem die Weiterleitungs-Header (`X-Forwarded-For`, `CF-Connecting-IP`, `X-Forwarded-Proto`) geglaubt werden: `loopback` (Tunnel läuft auf dem Laptop, z. B. cloudflared), eine Liste von IPs oder `true` für alle. Ohne die Variable werden diese Header ignoriert, sonst könnte jeder das Bestell-Limit pro IP umgehen. |
+| `COOKIE_SECURE` | `auto` (Standard): Team-Sitzungen über HTTPS bekommen ein sicheres Cookie `__Host-cb_staff`, dazu HSTS. `true`/`false` erzwingt es. |
+| `DATA_DIR` | Ordner für Daten (Standard `data/`). |
+| `STORAGE` | Speicherart, derzeit nur `json`. Vorbereitet für eine spätere Datenbank im Onlinebetrieb. |
+
 Die **Stand-iPads bleiben immer der lokale Bestellweg**, auch wenn Internet oder Tunnel ausfallen.
 
 ## Während der Messe

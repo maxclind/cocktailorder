@@ -48,6 +48,7 @@ Optionen: `--port 8080`, `--host 0.0.0.0`, `--data ./data`, `--admin-password �
 * In Bar und Administration gibt es oben rechts **„Ansicht wechseln“**: Zubereitung, Ausgabe, Verfügbarkeit & Pause, Abholmonitor, Gäste-iPad, Administration und Abmelden. Der Wechsel passiert im selben Fenster.
 * **Vollbild beim Wechseln** (im Menü, standardmäßig an): Nach dem Wechsel erscheint „Antippen für Vollbild“. Ein Tippen blendet Browserleisten aus. Browser erlauben Vollbild nur nach einem Antippen und beenden es bei jedem Seitenwechsel, deshalb dieser eine Tipp. Auf iPad und iPhone gibt es echtes Vollbild nur als Home-Bildschirm-App (Teilen → „Zum Home-Bildschirm“), dort ist die Seite immer randlos.
 * **Monitor und Gäste-iPad** zeigen keine Wechselleiste. Für das Team gibt es ein verstecktes Menü: **oben links 2 Sekunden gedrückt halten** (am Rechner auch Taste **M**). Ohne Anmeldung führt es nur zur Anmeldung. Es schließt sich nach 20 Sekunden von selbst.
+* **Eigene Adressen pro Veranstaltung**: `/e/<kurzname>/kiosk`, `/e/<kurzname>/m`, `/e/<kurzname>/monitor` und `/e/<kurzname>/bar` zeigen immer diese Veranstaltung, auch wenn eine andere aktiv ist. Den Kurznamen und die Links gibt es unter „Gästezugang & QR-Codes“. Gäste erreichen nur die aktive und geöffnete Veranstaltungen, Entwürfe sieht nur das angemeldete Team. Die bisherigen Adressen ohne `/e/…` zeigen weiterhin die aktive Veranstaltung.
 * Bar und Ausgabe sind dieselbe Seite mit Tabs. Direkt aufrufbar sind sie auch über `/bar?view=prep`, `/bar?view=pickup` und `/bar?view=avail`.
 
 ## Bevorzugte Bestellung für Mitglieder
@@ -58,7 +59,8 @@ Optionen: `--port 8080`, `--host 0.0.0.0`, `--data ./data`, `--admin-password �
 * An der Theke kann das Team eine Bestellung als Mitglied anlegen (mit oder ohne Code).
 * **Sperren** oder **Neuer Code** wirkt sofort, z. B. wenn ein Link weitergegeben wurde. Pro Mitglied gilt dasselbe Limit offener Bestellungen wie pro Handy.
 * **Gast einladen**: Unter „Drinks pro Mitgliederbestellung“ z. B. 2 einstellen. Dann kann das Mitglied einen zweiten Drink für einen Gesprächsgast mitbestellen (beide mit eigenem Sponsortext). Optional ein Kontingent pro Mitglied und Veranstaltung.
-* **Import/Export**: „CSV importieren …“ zeigt erst eine Vorschau. Erkannte Spalten: Name (oder Vorname + Nachname), Mitgliedsnummer, Notiz, Code, Aktiv, Zusage (ja/nein/eingeladen). Abgleich über Code, dann Mitgliedsnummer, dann eindeutigen Namen. Der Export ist wieder importierbar.
+* **Import/Export**: „CSV importieren …“ zeigt erst eine Vorschau. Erkannte Spalten: Name (oder Vorname + Nachname), Organisation, Mitgliedsnummer, Notiz, Code, Aktiv, Zusage (ja/nein/eingeladen). Abgleich über Code, dann Organisation + Mitgliedsnummer, dann eindeutigen Namen innerhalb der Organisation. Der Export ist wieder importierbar.
+* **Mehrere Organisationen** (z. B. netzbegrünung und verdigado an einem Stand): Oben unter „Organisation“ wählen, für wen gerade angelegt oder importiert wird, oder in der CSV eine Spalte „Organisation“ mitgeben. Mitgliedsnummern gelten nur innerhalb ihrer Organisation, Nr. 17 kann es also in beiden Vereinen geben. Eine Zeile mit Mitgliedsnummer, aber ohne Organisation wird übersprungen. Liste und Export lassen sich nach Organisation filtern, so bekommt jeder Verein seine eigene Link-Mail-Liste. Bar und Bestellexport zeigen die Organisation des Mitglieds.
 * **Einladen und zusagen** (über euer Mail-Tool): Mitglieder mit Mitgliedsnummer importieren, Einladung aus eurem Tool verschicken, Zusagen als CSV mit Spalte „Zusage“ zurückspielen (oder in der Liste setzen), „Nur Zusagen mit Links“ exportieren und als Serienmail verschicken. Vorlagen für beide Mails mit Hinweis „nicht übertragbar“ stehen unter „★ Mitglieder“. Optional dürfen nur Mitglieder mit Zusage als Mitglied bestellen.
 
 ## Freiwillige Spende
@@ -102,6 +104,8 @@ server/
   index.js     Start, Kommandozeile
   app.js       HTTP-Server, API, Live-Updates (Server-Sent Events), Auslieferung
   domain.js    Fachlogik ohne I/O: resolveSponsors (zentrale Sponsorauflösung), Prüfung, Texte, Nummern, Duplizieren, Kennzahlen
+  config.js    Einstellungen aus Umgebungsvariablen (siehe docs/BETRIEB.md)
+  repository.js Speicherschicht: alle Zugriffe auf die Daten laufen über diese Schnittstelle
   store.js     Dauerhafte Speicherung in data/db.json (atomar, mit Sicherungskopien)
   seed.js      Beispielveranstaltung
   vendor/      qrcode-generator (MIT, Kazuhiko Arase) für QR-Codes ohne Internet
