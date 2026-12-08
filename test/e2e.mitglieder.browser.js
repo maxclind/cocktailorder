@@ -27,7 +27,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await admin.click('nav >> text=Bevorzugte Gruppen');
     await admin.click('[data-act=add-group][data-access=personal]');
     await admin.fill('input[data-bind$=".drinksPerOrder"]', '2');
-    await admin.click('#save'); await admin.waitForSelector('text=Gespeichert');
+    await admin.click('#save'); await admin.waitForSelector('#toasts >> text=Gespeichert');
     await admin.waitForTimeout(800);
     await admin.locator('.list-item').first().screenshot({ path: path.join(shots, '40-admin-gruppe-mitglieder.png') });
     await admin.click('nav >> text=Mitgliederlisten');

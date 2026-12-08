@@ -140,7 +140,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     for (const ev of evs) {
       const slug = D.uniqueSlug(ev.slug || D.slugify(ev.name), seen);
       seen.add(slug);
-      const migrated = D.migratePriorityGroups(ev); // Mitglieder/Ehrengäste → bevorzugte Gruppen
+      const migrated = D.migratePriorityGroups(ev) | D.migrateItems(ev); // alte Formate umstellen
       if (slug !== ev.slug || migrated) { ev.slug = slug; await repo.saveEvent(ev); }
     }
   }
@@ -334,6 +334,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       test: !!order.test,
       member: !!order.member,
       priority: !!order.priority,
+      payment: order.payment ? { status: order.payment.status, amountCents: order.payment.amountCents || 0, currency: order.payment.currency || 'EUR' } : { status: 'free', amountCents: 0 },
       priorityLabel: order.priorityLabel || '',
       priorityGroup: order.priorityGroupName || order.guestGroupName || '',
       createdAt: order.createdAt,
@@ -391,16 +392,23 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     // Positionen: normal genau ein Drink. Mitglieder dürfen je nach Einstellung mehrere
     // Drinks in einer Bestellung aufgeben (z. B. einen für einen Gast am Stand).
     const itemIds = (Array.isArray(input.itemIds) && input.itemIds.length ? input.itemIds : [input.itemId]).map(String).slice(0, 10);
-    const perOrder = group ? Math.max(1, Math.min(4, Number(group.drinksPerOrder) || 1)) : 1;
+    const perOrder = group ? Math.max(1, Math.min(4, Number(group.drinksPerOrder) || 1)) : Math.max(1, Math.min(10, Number(ev.settings.maxItemsPerOrder) || 1));
     if (itemIds.length > perOrder) {
-      throw new HttpError(409, perOrder === 1 ? 'Pro Bestellung gibt es einen Drink.' : `Pro Bestellung gibt es höchstens ${perOrder} Drinks.`, { code: 'too_many' });
+      throw new HttpError(409, perOrder === 1 ? 'Pro Bestellung gibt es einen Drink.' : `Pro Bestellung gibt es höchstens ${perOrder} Artikel.`, { code: 'too_many' });
     }
+    for (const id of new Set(itemIds)) {
+      const it = ev.drinks.find((d) => d.id === id);
+      const n = itemIds.filter((x) => x === id).length;
+      if (it && it.maxPerOrder && n > it.maxPerOrder) throw new HttpError(409, `Von ${it.name} gibt es höchstens ${it.maxPerOrder} pro Bestellung.`, { code: 'too_many' });
+    }
+    // Kontingent der Gruppen zählt nur Getränke (Annahme, siehe ANNAHMEN.md)
+    const drinkCount = itemIds.filter((id) => ((ev.drinks.find((d) => d.id === id) || {}).kind || 'drink') === 'drink').length;
     const quotaKey = group && !test ? (member && member.id ? { memberId: member.id } : group.access === 'link' && clientId ? { clientId, groupId: group.id } : null) : null;
     if (quotaKey) {
       const maxEvent = Number(group.maxDrinksPerEvent) || 0;
       if (maxEvent > 0) {
         const used = await drinksUsed(ev.id, quotaKey);
-        if (used + itemIds.length > maxEvent) {
+        if (drinkCount && used + drinkCount > maxEvent) {
           const left = Math.max(0, maxEvent - used);
           throw new HttpError(409, left ? `Bevorzugt kannst du bei dieser Veranstaltung noch ${left} Drink${left === 1 ? '' : 's'} bestellen.` : 'Dein Kontingent für diese Veranstaltung ist aufgebraucht. Du kannst gern ganz normal am iPad am Stand bestellen.', { code: 'member_quota', left });
         }
@@ -418,7 +426,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     }
     const snapshots = drinks.map((drink) => {
       const sponsors = D.sponsorSnapshot(ev, drink);
-      if (!sponsors.length) throw new HttpError(409, 'Für diesen Drink ist kein Sponsor zugeordnet. Bitte an der Theke melden.', { code: 'no_sponsor' });
+      if (!sponsors.length && !D.isPaidItem(drink)) throw new HttpError(409, 'Für diesen Drink ist kein Sponsor zugeordnet. Bitte an der Theke melden.', { code: 'no_sponsor' });
       return sponsors;
     });
     let callName = String(input.callName || '').replace(/\s+/g, ' ').trim().slice(0, 30);
@@ -455,12 +463,13 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       cancelReason: '',
       claimedBy: '',
       history: [{ status: 'new', at: now, by: channel }],
-      payment: { status: 'free' },
+      payment: newPayment(ev, drinks),
       lines: drinks.map((drink, i) => ({
         lineId: D.newId('lin'),
         itemId: drink.id,
         kind: drink.kind || 'drink',
-        station: drink.station || 'bar',
+        stationId: drink.stationId || 'bar',
+        status: 'new',
         name: drink.name,
         quantity: 1,
         categoryId: drink.categoryId,
@@ -468,8 +477,10 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         recipe: { ...drink.recipe },
         ingredients: [...drink.ingredients],
         sponsors: snapshots[i],
-        sponsorText: D.sponsorLine(ev, 'confirmSponsorLine', drink.name, snapshots[i].map((s) => s.name), callName),
-        price: drink.price,
+        sponsorText: snapshots[i].length ? D.sponsorLine(ev, 'confirmSponsorLine', drink.name, snapshots[i].map((s) => s.name), callName) : D.isPaidItem(drink) ? D.fillTemplate(({ ...D.DEFAULT_TEXTS, ...(ev.settings.texts || {}) }).priceLine, { artikel: drink.name, drink: drink.name, preis: D.formatPrice(drink.priceCents, ev.settings.currency || 'EUR') }) : '',
+        unitPriceCents: D.isPaidItem(drink) ? drink.priceCents : 0,
+        vatRate: D.isPaidItem(drink) ? (drink.vatRate == null ? null : Number(drink.vatRate)) : null,
+        sellerOrgId: D.isPaidItem(drink) ? drink.sellerOrgId || null : null,
       })),
     };
     if (!test && drinks.some((d) => typeof d.stock === 'number' && d.stock > 0)) {
@@ -484,10 +495,27 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     return { order, replay: false };
   }
 
+  // Bezahlstatus einer neuen Bestellung (Bezahlung selbst ist vorbereitet, nicht gebaut)
+  function newPayment(ev, items) {
+    const amountCents = items.reduce((n, d) => n + (D.isPaidItem(d) ? d.priceCents : 0), 0);
+    return {
+      status: amountCents > 0 ? 'open' : 'free',
+      amountCents,
+      currency: ev.settings.currency || 'EUR',
+      method: null, // manual | sumup_cloud
+      clientTransactionId: null,
+      transactionCode: null,
+      readerId: null,
+      paidAt: null,
+      paidBy: '',
+      attempts: [],
+    };
+  }
+
   async function drinksUsed(eventId, { memberId, clientId, groupId }) {
     const orders = (await repo.listOrders(memberId ? { eventId, memberId, test: false } : { eventId, clientId, test: false }))
       .filter((o) => !groupId || o.priorityGroupId === groupId);
-    return orders.filter((o) => o.status !== 'cancelled').reduce((n, o) => n + o.lines.reduce((m, l) => m + (l.quantity || 1), 0), 0);
+    return orders.filter((o) => o.status !== 'cancelled').reduce((n, o) => n + o.lines.filter((l) => (l.kind || 'drink') === 'drink').reduce((m, l) => m + (l.quantity || 1), 0), 0);
   }
 
   const TRANSITIONS = {
@@ -498,10 +526,16 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     cancelled: ['new'],
   };
 
-  function changeStatus(order, next, by, reason) {
+  function changeStatus(order, next, by, reason, ev = null) {
     if (!D.ORDER_STATUSES.includes(next)) throw new HttpError(400, 'Unbekannter Status');
     if (order.status === next) return false;
     if (!TRANSITIONS[order.status].includes(next)) throw new HttpError(409, `Statuswechsel von ${order.status} nach ${next} ist nicht möglich.`);
+    // Offene Zahlung sperrt je nach Einstellung Zubereitung bzw. Ausgabe
+    if (ev && order.payment && !D.PAYMENT_SETTLED.includes(order.payment.status)) {
+      const pay = D.paymentSettings(ev);
+      const blocked = pay.mode !== 'none' && ((pay.timing === 'at_pickup' && next === 'picked_up') || (pay.timing === 'before_preparation' && ['in_progress', 'ready', 'picked_up'].includes(next)));
+      if (blocked) throw new HttpError(409, `Die Bestellung ${order.number} ist noch nicht bezahlt.`, { code: 'payment_open' });
+    }
     const now = D.nowIso();
     if (next === 'in_progress') { order.startedAt = order.startedAt || now; order.claimedBy = by || order.claimedBy; }
     if (next === 'new') { order.claimedBy = ''; order.cancelledAt = null; }
@@ -511,6 +545,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     if (order.status === 'picked_up' && next === 'ready') order.pickedUpAt = null;
     order.history.push({ status: next, at: now, by: by || '' });
     order.status = next;
+    for (const l of order.lines) l.status = next; // eine Station: Positionen folgen der Bestellung
     return true;
   }
 
@@ -522,6 +557,22 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   function sanitizeEventInput(current, input) {
     const next = JSON.parse(JSON.stringify(current));
     for (const f of EDITABLE_EVENT_FIELDS) if (f in input) next[f] = input[f];
+    if (Array.isArray(input.drinks)) {
+      // Felder für Snacks und Bezahlung in sauberer Form ablegen
+      for (const d of next.drinks) {
+        d.kind = D.ITEM_KINDS.includes(d.kind) ? d.kind : 'drink';
+        const cents = d.priceCents === '' || d.priceCents == null ? null : Math.round(Number(d.priceCents));
+        d.priceCents = Number.isFinite(cents) && cents > 0 ? cents : null;
+        delete d.price;
+        d.vatRate = d.vatRate === '' || d.vatRate == null ? null : Number(d.vatRate);
+        d.sellerOrgId = d.sellerOrgId || null;
+        d.stationId = d.stationId || d.station || 'bar';
+        delete d.station;
+        d.maxPerOrder = Number(d.maxPerOrder) > 0 ? Math.floor(Number(d.maxPerOrder)) : null;
+        d.initialStock = d.initialStock === '' || d.initialStock == null ? null : Math.max(0, Math.floor(Number(d.initialStock))) || 0;
+        d.allergenCodes = (Array.isArray(d.allergenCodes) ? d.allergenCodes : []).filter((c) => D.ALLERGEN_IDS.includes(c));
+      }
+    }
     if (input.settings) {
       const keep = { acceptingOrders: current.settings.acceptingOrders };
       next.settings = { ...current.settings, ...input.settings, ...keep };
@@ -588,6 +639,22 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       next.settings.mobileMaxActiveOrders = Math.max(1, Number(next.settings.mobileMaxActiveOrders) || 1);
       next.settings.orderPrefix = String(next.settings.orderPrefix || '').toUpperCase().trim();
       next.settings.workflow = D.WORKFLOWS.includes(next.settings.workflow) ? next.settings.workflow : 'full';
+      next.settings.currency = /^[A-Z]{3}$/.test(next.settings.currency || '') ? next.settings.currency : 'EUR';
+      next.settings.maxItemsPerOrder = Math.max(1, Math.min(10, Math.floor(Number(next.settings.maxItemsPerOrder) || 1)));
+      const stIds = new Set();
+      next.settings.stations = (Array.isArray(next.settings.stations) ? next.settings.stations : []).slice(0, 20).map((st) => {
+        let id = String(st.id || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 30) || D.slugify(st.name || '') || D.newId('stn');
+        while (stIds.has(id)) id = `${id}-2`;
+        stIds.add(id);
+        return { id, name: String(st.name || '').slice(0, 40) || id };
+      });
+      if (!next.settings.stations.length) next.settings.stations = [{ id: 'bar', name: 'Bar' }];
+      const pay = D.paymentSettings(next);
+      next.settings.payment = {
+        mode: pay.mode,
+        timing: pay.timing,
+        readers: pay.readers.slice(0, 20).map((r) => ({ id: String(r.id || '').slice(0, 60), name: String(r.name || '').slice(0, 40), stationId: r.stationId || null, sellerOrgId: r.sellerOrgId || null })),
+      };
     }
     // Verfügbarkeit wird live an der Bar gesteuert und hier nicht überschrieben.
     const currentDrinks = new Map(current.drinks.map((d) => [d.id, d]));
@@ -620,6 +687,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
 
   async function adminEventView(ev) {
     D.migratePriorityGroups(ev);
+    D.migrateItems(ev);
     const orders = await repo.listOrders({ eventId: ev.id });
     const issues = D.validateEvent(ev);
     return {
@@ -877,8 +945,10 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         acceptingOrders: ev.settings.acceptingOrders,
         mobileOrdering: ev.settings.mobileOrdering,
         workflow: D.WORKFLOWS.includes(ev.settings.workflow) ? ev.settings.workflow : 'full',
+        stations: D.stations(ev),
+        payment: { mode: D.paymentSettings(ev).mode, timing: D.paymentSettings(ev).timing },
         priorityGroups: D.priorityGroups(ev).filter((g) => g.active).map((g) => ({ id: g.id, name: g.name, label: g.label, access: g.access, state: D.groupState(g), window: g.window, from: g.from, until: g.until })),
-        drinks: ev.drinks.map((d) => ({ id: d.id, name: d.name, status: d.status, soldOut: d.soldOut, stock: d.stock, station: d.station, kind: d.kind, recipe: d.recipe, sponsors: D.resolveSponsors(ev, d).map((o) => o.name) })),
+        drinks: ev.drinks.map((d) => ({ id: d.id, name: d.name, status: d.status, soldOut: d.soldOut, stock: d.stock, stationId: d.stationId || 'bar', priceCents: d.priceCents || null, kind: d.kind, recipe: d.recipe, sponsors: D.resolveSponsors(ev, d).map((o) => o.name) })),
         categories: ev.categories,
       },
       orders,
@@ -894,7 +964,68 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     if (body.expectedStatus && body.expectedStatus !== order.status) {
       throw new HttpError(409, `Die Bestellung ${order.number} wurde inzwischen an einem anderen Gerät geändert.`, { code: 'stale', order });
     }
-    if (changeStatus(order, body.status, String(body.station || '').slice(0, 30), body.reason)) await repo.updateOrder(order);
+    const ev = await repo.getEvent(order.eventId);
+    const before = order.status;
+    if (changeStatus(order, body.status, String(body.station || '').slice(0, 30), body.reason, ev)) {
+      await repo.updateOrder(order);
+      if (!order.test && ev && (order.status === 'cancelled' || before === 'cancelled')) await adjustStock(ev, order, order.status === 'cancelled' ? +1 : -1);
+    }
+    broadcast('orders', order.eventId);
+    send(res, 200, { order });
+  });
+
+  // Bestand bei Storno zurückgeben bzw. bei Rücknahme der Stornierung wieder abziehen
+  async function adjustStock(ev, order, dir) {
+    let changed = false;
+    for (const l of order.lines) {
+      const d = ev.drinks.find((x) => x.id === l.itemId);
+      if (d && typeof d.stock === 'number') {
+        d.stock = Math.max(0, d.stock + dir * (l.quantity || 1));
+        changed = true;
+      }
+    }
+    if (changed) { await repo.saveEvent(ev); broadcast('event', ev.id); }
+  }
+
+  // Status einer Position (Bestellungen über mehrere Stationen); Bestellstatus wird abgeleitet
+  route('POST', '/api/bar/orders/:id/lines/:lineId/status', async (req, res, { params }) => {
+    requireStaff(req);
+    const body = await readJson(req);
+    const order = await repo.getOrder(params.id);
+    if (!order) throw new HttpError(404, 'Bestellung nicht gefunden');
+    const line = order.lines.find((l) => l.lineId === params.lineId);
+    if (!line) throw new HttpError(404, 'Position nicht gefunden');
+    if (!D.ORDER_STATUSES.includes(body.status)) throw new HttpError(400, 'Unbekannter Status');
+    for (const l of order.lines) if (!l.status) l.status = order.status;
+    line.status = body.status;
+    const derived = D.deriveOrderStatus(order.lines);
+    if (derived !== order.status) {
+      const ev = await repo.getEvent(order.eventId);
+      const keep = order.lines.map((l) => l.status);
+      if (TRANSITIONS[order.status].includes(derived)) changeStatus(order, derived, String(body.station || '').slice(0, 30), '', ev);
+      order.lines.forEach((l, i) => { l.status = keep[i]; });
+    }
+    await repo.updateOrder(order);
+    broadcast('orders', order.eventId);
+    send(res, 200, { order });
+  });
+
+  // Bezahlstatus von Hand setzen (Bezahlart „manual“; SumUp-Anbindung folgt später)
+  route('POST', '/api/bar/orders/:id/payment', async (req, res, { params }) => {
+    requireStaff(req);
+    const body = await readJson(req);
+    const order = await repo.getOrder(params.id);
+    if (!order) throw new HttpError(404, 'Bestellung nicht gefunden');
+    if (!['paid', 'waived', 'open', 'refunded'].includes(body.status)) throw new HttpError(400, 'Unbekannter Bezahlstatus');
+    const p = order.payment || {};
+    if (!p.amountCents) throw new HttpError(409, 'Diese Bestellung ist kostenlos.', { code: 'free' });
+    p.status = body.status;
+    p.method = body.status === 'paid' ? 'manual' : p.method || null;
+    p.paidAt = body.status === 'paid' ? D.nowIso() : null;
+    p.paidBy = String(body.station || '').slice(0, 30);
+    p.attempts = [...(p.attempts || []), { at: D.nowIso(), status: body.status, method: 'manual' }];
+    order.payment = p;
+    await repo.updateOrder(order);
     broadcast('orders', order.eventId);
     send(res, 200, { order });
   });
@@ -1154,8 +1285,9 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   route('GET', '/api/admin/events/:id/orders.csv', async (req, res, { params }) => {
     requireStaff(req, 'admin');
     const ev = await getEventOr404(params.id);
-    const header = ['Nummer', 'Status', 'Test', 'Mitglied', 'Organisation des Mitglieds', 'Bevorzugte Gruppe', 'Kanal', 'Rufname', 'Drink', 'Sponsoren', 'Sponsortext', 'Bestellt', 'Abholbereit', 'Ausgegeben', 'Storniert', 'Stornogrund'];
-    const rows = (await repo.listOrders({ eventId: ev.id })).map((o) => [o.number, o.status, o.test ? 'ja' : 'nein', o.member ? 'ja' : 'nein', o.memberOrg || '', o.priorityGroupName || o.guestGroupName || '', o.channel, o.callName, o.lines.map((l) => l.name).join(' + '), o.lines.map((l) => l.sponsors.map((s) => s.name).join(' & ')).join(' | '), o.lines.map((l) => l.sponsorText).join(' | '), o.createdAt, o.readyAt, o.pickedUpAt, o.cancelledAt, o.cancelReason]);
+    const header = ['Nummer', 'Status', 'Test', 'Mitglied', 'Organisation des Mitglieds', 'Bevorzugte Gruppe', 'Kanal', 'Rufname', 'Drink', 'Sponsoren', 'Sponsortext', 'Bestellt', 'Abholbereit', 'Ausgegeben', 'Storniert', 'Stornogrund', 'Summe', 'Zahlstatus', 'Zahlart', 'Verkäufer'];
+    const orgName = (id) => ((ev.organizations.find((o) => o.id === id) || {}).name || '');
+    const rows = (await repo.listOrders({ eventId: ev.id })).map((o) => [o.number, o.status, o.test ? 'ja' : 'nein', o.member ? 'ja' : 'nein', o.memberOrg || '', o.priorityGroupName || o.guestGroupName || '', o.channel, o.callName, o.lines.map((l) => l.name).join(' + '), o.lines.map((l) => l.sponsors.map((s) => s.name).join(' & ')).join(' | '), o.lines.map((l) => l.sponsorText).join(' | '), o.createdAt, o.readyAt, o.pickedUpAt, o.cancelledAt, o.cancelReason, o.payment && o.payment.amountCents ? (o.payment.amountCents / 100).toFixed(2).replace('.', ',') : '0,00', (o.payment && o.payment.status) || 'free', (o.payment && o.payment.method) || '', [...new Set(o.lines.map((l) => orgName(l.sellerOrgId)).filter(Boolean))].join(' & ')]);
     const csv = '﻿' + [header, ...rows].map((r) => r.map(csvEscape).join(';')).join('\r\n');
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="bestellungen-${ev.slug}.csv"` });
     res.end(csv);

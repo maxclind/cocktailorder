@@ -69,6 +69,7 @@ Die **Stand-iPads bleiben immer der lokale Bestellweg**, auch wenn Internet oder
 * **Mitgliederbestellungen** (★, Nummern M-…) stehen in „Zubereitung“ immer oben. Bitte zuerst zubereiten. Missbrauchsverdacht (Code weitergegeben): Administration → ★ Mitglieder → „Sperren“ oder „Neuer Code“.
 * **Mitgliederlinks verschicken**: Für Links, die per E-Mail rausgehen, die öffentliche HTTPS-Adresse (Variante B) verwenden. Ein Link mit der WLAN-Adresse funktioniert nur am Stand.
 * **Storno** und **Rückgängig**: Jede Karte hat „Stornieren“ (mit Rückfrage). „Doch nicht ausgegeben“ und „Storno zurücknehmen“ stehen im Verlauf.
+* **Bezahlung** (nur wenn in der Administration eingeschaltet): kostenpflichtige Bestellungen zeigen Betrag und Zahlstatus, nach dem Kassieren „Bezahlt“ tippen, sonst „Erlassen“. Mit „Vor der Zubereitung“ lässt sich eine unbezahlte Bestellung nicht weiterschalten. Ab zwei Stationen filtert „Station“ oben die Karten.
 * **Zwei Geräte gleichzeitig**: Wenn ein anderes Gerät die Bestellung inzwischen geändert hat, erscheint ein Hinweis und die Ansicht lädt neu. Nichts wird doppelt verbucht.
 
 ## Netzprobleme: was passiert und was tun

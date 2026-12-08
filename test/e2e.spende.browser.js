@@ -38,7 +38,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await admin.click('[data-act=add-donation][data-type=sumup]');
     await admin.fill('input[type=url][data-bind$=".url"] >> nth=1', 'https://pay.sumup.com/b2c/QDEMO123');
     await admin.selectOption('select[data-bind="settings.donation.monitorOptionId"]', { index: 1 });
-    await admin.click('#save'); await admin.waitForSelector('text=Gespeichert');
+    await admin.click('#save'); await admin.waitForSelector('#toasts >> text=Gespeichert');
     await admin.waitForTimeout(500);
     await shot(admin, '50-admin-spende');
     console.log('✓ Admin: Spende eingerichtet');

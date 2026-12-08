@@ -363,3 +363,8 @@ table.t th { background: #f6f7f4; font-size: .85rem; }
 .help-main li { margin: .25rem 0; }
 .help-link { display: block; margin-top: 1rem; padding: .5rem .75rem; color: var(--brand); font-weight: 700; text-decoration: none; }
 @media (max-width: 760px) { .help-wrap { grid-template-columns: 1fr; } .help-nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid #e3e7e3; } }
+
+/* Bezahlzeile und Stationsfilter (Bar) */
+.pay-row { gap: .4rem; margin: .4rem 0; padding: .35rem .5rem; border-radius: 8px; background: rgba(0,0,0,.04); }
+.pay-row.pay-open { background: #fff4d6; }
+.station-filter { display: inline-flex; align-items: center; gap: .4rem; margin: .4rem 0; }

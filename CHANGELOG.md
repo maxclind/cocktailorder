@@ -2,6 +2,13 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.4.0 – 2026-12-08
+- **Snacks und Bezahlung vorbereitet:** Artikel haben Art, Preis, MwSt.-Satz, Verkäufer, Station, Höchstmenge pro Bestellung, Anfangsbestand und Allergene. Bestellungen speichern Betrag und Zahlstatus, jede Position hat einen eigenen Status. Neue Einstellungen: Stationen, Artikel pro Bestellung, Bezahlung (Standard „Aus“, Ablauf unverändert) mit Zeitpunkt.
+- Bar: bei eingeschalteter Bezahlung Betrag, Zahlstatus und Knöpfe „Bezahlt“/„Erlassen“; Stationsfilter ab zwei Stationen.
+- Storno gibt den Bestand zurück, „Storno zurücknehmen“ zieht ihn wieder ab.
+- Auswertung und CSV mit Snacks, Einnahmen pro Verkäufer, Summe und Zahlstatus.
+- Die Bezahlung per SumUp-Kartenleser ist noch nicht eingebaut.
+
 ## 1.3.0 – 2026-12-08
 - **Bevorzugte Gruppen:** Mitglieder und Ehrengäste sind zu einem Bereich zusammengeführt. Jede Gruppe hat dieselben Einstellungen: Zugang per persönlichem Code (aus den Mitgliederlisten, wählbar nach Organisation, optional nur mit Zusage) oder per Gruppenlink, Vorzug für die ganze Veranstaltung oder ein Zeitfenster (optional exklusiv), Drinks pro Bestellung, Höchstzahl pro Person bzw. Handy, Bestellung während der Pause, Begrüßung. Bestehende Einstellungen werden beim Start automatisch umgewandelt, Nummern laufen weiter.
 - **Einfacher Ablauf an der Bar:** wählbar 3 Tipps (Übernehmen, Abholbereit, Ausgegeben), 2 Tipps (Fertig, Ausgegeben) oder 1 Tipp (nur Ausgegeben, ohne Monitor-Aufruf).

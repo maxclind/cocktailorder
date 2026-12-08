@@ -19,6 +19,7 @@
     busy: new Set(),
     knownIds: null,
     sound: localStorage.getItem('cb.bar.sound') === '1',
+    stationFilter: localStorage.getItem('cb.bar.stationFilter') || '',
   };
   stationInput.value = localStorage.getItem('cb.bar.station') || '';
   stationInput.addEventListener('change', () => localStorage.setItem('cb.bar.station', stationInput.value.trim()));
@@ -26,9 +27,13 @@
   const byCreated = (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt);
   // Mitgliederbestellungen (priority) stehen vor allen anderen, untereinander nach Eingang.
   const byPriority = (a, b) => (b.priority ? 1 : 0) - (a.priority ? 1 : 0) || byCreated(a, b);
-  const prepOrders = () => state.orders.filter((o) => o.status === 'new' || o.status === 'in_progress').sort(byPriority);
-  const readyOrders = () => state.orders.filter((o) => o.status === 'ready').sort((a, b) => Date.parse(a.readyAt) - Date.parse(b.readyAt));
-  const doneOrders = () => state.orders.filter((o) => o.status === 'picked_up' || o.status === 'cancelled').sort((a, b) => Date.parse(b.pickedUpAt || b.cancelledAt) - Date.parse(a.pickedUpAt || a.cancelledAt));
+  // Stationsfilter (nur sichtbar, wenn mehr als eine Station angelegt ist)
+  const stationList = () => (state.event && state.event.stations) || [];
+  const atStation = (o) => !state.stationFilter || stationList().length < 2 || o.lines.some((l) => (l.stationId || 'bar') === state.stationFilter);
+  const visible = () => state.orders.filter(atStation);
+  const prepOrders = () => visible().filter((o) => o.status === 'new' || o.status === 'in_progress').sort(byPriority);
+  const readyOrders = () => visible().filter((o) => o.status === 'ready').sort((a, b) => Date.parse(a.readyAt) - Date.parse(b.readyAt));
+  const doneOrders = () => visible().filter((o) => o.status === 'picked_up' || o.status === 'cancelled').sort((a, b) => Date.parse(b.pickedUpAt || b.cancelledAt) - Date.parse(a.pickedUpAt || a.cancelledAt));
 
   async function load() {
     try {
@@ -75,6 +80,18 @@
   }
 
   const workflow = () => (state.event && state.event.workflow) || 'full';
+  const payMode = () => (state.event && state.event.payment && state.event.payment.mode) || 'none';
+  const PAY_LABEL = { open: 'offen', pending: 'läuft', paid: 'bezahlt', waived: 'erlassen', failed: 'fehlgeschlagen', refunded: 'erstattet', free: 'kostenlos' };
+  const money = (cents, cur) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: cur || 'EUR' }).format((cents || 0) / 100);
+
+  // Bezahlzeile: nur bei kostenpflichtigen Bestellungen und eingeschaltetem Bezahlmodus
+  function paymentRow(o) {
+    const p = o.payment;
+    if (payMode() === 'none' || !p || !p.amountCents) return '';
+    const open = !['paid', 'waived', 'free', 'refunded'].includes(p.status);
+    const dis = state.busy.has(o.id) ? 'disabled' : '';
+    return html`<div class="row pay-row ${open ? 'pay-open' : ''}"><strong>${money(p.amountCents, p.currency)}</strong><span class="pill ${open ? 'pill-warn' : ''}">${PAY_LABEL[p.status] || p.status}</span><span class="spacer"></span>${open && o.status !== 'cancelled' ? html`<button class="btn btn-sm btn-primary" data-pay="paid" data-id="${o.id}" ${dis}>Bezahlt</button><button class="btn btn-sm btn-ghost" data-pay="waived" data-id="${o.id}" ${dis}>Erlassen</button>` : ''}${!open && p.status !== 'refunded' ? html`<button class="btn btn-sm btn-ghost" data-pay="open" data-id="${o.id}" ${dis}>Zurück auf offen</button>` : ''}</div>`;
+  }
 
   function orderCard(o) {
     const mins = minutesSince(o.createdAt);
@@ -120,6 +137,7 @@
       ${o.callName ? html`<div class="callname">Rufname: <strong>${o.callName}</strong></div>` : html`<div class="callname muted">ohne Rufnamen · Nummer aufrufen</div>`}
       ${o.lines.length > 1 ? html`<div class="pill pill-warn" style="margin:.3rem 0">${o.lines.length} Drinks</div>` : ''}
       ${o.lines.map(lineBlock)}
+      ${paymentRow(o)}
       <div class="meta">${channelLabel(o.channel)} · bestellt ${fmtTime(o.createdAt)} (vor ${mins} min)${o.claimedBy ? html` · übernommen von ${o.claimedBy}` : ''}${o.test ? ' · TEST' : ''}${o.cancelReason ? html` · ${o.cancelReason}` : ''}</div>
       ${actions}
       ${['new', 'in_progress', 'ready'].includes(o.status) && state.confirmCancel !== o.id ? html`<div class="row small"><span class="spacer"></span><button class="btn btn-sm btn-ghost" data-do="cancel-ask" data-id="${o.id}">Stornieren</button></div>` : ''}
@@ -147,6 +165,24 @@
     </section>`;
   }
 
+  function renderStationFilter() {
+    let box = document.getElementById('stationFilter');
+    const list = stationList();
+    if (list.length < 2) { if (box) box.remove(); return; }
+    if (!box) {
+      box = document.createElement('label');
+      box.id = 'stationFilter';
+      box.className = 'small station-filter';
+      document.getElementById('tabs').after(box);
+      box.addEventListener('change', (ev) => {
+        state.stationFilter = ev.target.value;
+        localStorage.setItem('cb.bar.stationFilter', state.stationFilter);
+        render();
+      });
+    }
+    box.innerHTML = String(html`Station <select class="btn btn-sm"><option value="">Alle Stationen</option>${list.map((st) => html`<option value="${st.id}" ${st.id === state.stationFilter ? 'selected' : ''}>${st.name}</option>`)}</select>`);
+  }
+
   function render() {
     renderBanner();
     const e = state.event;
@@ -155,6 +191,7 @@
     document.getElementById('cPrep').textContent = prepOrders().length;
     document.getElementById('cPickup').textContent = readyOrders().length;
     document.querySelectorAll('#tabs button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === state.tab)));
+    renderStationFilter();
     let list = [];
     let empty = '';
     if (state.tab === 'prep') { list = prepOrders(); empty = 'Keine offenen Bestellungen. Zeit für Eis und Garnitur.'; }
@@ -184,8 +221,20 @@
   }
 
   main.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-do],[data-soldout]');
+    const b = e.target.closest('[data-do],[data-soldout],[data-pay]');
     if (!b) return;
+    if (b.dataset.pay) {
+      const id = b.dataset.id;
+      state.busy.add(id);
+      render();
+      try {
+        const { order } = await api(`/api/bar/orders/${id}/payment`, { method: 'POST', body: { status: b.dataset.pay, station: stationInput.value.trim() } });
+        Object.assign(state.orders.find((o) => o.id === id) || {}, order);
+      } catch (err) { CB.toast(err.message, 'error', 5000); }
+      state.busy.delete(id);
+      render();
+      return;
+    }
     if (b.dataset.soldout) {
       try {
         await api(`/api/bar/drinks/${b.dataset.soldout}`, { method: 'PATCH', body: { soldOut: b.dataset.value === '1' } });

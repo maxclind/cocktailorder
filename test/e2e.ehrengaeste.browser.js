@@ -35,7 +35,7 @@ const localStr = (ms) => { const d = new Date(ms); const p = (n) => String(n).pa
     await item.locator('input[data-bind$=".from"]').fill(localStr(now - H / 2));
     await item.locator('input[data-bind$=".until"]').fill(localStr(now + H / 2));
     await item.locator('input[data-bind$=".exclusive"]').check();
-    await admin.click('#save'); await admin.waitForSelector('text=Gespeichert');
+    await admin.click('#save'); await admin.waitForSelector('#toasts >> text=Gespeichert');
     await admin.waitForSelector('text=Gruppenlink');
     const link = await admin.locator('.list-item code').first().textContent();
     assert.match(link, /\/m\?gruppe=[A-Z2-9]{4}-[A-Z2-9]{4}$/);

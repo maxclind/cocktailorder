@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.3.0',
+    version: '1.4.0',
     topics: [
       {
         id: 'start',
@@ -154,6 +154,30 @@ Mit dem Haken „In diesem Zeitfenster bestellen nur bevorzugte Gruppen“ oder 
 - **GiroCode:** QR-Code für die Banking-App mit Empfänger, IBAN und Verwendungszweck. Am Handy stehen die Bankdaten zum Kopieren.
 - **PayPal-Link** und **SumUp-Link:** öffnen die Seite des Anbieters.
 - Gezählt werden nur Aufrufe der Links vom Handy (Auswertung).`,
+      },
+      {
+        id: 'artikel',
+        title: 'Snacks, Preise und Bezahlung (vorbereitet)',
+        sections: [],
+        covers: ['stations', 'currency', 'maxItemsPerOrder', 'payment'],
+        text: `Neben kostenlosen Drinks kann die Karte später auch Snacks und kostenpflichtige Artikel führen. Das Datenmodell ist vorbereitet, die Bezahlung selbst (SumUp-Kartenleser) ist **noch nicht eingebaut**. Solange „Bezahlung“ auf **Aus** steht, ändert sich am Ablauf nichts.
+
+## Felder pro Artikel (unter „Drinks & Kategorien“)
+- **Art:** Drink oder Snack.
+- **Preis** in Euro, leer = kostenlos. Kostenpflichtige Artikel brauchen einen **Verkäufer** (die Organisation, die einnimmt) und werden nicht gesponsert, außer bei der Sponsorregel „pro Drink“.
+- **MwSt.-Satz**, **Station** (z. B. Bar oder Snacktheke), **höchstens pro Bestellung**, **Anfangsbestand** (wird beim Duplizieren wieder eingesetzt) und **Allergene** (die 14 Hauptallergene).
+
+## Stationen, Mengen und Bezahlung
+- **Stationen:** wo Artikel zubereitet bzw. ausgegeben werden. Ab zwei Stationen gibt es an der Bar einen Stationsfilter.
+- **Artikel pro Bestellung:** wie viele Artikel Gäste ohne bevorzugte Gruppe auf einmal bestellen dürfen (1 bis 10).
+- **Bezahlung:** Aus (Standard), von Hand an der Bar bestätigen oder später SumUp-Kartenterminal. Zeitpunkt: vor der Zubereitung oder bei der Ausgabe. Mit „vor der Zubereitung“ lässt sich eine unbezahlte Bestellung nicht weiterschalten.
+- **Währung** ist Euro.
+
+## An der Bar
+Ist die Bezahlung eingeschaltet, zeigt jede kostenpflichtige Bestellung Betrag und Zahlstatus mit den Knöpfen **Bezahlt** und **Erlassen**. Storniert die Bar eine Bestellung, geht der Bestand wieder hoch.
+
+## Auswertung
+Zusätzlich Anzahl Snacks und Einnahmen pro Verkäufer (bezahlt und offen). Der CSV-Export hat Spalten für Summe, Zahlstatus, Zahlart und Verkäufer.`,
       },
       {
         id: 'auswertung',

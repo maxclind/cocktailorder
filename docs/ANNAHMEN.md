@@ -60,12 +60,16 @@ Die Übergabe ließ einige Produktdetails offen bzw. endete nach Abschnitt 4.4. 
 | GiroCode | Format EPC069-12 Version 002 (BIC optional), UTF-8. Ein Betragsvorschlag ist in der Banking-App änderbar. Am Handy kann man den eigenen Bildschirm nicht scannen, deshalb stehen dort zusätzlich Empfänger, IBAN und Verwendungszweck zum Kopieren. |
 | Spendenquittungen | Die App sammelt keine Adressen. Wer eine Zuwendungsbestätigung möchte, wendet sich an den Verein (ggf. im Text erwähnen). |
 
-## Erweiterbarkeit (Snacks, Bezahlung)
+## Snacks und Bezahlung (vorbereitet, Version 1.4.0)
 
-Nach der Prüfung im separaten Strang ist das Datenmodell schon vorbereitet, die Oberfläche bleibt bei einem Drink pro Bestellung und Bezahlung ist **nicht** umgesetzt:
+Max wollte das Datenmodell komplett vorbereitet, die Bezahlung selbst ist **nicht** gebaut. Mit `settings.payment.mode = 'none'` (Standard) ändert sich am Ablauf nichts.
 
-* Artikel haben `kind` (`drink` | `snack`, im Admin wählbar), `station` (Thekenfilter, Standard `bar`), `stock` (optionaler Bestand) und `price` (`null` = kostenlos).
-* Bestellungen bestehen aus Positionen `lines[]` mit eigenem Sponsor-Schnappschuss, Station, Menge und Preis, dazu `payment: { status: 'free' }`.
-* Kennzahlen rechnen bereits über Positionen und Mengen.
-
-Für Mehrfachauswahl, Stationsfilter in der Bar oder SumUp-Bezahlung müssen vor allem Gäste-Oberfläche, Bar-Filter und ein Bezahlstatus ergänzt werden. Das Speicherformat bleibt.
+* Artikel: `kind` (drink|snack), `priceCents` (null = kostenlos), `vatRate`, `sellerOrgId` (bei Preis Pflicht), `stationId`, `maxPerOrder`, `initialStock` (wird beim Duplizieren als Bestand gesetzt), `allergenCodes` (14 Hauptallergene nach LMIV, zusätzlich zum Freitext). Alte Felder `price`/`station` werden beim Start umgewandelt.
+* Kostenpflichtige Artikel sind **nicht gesponsert**, außer im Sponsormodus „pro Drink“ mit ausdrücklicher Zuordnung. Gäste sehen statt der Sponsorzeile den Text `priceLine` („{artikel} · {preis}“).
+* Einstellungen: `stations[]`, `currency` (EUR), `maxItemsPerOrder` (1–10, für Gäste ohne Gruppe), `payment { mode: none|manual|sumup_cloud, timing: at_pickup|before_preparation, readers[] }`. Kostenpflichtige Artikel mit Modus „none“ sind ein Prüffehler.
+* Bestellung: `payment { status, amountCents, currency, method, clientTransactionId, transactionCode, readerId, paidAt, paidBy, attempts[] }`. Status `free` ohne Preis, sonst `open`. Offene Zahlung sperrt je nach `timing` den Schritt „in Zubereitung/abholbereit“ bzw. „ausgegeben“ (Fehler `payment_open`).
+* Positionen haben eigenen Status, `unitPriceCents`, `vatRate`, `sellerOrgId`, `stationId`. Der Bestellstatus wird aus den Positionen abgeleitet (der langsamste offene Schritt zählt).
+* Kontingente bevorzugter Gruppen zählen nur Drinks, keine Snacks.
+* Storno gibt den Bestand zurück, „Storno zurücknehmen“ zieht ihn wieder ab (nicht bei Testbestellungen).
+* SumUp-Schlüssel (API-Key, Merchant-Code) gehören später in `config`/Umgebungsvariablen, nie in `db.json`. In `readers[]` stehen nur Gerätename, Reader-ID und Verkäufer.
+* Noch offen für die echte Bezahlung: SumUp-Cloud-API-Anbindung, Webhook bzw. Abfrage des Zahlstatus, Erstattung, Gästeoberfläche für mehrere Artikel pro Bestellung.

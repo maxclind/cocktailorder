@@ -12,6 +12,8 @@
     { id: 'joint', title: 'Alle Drinks gemeinsam gesponsert', help: 'Mindestens zwei Organisationen, in der gewünschten Anzeigereihenfolge.' },
     { id: 'perDrink', title: 'Sponsoren pro Drink festlegen', help: 'Jeder Drink bekommt eine oder mehrere Organisationen.' },
   ];
+  // 14 Hauptallergene nach LMIV (gleiche Liste wie server/domain.js)
+  const ALLERGENS = [['gluten', 'Gluten'], ['crustaceans', 'Krebstiere'], ['eggs', 'Eier'], ['fish', 'Fisch'], ['peanuts', 'Erdnüsse'], ['soy', 'Soja'], ['milk', 'Milch'], ['nuts', 'Schalenfrüchte'], ['celery', 'Sellerie'], ['mustard', 'Senf'], ['sesame', 'Sesam'], ['sulphites', 'Sulfite'], ['lupin', 'Lupinen'], ['molluscs', 'Weichtiere']].map(([id, name]) => ({ id, name }));
   const SECTIONS = [
     { id: 'overview', label: 'Übersicht & Öffnen' },
     { id: 'basics', label: 'Grunddaten & Einstieg' },
@@ -183,7 +185,7 @@
   const check = (path, label, attrs = '') => html`<label class="check"><input type="checkbox" data-bind="${path}" ${getPath(state.draft, path) ? 'checked' : ''} ${raw(attrs)}> ${label}</label>`;
   const select = (path, options, { empty = '', rerender = false } = {}) => {
     const v = getPath(state.draft, path);
-    return html`<select data-bind="${path}" data-type="nullable" ${rerender ? raw('data-rerender') : ''}>${empty !== false ? html`<option value="">${empty || '– bitte wählen –'}</option>` : ''}${options.map((o) => html`<option value="${o.value}" ${o.value === v ? 'selected' : ''}>${o.label}</option>`)}</select>`;
+    return html`<select data-bind="${path}" data-type="nullable" ${rerender ? raw('data-rerender') : ''}>${empty !== false ? html`<option value="">${empty || '– bitte wählen –'}</option>` : ''}${options.map((o) => html`<option value="${o.value}" ${v != null && String(o.value) === String(v) ? 'selected' : ''}>${o.label}</option>`)}</select>`;
   };
   const media = (path, accept) => {
     const v = getPath(state.draft, path) || '';
@@ -195,7 +197,7 @@
   // Prüfmeldungen verlinken auf die betroffene Stelle (Bereich, Eintrag, Feld).
   const ISSUE_SECTIONS = [
     [/^(name|slug|settings\.(orderPrefix|workflow|intro|kioskResetSeconds|idleResetSeconds|hostLabel))/, 'basics'],
-    [/^organizations/, 'orgs'], [/^sponsorRule/, 'sponsor'], [/^(drinks|categories|media)/, 'drinks'], [/^offers/, 'offers'],
+    [/^organizations/, 'orgs'], [/^sponsorRule/, 'sponsor'], [/^(drinks|categories|media|settings\.(stations|payment|maxItemsPerOrder|currency))/, 'drinks'], [/^offers/, 'offers'],
     [/^settings\.donation/, 'donation'], [/^settings\.(priorityGroups|exclusiveWindows)/, 'groups'],
     [/^settings\.(guestAccess|mobileOrdering|mobileMaxActiveOrders)/, 'access'],
     [/^settings\.monitor/, 'monitor'], [/^settings\.texts/, 'texts'],
@@ -431,12 +433,16 @@
     const rest = state.draft.organizations.filter((o) => !ids.includes(o.id));
     return html`<div class="row">${ids.map((id, i) => html`<span class="org-chip">${i + 1}. ${orgName(id)} ${i > 0 ? html`<button class="btn btn-sm btn-ghost" data-dsmove="${dr.id}" data-org="${id}" title="nach vorne">↑</button>` : ''}<button class="btn btn-sm btn-ghost" data-dsremove="${dr.id}" data-org="${id}" aria-label="entfernen">✕</button></span>`)}
       ${rest.map((o) => html`<button class="btn btn-sm" data-dsadd="${dr.id}" data-org="${o.id}">+ ${o.name || '(ohne Namen)'}</button>`)}
-      ${ids.length === 0 ? html`<span class="pill pill-danger">kein Sponsor</span>` : ''}</div>`;
+      ${ids.length === 0 ? (dr.priceCents > 0 ? html`<span class="pill pill-muted">kostenpflichtig, ohne Sponsor</span>` : html`<span class="pill pill-danger">kein Sponsor</span>`) : ''}</div>`;
   }
 
   function viewDrinks() {
     const d = state.draft;
     const catOpts = d.categories.map((c) => ({ value: c.id, label: c.name }));
+    d.settings.stations = d.settings.stations && d.settings.stations.length ? d.settings.stations : [{ id: 'bar', name: 'Bar' }];
+    d.settings.payment = { mode: 'none', timing: 'at_pickup', readers: [], ...(d.settings.payment || {}) };
+    const stationOpts = d.settings.stations.map((st) => ({ value: st.id, label: st.name || st.id }));
+    const euro = (cents) => (cents == null || cents === '' ? '' : (Number(cents) / 100).toFixed(2).replace('.', ','));
     return html`<h2>Drinks & Kategorien</h2>
       <section class="card stack"><h3 style="margin:0">Kategorien</h3>
         <div class="row">${d.categories.map((c) => html`<span class="org-chip"><input type="text" data-bind="categories.#${c.id}.name" value="${c.name}" style="border:0;width:9rem;font-weight:600"><button class="btn btn-sm btn-ghost" data-catremove="${c.id}" aria-label="Kategorie entfernen">✕</button></span>`)}
@@ -449,7 +455,7 @@
           <div class="list-head">${dr.imageUrl ? html`<img class="thumb" src="${dr.imageUrl}" alt="">` : ''}<h3>${dr.name || '(neuer Drink)'}</h3>
             <span class="pill ${dr.status === 'published' ? '' : 'pill-muted'}">${dr.status === 'published' ? 'veröffentlicht' : 'ausgeblendet'}</span>
             ${dr.soldOut ? html`<span class="pill pill-danger">ausverkauft</span>` : ''}
-            <span class="small muted">Sponsor: ${eff.length ? eff.join(', ') : html`<span style="color:var(--danger)">fehlt</span>`}</span>
+            <span class="small muted">${!eff.length && dr.priceCents > 0 ? html`Preis ${euro(dr.priceCents)} €` : html`Sponsor: ${eff.length ? eff.join(', ') : html`<span style="color:var(--danger)">fehlt</span>`}`}</span>
             <span class="spacer"></span>
             <button class="btn btn-sm" data-drinkmove="${dr.id}" data-dir="-1" ${i === 0 ? 'disabled' : ''}>↑</button>
             <button class="btn btn-sm" data-drinkmove="${dr.id}" data-dir="1" ${i === d.drinks.length - 1 ? 'disabled' : ''}>↓</button>
@@ -472,11 +478,29 @@
             ${f('Garnitur', text(`drinks.#${dr.id}.recipe.garnish`))}
             ${f('Rezeptmengen', area(`drinks.#${dr.id}.recipe.amounts`, 'rows="2"'), '', true)}
             ${f('Arbeitsschritte', area(`drinks.#${dr.id}.recipe.steps`, 'rows="3"'), '', true)}
+            <div class="f wide"><span>Verkauf und Station (vorbereitet für Snacks und Bezahlung)</span><small>Ohne Preis ist der Artikel kostenlos und braucht einen Sponsor. Mit Preis ist er kostenpflichtig; Sponsor nur, wenn im Modus „pro Drink“ ausdrücklich zugeordnet.</small></div>
+            ${f('Preis in € (leer = kostenlos)', html`<input type="text" inputmode="decimal" data-priceeuro="${dr.id}" value="${euro(dr.priceCents)}" placeholder="z. B. 3,50">`)}
+            ${f('Mehrwertsteuer', select(`drinks.#${dr.id}.vatRate`, [{ value: '19', label: '19 %' }, { value: '7', label: '7 %' }, { value: '0', label: '0 %' }], { empty: '– nicht angegeben –' }))}
+            ${f('Verkäufer (bei Preis Pflicht)', select(`drinks.#${dr.id}.sellerOrgId`, orgOptions(), { empty: '– keiner –' }))}
+            ${f('Station', select(`drinks.#${dr.id}.stationId`, stationOpts, { empty: false }), 'Wo der Artikel zubereitet bzw. ausgegeben wird.')}
+            ${f('Höchstens pro Bestellung', num(`drinks.#${dr.id}.maxPerOrder`, 'min="1" placeholder="ohne Grenze"'))}
+            ${f('Startbestand für neue Veranstaltungen', num(`drinks.#${dr.id}.initialStock`, 'min="0" placeholder="unbegrenzt"'), 'Wird beim Duplizieren als Bestand gesetzt.')}
+            <div class="f wide"><span>Allergene (LMIV, zusätzlich zum Freitext)</span><div class="row" style="flex-wrap:wrap;gap:.2rem .9rem">${ALLERGENS.map((a) => html`<label class="check"><input type="checkbox" data-allergen="${dr.id}" value="${a.id}" ${(dr.allergenCodes || []).includes(a.id) ? 'checked' : ''}> ${a.name}</label>`)}</div></div>
             <div class="f wide"><div class="row"><span class="muted small">Ausverkauft und Bestand steuert die Bar live unter „Verfügbarkeit“.</span><span class="spacer"></span><button class="btn btn-sm btn-ghost" data-drinkremove="${dr.id}">Drink löschen</button></div></div>
           </div>` : ''}
         </div>`;
       })}
-      <p style="margin-top:1rem"><button class="btn btn-primary" data-act="add-drink">+ Drink hinzufügen</button></p></section>`;
+      <p style="margin-top:1rem"><button class="btn btn-primary" data-act="add-drink">+ Drink hinzufügen</button></p></section>
+      <section class="card stack" style="margin-top:1.5rem"><h3 style="margin:0">Stationen, Mengen und Bezahlung (vorbereitet)</h3>
+        <p class="small muted" style="margin:0">Für Snacks oder eine zweite Theke. Solange die Bezahlung „aus“ ist und kein Artikel einen Preis hat, ändert sich nichts am heutigen Ablauf. Die Anbindung an SumUp-Kartenterminals ist vorbereitet, aber noch nicht gebaut.</p>
+        <div class="f wide"><span>Stationen</span><div class="row">${d.settings.stations.map((st) => html`<span class="org-chip"><input type="text" data-bind="settings.stations.#${st.id}.name" value="${st.name}" style="border:0;width:9rem;font-weight:600">${d.settings.stations.length > 1 ? html`<button class="btn btn-sm btn-ghost" data-stationremove="${st.id}" aria-label="Station entfernen">✕</button>` : ''}</span>`)}
+          <button class="btn btn-sm" data-act="add-station">+ Station</button></div></div>
+        <div class="form-grid">
+          ${f('Artikel pro normaler Bestellung', num('settings.maxItemsPerOrder', 'min="1" max="10"'), 'Standard 1. Bevorzugte Gruppen haben ihre eigene Einstellung.')}
+          ${f('Bezahlung', select('settings.payment.mode', [{ value: 'none', label: 'Aus (alles kostenlos)' }, { value: 'manual', label: 'Von Hand an der Bar bestätigen' }, { value: 'sumup_cloud', label: 'SumUp-Kartenterminal (noch nicht verfügbar)' }], { empty: false }))}
+          ${f('Wann bezahlen?', select('settings.payment.timing', [{ value: 'at_pickup', label: 'Bei der Ausgabe' }, { value: 'before_preparation', label: 'Vor der Zubereitung' }], { empty: false }), 'Offene Zahlungen sperren den entsprechenden Schritt an der Bar.')}
+        </div>
+      </section>`;
   }
 
   function viewOffers() {
@@ -932,6 +956,8 @@ Bis bald am Stand!`;
         <div class="card kpi"><div class="v">${fmtDur(st.medianSecondsToReady)}</div><div class="l">Median Bestellung → abholbereit</div></div>
         <div class="card kpi"><div class="v">${fmtDur(st.medianSecondsReadyToPickup)}</div><div class="l">Median abholbereit → ausgegeben</div></div>
         ${(st.byPriorityGroup || []).map((g) => html`<div class="card kpi"><div class="v">${g.orders}</div><div class="l">★ ${g.name} (${g.drinks} Drinks)</div></div>`)}
+        ${Object.keys(st.byKind || {}).filter((k) => k !== 'drink').map((k) => html`<div class="card kpi"><div class="v">${st.byKind[k]}</div><div class="l">${k === 'snack' ? 'Snacks' : k}</div></div>`)}
+        ${(st.revenueBySeller || []).map((r) => html`<div class="card kpi"><div class="v">${new Intl.NumberFormat('de-DE', { style: 'currency', currency: (d.settings && d.settings.currency) || 'EUR' }).format(r.paidCents / 100)}</div><div class="l">Einnahmen ${r.name || 'ohne Verkäufer'}${r.openCents ? ` · offen ${new Intl.NumberFormat('de-DE', { style: 'currency', currency: (d.settings && d.settings.currency) || 'EUR' }).format(r.openCents / 100)}` : ''}</div></div>`)}
         ${st.memberOrders ? html`<div class="card kpi"><div class="v">${fmtDur(st.medianSecondsToReadyMembers)}</div><div class="l">★ Median persönliche Codes → abholbereit</div></div>` : ''}
       </div>
       <section class="card stack"><h3 style="margin:0">Drinks je Sponsor</h3><p class="small muted">Gemeinsam gesponserte Drinks zählen bei jeder beteiligten Organisation.</p>
@@ -1005,6 +1031,12 @@ Bis bald am Stand!`;
   // Eingaben in gebundene Felder
   main.addEventListener('input', (e) => {
     const el = e.target;
+    if (el.dataset.priceeuro) {
+      const dr = state.draft.drinks.find((x) => x.id === el.dataset.priceeuro);
+      const v = el.value.trim().replace(/\s|€/g, '').replace(',', '.');
+      if (dr) { dr.priceCents = v === '' ? null : Number.isFinite(Number(v)) ? Math.round(Number(v) * 100) : dr.priceCents; changed(); }
+      return;
+    }
     if (el.id === 'memberFilter') {
       state.memberFilter = el.value;
       render();
@@ -1029,6 +1061,16 @@ Bis bald am Stand!`;
       if (state.memberImport) {
         try { state.memberImport.preview = await api('/api/admin/members/import', { method: 'POST', body: { csv: state.memberImport.csv, eventId: state.memberEventId, organization: state.memberOrg, dryRun: true } }); } catch (err) { CB.toast(err.message, 'error'); }
         render();
+      }
+      return;
+    }
+    if (el.dataset.allergen) {
+      const dr = state.draft.drinks.find((x) => x.id === el.dataset.allergen);
+      if (dr) {
+        const set = new Set(dr.allergenCodes || []);
+        if (el.checked) set.add(el.value); else set.delete(el.value);
+        dr.allergenCodes = [...set];
+        changed();
       }
       return;
     }
@@ -1250,6 +1292,11 @@ Bis bald am Stand!`;
       }
       if (ds.groupnewcode) { const g = d.settings.priorityGroups.find((x) => x.id === ds.groupnewcode); if (g) g.code = ''; changed({ rerender: true }); return; }
       if (ds.sectionJump) { state.section = ds.sectionJump; if (ds.sectionJump === 'groups') await loadMembers(); render(); window.scrollTo(0, 0); return; }
+      if (ds.stationremove) {
+        const used = d.drinks.filter((x) => x.stationId === ds.stationremove);
+        if (used.length) { CB.toast(`Station wird noch von ${used.map((x) => x.name).join(', ')} verwendet.`, 'error', 6000); return; }
+        d.settings.stations = d.settings.stations.filter((x) => x.id !== ds.stationremove); changed({ rerender: true }); return;
+      }
       if (ds.windowremove) { d.settings.exclusiveWindows = d.settings.exclusiveWindows.filter((w) => w.id !== ds.windowremove); changed({ rerender: true }); return; }
       if (ds.offerremove) { d.offers = d.offers.filter((o) => o.id !== ds.offerremove); changed({ rerender: true }); return; }
 
@@ -1259,7 +1306,7 @@ Bis bald am Stand!`;
         case 'add-cat': d.categories.push({ id: `cat_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: 'Neue Kategorie' }); changed({ rerender: true }); break;
         case 'add-drink': {
           const id = `drk_${CB.uuid().replace(/-/g, '').slice(0, 12)}`;
-          d.drinks.push({ id, name: '', categoryId: d.categories[0] ? d.categories[0].id : null, shortDescription: '', ingredients: [], allergens: '', alcoholFree: false, alcoholNote: '', imageUrl: '', story: '', recipe: { amounts: '', steps: '', garnish: '', glass: '' }, status: 'hidden', soldOut: false, sponsorOrgIds: [], kind: 'drink', station: 'bar', stock: null, price: null });
+          d.drinks.push({ id, name: '', categoryId: d.categories[0] ? d.categories[0].id : null, shortDescription: '', ingredients: [], allergens: '', alcoholFree: false, alcoholNote: '', imageUrl: '', story: '', recipe: { amounts: '', steps: '', garnish: '', glass: '' }, status: 'hidden', soldOut: false, sponsorOrgIds: [], kind: 'drink', stationId: 'bar', stock: null, initialStock: null, priceCents: null, vatRate: null, sellerOrgId: null, maxPerOrder: null, allergenCodes: [] });
           state.openDrink = id; changed({ rerender: true }); break;
         }
         case 'add-donation': {
@@ -1274,6 +1321,11 @@ Bis bald am Stand!`;
           const prefix = [tpl.numberPrefix, ...'MEGVBHKP'.split('')].find((x) => !used.has(x)) || tpl.numberPrefix;
           const hasMembers = (d.settings.priorityGroups || []).some((g) => g.access === 'personal');
           d.settings.priorityGroups = [...(d.settings.priorityGroups || []), { ...GROUP_BASE, ...tpl, name: tpl.access === 'personal' && hasMembers ? '' : tpl.name, numberPrefix: prefix, id: `pg_${CB.uuid().replace(/-/g, '').slice(0, 12)}` }];
+          changed({ rerender: true }); break;
+        }
+        case 'add-station': {
+          const n = d.settings.stations.length + 1;
+          d.settings.stations = [...d.settings.stations, { id: `stn${Date.now().toString(36)}`, name: `Station ${n}` }];
           changed({ rerender: true }); break;
         }
         case 'add-window':

@@ -66,6 +66,10 @@ Optionen: `--port 8080`, `--host 0.0.0.0`, `--data ./data`, `--admin-password �
 
 Unter „Grunddaten & Einstieg → Ablauf an der Bar“: *Ausführlich* (Übernehmen, Abholbereit, Ausgegeben), *Einfacher Ablauf* (Fertig ruft die Nummer auf, Ausgegeben) oder *Sehr einfach* (nur Ausgegeben, ohne Monitor-Aufruf).
 
+## Snacks und Bezahlung (vorbereitet)
+
+Artikel können Preis, MwSt., Verkäufer, Station, Höchstmenge, Anfangsbestand und Allergene haben (Administration, „Drinks & Kategorien“). Die Bezahlung ist standardmäßig **aus**; mit „Von Hand an der Bar bestätigen“ zeigt die Bar Betrag und die Knöpfe „Bezahlt“/„Erlassen“. Die Anbindung von SumUp-Kartenterminals ist vorbereitet, aber nicht gebaut. Details in docs/ANNAHMEN.md.
+
 ## Hilfe und Änderungen
 
 * `/hilfe` erklärt alle Bereiche, verlinkt aus der Administration („? Hilfe zu diesem Bereich“) und dem Menü „Ansicht wechseln“.

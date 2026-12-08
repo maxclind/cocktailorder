@@ -867,3 +867,93 @@ test('Einfacher Ablauf: Fertig/Ausgegeben bzw. direkt Ausgegeben', async (t) => 
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.ok(r.data.order.readyAt && r.data.order.pickedUpAt);
 });
+
+test('Snacks und Bezahlung vorbereitet: Preis statt Sponsor, Zahlsperre, Bestand bei Storno', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
+  const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
+  const seeded = await require('../server/seed').seedDemoEvent(app.repo);
+  // altes Format: price/station → priceCents/stationId
+  seeded.drinks[0].price = 2.5; delete seeded.drinks[0].priceCents; seeded.drinks[0].station = 'bar'; delete seeded.drinks[0].stationId;
+  delete seeded.settings.stations;
+  await app.repo.saveEvent(seeded);
+  app.closeStreams();
+  const app2 = await createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
+  await new Promise((r) => app2.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app2.server.address().port}`;
+  t.after(() => { app2.closeStreams(); app2.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  let ev = await app2.repo.getActiveEvent();
+  assert.equal(ev.drinks[0].priceCents, 250);
+  assert.equal(ev.drinks[0].stationId, 'bar');
+  assert.deepEqual(ev.settings.stations, [{ id: 'bar', name: 'Bar' }]);
+  assert.equal(ev.settings.payment.mode, 'none');
+  const staff = client(base);
+  const guest = client(base);
+  await staff('POST', '/api/login', { password: 'admin-geheim-1' });
+  ev = (await staff('GET', `/api/admin/events/${ev.id}`)).data.event;
+  const org = ev.organizations[0];
+  // Snack mit Preis, ohne Sponsor; Getränk mit Bestand 2
+  const snack = { id: 'drk_snack0001', name: 'Brezel', categoryId: ev.categories[0].id, shortDescription: 'Laugenbrezel', ingredients: ['Mehl'], status: 'published', kind: 'snack', priceCents: '350', vatRate: 7, sellerOrgId: null, stationId: 'theke', sponsorOrgIds: [], allergenCodes: ['gluten', 'quatsch'], recipe: {} };
+  const drinks = ev.drinks.map((d, i) => (i === 1 ? { ...d, priceCents: null } : i === 0 ? { ...d, priceCents: null } : d)).concat([snack]);
+  let r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, drinks, settings: { stations: [{ id: 'bar', name: 'Bar' }, { id: 'theke', name: 'Snacktheke' }] } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  ev = r.data.event;
+  const sn = ev.drinks.find((d) => d.id === 'drk_snack0001');
+  assert.equal(sn.priceCents, 350);
+  assert.deepEqual(sn.allergenCodes, ['gluten']);
+  const msgs = ev.issues.map((i) => i.path);
+  assert.ok(msgs.includes('drinks.drk_snack0001.sellerOrgId'), 'Verkäufer fehlt');
+  assert.ok(msgs.includes('settings.payment.mode'), 'Bezahlung aus trotz Preis');
+  assert.ok(!msgs.includes('drinks.drk_snack0001.sponsorOrgIds'), 'Preis ersetzt Sponsor');
+  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, drinks: ev.drinks.map((d) => (d.id === sn.id ? { ...d, sellerOrgId: org.id } : d)), settings: { payment: { mode: 'manual', timing: 'at_pickup' }, maxItemsPerOrder: 3 } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  ev = r.data.event;
+  assert.ok(!ev.issues.some((i) => i.severity !== 'warning' && /Brezel|Bezahlung/.test(i.message)), JSON.stringify(ev.issues));
+  assert.equal((await staff('POST', `/api/admin/events/${ev.id}/open`, {})).status, 200);
+  const pub = (await guest('GET', '/api/guest/event')).data.event;
+  const pubSnack = pub.drinks.find((d) => d.id === sn.id);
+  assert.match(pubSnack.priceText, /^3,50\s€$/);
+  assert.deepEqual(pubSnack.sponsors, []);
+  // Bestellung Snack + Drink: Summe offen
+  const drink = ev.drinks[1];
+  await staff('PATCH', `/api/bar/drinks/${drink.id}`, { stock: 2 });
+  r = await guest('POST', '/api/guest/orders', { eventId: ev.id, itemIds: [sn.id, drink.id], idempotencyKey: 'p1', channel: 'kiosk' });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(r.data.order.payment.status, 'open');
+  assert.equal(r.data.order.payment.amountCents, 350);
+  const o = await app2.repo.findOrderByKey('p1');
+  assert.equal(o.lines[0].unitPriceCents, 350);
+  assert.equal(o.lines[0].sellerOrgId, org.id);
+  assert.equal(o.lines[0].stationId, 'theke');
+  assert.match(o.lines[0].sponsorText, /· 3,50\s€/); // Preiszeile statt Sponsortext
+  // Bestand: 2 → 1
+  assert.equal((await app2.repo.getEvent(ev.id)).drinks[1].stock, 1);
+  // Zahlsperre: ausgeben erst nach Bezahlung
+  await staff('POST', `/api/bar/orders/${o.id}/status`, { status: 'ready' });
+  r = await staff('POST', `/api/bar/orders/${o.id}/status`, { status: 'picked_up' });
+  assert.equal(r.data.code, 'payment_open');
+  r = await staff('POST', `/api/bar/orders/${o.id}/payment`, { status: 'paid', station: 'Kasse 1' });
+  assert.equal(r.data.order.payment.status, 'paid');
+  r = await staff('POST', `/api/bar/orders/${o.id}/status`, { status: 'picked_up' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  // Storno gibt Bestand zurück, Rücknahme zieht wieder ab
+  r = await guest('POST', '/api/guest/orders', { eventId: ev.id, itemId: drink.id, idempotencyKey: 'p2', channel: 'kiosk' });
+  assert.equal((await app2.repo.getEvent(ev.id)).drinks[1].stock, 0);
+  await staff('POST', `/api/bar/orders/${r.data.order.id}/status`, { status: 'cancelled', reason: 'Test' });
+  assert.equal((await app2.repo.getEvent(ev.id)).drinks[1].stock, 1);
+  await staff('POST', `/api/bar/orders/${r.data.order.id}/status`, { status: 'new' });
+  assert.equal((await app2.repo.getEvent(ev.id)).drinks[1].stock, 0);
+  // Höchstzahl pro Bestellung
+  r = await guest('POST', '/api/guest/orders', { eventId: ev.id, itemIds: [sn.id, sn.id, sn.id, sn.id], idempotencyKey: 'p3', channel: 'kiosk' });
+  assert.equal(r.data.code, 'too_many');
+  // Auswertung und CSV
+  const st = (await staff('GET', `/api/admin/events/${ev.id}/stats`)).data.stats;
+  assert.equal(st.byKind.snack, 1);
+  assert.equal(st.revenueBySeller[0].paidCents, 350);
+  const csv = (await staff('GET', `/api/admin/events/${ev.id}/orders.csv`)).data;
+  assert.ok(csv.includes('Zahlstatus') && /"3,50";paid;manual;/.test(csv), csv.split('\r\n').slice(0, 3).join('\n'));
+  // Positionen über mehrere Stationen: Bestellstatus wird abgeleitet
+  r = await guest('POST', '/api/guest/orders', { eventId: ev.id, itemIds: [sn.id], idempotencyKey: 'p4', channel: 'kiosk' });
+  const o4 = await app2.repo.findOrderByKey('p4');
+  r = await staff('POST', `/api/bar/orders/${o4.id}/lines/${o4.lines[0].lineId}/status`, { status: 'ready' });
+  assert.equal(r.data.order.status, 'ready');
+});

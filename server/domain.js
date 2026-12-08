@@ -17,6 +17,8 @@ const DEFAULT_TEXTS = {
   pickupHint: 'Wir rufen deine Nummer an der Theke auf. Auf dem Monitor siehst du, wann dein Drink bereit ist.',
   confirmGreeting: 'Danke, {name}!',
   pauseMessage: 'Die Bar macht gerade eine kurze Pause. Bitte versuch es gleich noch einmal.',
+  // Bezahlte Artikel (vorbereitet): {artikel} = Name, {preis} = Preis mit Währung
+  priceLine: '{artikel} · {preis}',
   // {von}, {bis} = Uhrzeiten des Zeitfensters
   exclusiveMessage: 'Von {von} bis {bis} Uhr bestellen nur Mitglieder und Ehrengäste. Ab {bis} Uhr wieder für alle!',
 };
@@ -66,6 +68,84 @@ const GROUP_DEFAULTS = {
   welcomeText: 'Schön, dass du da bist! Du bestellst bequem am Handy und wirst an der Bar bevorzugt.',
 };
 const GROUP_ACCESS = ['personal', 'link'];
+// --- Snacks und Bezahlung (Datenmodell vorbereitet, Bezahlung selbst noch nicht gebaut) ---
+const ITEM_KINDS = ['drink', 'snack'];
+const PAYMENT_MODES = ['none', 'manual', 'sumup_cloud'];
+const PAYMENT_TIMINGS = ['at_pickup', 'before_preparation'];
+const PAYMENT_STATUSES = ['free', 'open', 'paid', 'failed', 'waived', 'refunded'];
+const PAYMENT_SETTLED = ['free', 'paid', 'waived'];
+const DEFAULT_PAYMENT = { mode: 'none', timing: 'at_pickup', readers: [] };
+const DEFAULT_STATIONS = [{ id: 'bar', name: 'Bar' }];
+// Die 14 Hauptallergene nach LMIV (Anhang II)
+const ALLERGENS = [
+  ['gluten', 'Glutenhaltiges Getreide'], ['crustaceans', 'Krebstiere'], ['eggs', 'Eier'], ['fish', 'Fisch'],
+  ['peanuts', 'Erdnüsse'], ['soy', 'Soja'], ['milk', 'Milch (Laktose)'], ['nuts', 'Schalenfrüchte'],
+  ['celery', 'Sellerie'], ['mustard', 'Senf'], ['sesame', 'Sesam'], ['sulphites', 'Schwefeldioxid/Sulfite'],
+  ['lupin', 'Lupinen'], ['molluscs', 'Weichtiere'],
+].map(([id, name]) => ({ id, name }));
+const ALLERGEN_IDS = ALLERGENS.map((a) => a.id);
+
+const isPaidItem = (item) => Number.isInteger(item && item.priceCents) && item.priceCents > 0;
+
+function paymentSettings(event) {
+  const p = { ...DEFAULT_PAYMENT, ...((event.settings && event.settings.payment) || {}) };
+  if (!PAYMENT_MODES.includes(p.mode)) p.mode = 'none';
+  if (!PAYMENT_TIMINGS.includes(p.timing)) p.timing = 'at_pickup';
+  p.readers = Array.isArray(p.readers) ? p.readers : [];
+  return p;
+}
+
+function stations(event) {
+  const list = event.settings && Array.isArray(event.settings.stations) && event.settings.stations.length ? event.settings.stations : DEFAULT_STATIONS;
+  return list.map((st) => ({ id: st.id, name: st.name }));
+}
+
+function formatPrice(cents, currency = 'EUR') {
+  return new Intl.NumberFormat('de-DE', { style: 'currency', currency }).format((cents || 0) / 100);
+}
+
+// Altes Format (price in Euro, station als Freitext) auf priceCents/stationId umstellen.
+function migrateItems(event) {
+  let changed = false;
+  const s = event.settings || (event.settings = {});
+  if (!Array.isArray(s.stations) || !s.stations.length) {
+    const names = [...new Set((event.drinks || []).map((d) => d.stationId || d.station || 'bar'))];
+    s.stations = names.map((n) => (n === 'bar' ? { id: 'bar', name: 'Bar' } : { id: slugify(n) || newId('stn'), name: n }));
+    changed = true;
+  }
+  if (!s.payment) { s.payment = { ...DEFAULT_PAYMENT }; changed = true; }
+  if (!s.currency) { s.currency = 'EUR'; changed = true; }
+  if (s.maxItemsPerOrder == null) { s.maxItemsPerOrder = 1; changed = true; }
+  for (const d of event.drinks || []) {
+    if (!('priceCents' in d)) {
+      d.priceCents = typeof d.price === 'number' && d.price > 0 ? Math.round(d.price * 100) : null;
+      delete d.price;
+      changed = true;
+    }
+    if (!('stationId' in d)) {
+      const n = d.station || 'bar';
+      d.stationId = (s.stations.find((x) => x.id === n || x.name === n) || s.stations[0]).id;
+      delete d.station;
+      changed = true;
+    }
+    for (const [k, v] of [['vatRate', null], ['sellerOrgId', null], ['maxPerOrder', null], ['initialStock', null], ['allergenCodes', []]]) {
+      if (!(k in d)) { d[k] = v; changed = true; }
+    }
+  }
+  return changed;
+}
+
+// Bestellstatus aus den Positionen ableiten (für Bestellungen über mehrere Stationen):
+// erst abgeholt, wenn alles abgeholt ist; abholbereit, wenn alles mindestens bereit ist.
+function deriveOrderStatus(lines) {
+  const st = lines.map((l) => l.status).filter((x) => x && x !== 'cancelled');
+  if (!st.length) return 'cancelled';
+  if (st.every((x) => x === 'picked_up')) return 'picked_up';
+  if (st.every((x) => x === 'ready' || x === 'picked_up')) return 'ready';
+  if (st.some((x) => x !== 'new')) return 'in_progress';
+  return 'new';
+}
+
 // Ablauf an der Bar: Anzahl der Tipps pro Bestellung
 const WORKFLOWS = ['full', 'simple', 'direct'];
 
@@ -479,6 +559,10 @@ function emptyEvent(name) {
       monitorReadyMinutes: 10,
       monitor: { ...DEFAULT_MONITOR },
       priorityGroups: [],
+      stations: DEFAULT_STATIONS.map((x) => ({ ...x })),
+      currency: 'EUR',
+      maxItemsPerOrder: 1, // Artikel je normaler Bestellung (Gruppen: drinksPerOrder)
+      payment: { ...DEFAULT_PAYMENT, readers: [] },
       exclusiveWindows: [],
       donation: { ...DEFAULT_DONATION, options: [] },
       hostLabel: '',
@@ -517,9 +601,14 @@ function emptyDrink() {
     sponsorOrgIds: [],
     // Erweiterbarkeit (Snacks, Stationen, Bestand, spätere Bezahlung):
     kind: 'drink', // drink | snack | ...
-    station: 'bar', // Thekenfilter: welche Station bereitet den Artikel zu
+    stationId: 'bar', // welche Station bereitet den Artikel zu (settings.stations)
     stock: null, // null = unbegrenzt, Zahl = Restbestand; bei 0 automatisch ausverkauft
-    price: null, // null = kostenlos (Bezahlung ist noch nicht umgesetzt)
+    initialStock: null, // Startbestand für neue Veranstaltungen (Duplizieren)
+    priceCents: null, // null = kostenlos; Ganzzahl in Cent = kostenpflichtig (Bezahlung vorbereitet)
+    vatRate: null, // z. B. 19 oder 7
+    sellerOrgId: null, // Verkäufer (ein SumUp-Konto gehört genau einem Händler), Pflicht bei Preis
+    maxPerOrder: null, // höchstens so viele je Bestellung
+    allergenCodes: [], // 14 Hauptallergene nach LMIV, zusätzlich zum Freitext
   };
 }
 
@@ -546,6 +635,8 @@ function resolveSponsors(event, drink) {
   if (rule.mode === 'single') ids = rule.singleOrgId ? [rule.singleOrgId] : [];
   else if (rule.mode === 'joint') ids = rule.jointOrgIds || [];
   else if (rule.mode === 'perDrink') ids = (drink && drink.sponsorOrgIds) || [];
+  // Bezahlte Artikel sind nur gesponsert, wenn ihnen im Modus „pro Drink“ ausdrücklich Sponsoren zugeordnet sind.
+  if (isPaidItem(drink) && rule.mode !== 'perDrink') ids = [];
   const seen = new Set();
   const out = [];
   for (const id of ids) {
@@ -571,7 +662,7 @@ function fillTemplate(template, vars) {
 function sponsorLine(event, kind, drinkName, sponsorNames, callName) {
   const texts = { ...DEFAULT_TEXTS, ...((event.settings && event.settings.texts) || {}) };
   const tpl = texts[kind] || DEFAULT_TEXTS[kind];
-  return fillTemplate(tpl, { drink: drinkName, sponsoren: joinNames(sponsorNames), name: callName || '' });
+  return fillTemplate(tpl, { drink: drinkName, artikel: drinkName, sponsoren: joinNames(sponsorNames), name: callName || '' });
 }
 
 /** Snapshot, der bei Annahme einer Bestellung dauerhaft in der Bestellung gespeichert wird. */
@@ -611,6 +702,9 @@ function organizationReferences(event, orgId) {
   for (const o of event.offers || []) {
     if (o.orgId === orgId) refs.push({ type: 'offer', id: o.id, label: `Angebot „${o.label || 'ohne Titel'}“`, active: true });
   }
+  for (const d of event.drinks || []) {
+    if (d.sellerOrgId === orgId) refs.push({ type: 'seller', id: d.id, label: `Verkäufer von „${d.name || 'ohne Namen'}“`, active: d.status === 'published' });
+  }
   for (const o of ((event.settings && event.settings.donation && event.settings.donation.options) || [])) {
     if (o.orgId === orgId) refs.push({ type: 'donation', id: o.id, label: `Spende „${o.label || 'ohne Titel'}“`, active: o.active !== false });
   }
@@ -637,6 +731,8 @@ function reassignOrganization(event, orgId, replacementId) {
   if (rule.singleOrgId === orgId) rule.singleOrgId = replacementId || null;
   rule.jointOrgIds = swap(rule.jointOrgIds);
   for (const d of event.drinks) d.sponsorOrgIds = swap(d.sponsorOrgIds);
+  for (const d of event.drinks) if (d.sellerOrgId === orgId) d.sellerOrgId = replacementId || null;
+  for (const r of ((event.settings.payment && event.settings.payment.readers) || [])) if (r.sellerOrgId === orgId) r.sellerOrgId = replacementId || null;
   for (const o of event.offers) if (o.orgId === orgId) o.orgId = replacementId || null;
   if (event.settings.intro) event.settings.intro.orgIds = swap(event.settings.intro.orgIds);
   for (const o of ((event.settings.donation && event.settings.donation.options) || [])) if (o.orgId === orgId) o.orgId = replacementId || null;
@@ -674,7 +770,7 @@ function validateSponsorRule(event) {
       if (d.status !== 'published') continue;
       const ids = d.sponsorOrgIds || [];
       const label = d.name ? `„${d.name}“` : 'ohne Namen';
-      if (ids.length === 0) issues.push(issue(`drinks.${d.id}.sponsorOrgIds`, `Drink ${label}: Es ist kein Sponsor zugeordnet.`));
+      if (ids.length === 0 && !isPaidItem(d)) issues.push(issue(`drinks.${d.id}.sponsorOrgIds`, `Drink ${label}: Es ist kein Sponsor zugeordnet (oder ein Preis, dann ist der Artikel kostenpflichtig).`));
       const missing = ids.filter((id) => !orgIds.has(id));
       if (missing.length) issues.push(issue(`drinks.${d.id}.sponsorOrgIds`, `Drink ${label}: Eine zugeordnete Organisation gehört nicht mehr zur Veranstaltung.`));
     }
@@ -731,6 +827,21 @@ function validateEvent(event) {
   if (intro.type === 'text' && !String(intro.title || intro.text || '').trim() && !(intro.orgIds || []).length) {
     issues.push(issue('settings.intro.text', 'Für den Text-Einstieg fehlt Titel, Text oder eine vorgestellte Organisation.'));
   }
+  const pay = paymentSettings(event);
+  const stationIds = new Set(stations(event).map((x) => x.id));
+  for (const d of published) {
+    const label = d.name ? `„${d.name}“` : 'ohne Namen';
+    if (d.stationId && !stationIds.has(d.stationId)) issues.push(issue(`drinks.${d.id}.stationId`, `Artikel ${label}: Die Station gibt es nicht mehr.`));
+    if (d.priceCents != null && !(Number.isInteger(d.priceCents) && d.priceCents >= 0)) issues.push(issue(`drinks.${d.id}.priceCents`, `Artikel ${label}: Der Preis ist ungültig.`));
+    if (isPaidItem(d)) {
+      if (!d.sellerOrgId) issues.push(issue(`drinks.${d.id}.sellerOrgId`, `Artikel ${label}: Bei einem Preis muss ein Verkäufer (Organisation) gewählt sein.`));
+      else if (!orgs.some((o) => o.id === d.sellerOrgId)) issues.push(issue(`drinks.${d.id}.sellerOrgId`, `Artikel ${label}: Der Verkäufer gehört nicht mehr zur Veranstaltung.`));
+      if (d.vatRate != null && ![0, 7, 19].includes(Number(d.vatRate))) issues.push(issue(`drinks.${d.id}.vatRate`, `Artikel ${label}: Mehrwertsteuersatz 0, 7 oder 19 %.`, 'warning'));
+      if (pay.mode === 'none') issues.push(issue(`settings.payment.mode`, `Artikel ${label} hat einen Preis, aber die Bezahlung ist aus. Bitte Bezahlart wählen oder den Preis entfernen.`));
+    }
+    if ((d.allergenCodes || []).some((c) => !ALLERGEN_IDS.includes(c))) issues.push(issue(`drinks.${d.id}.allergenCodes`, `Artikel ${label}: Unbekanntes Allergen.`));
+  }
+  if (!(Number(s.maxItemsPerOrder || 1) >= 1 && Number(s.maxItemsPerOrder || 1) <= 10)) issues.push(issue('settings.maxItemsPerOrder', 'Artikel pro Bestellung: 1 bis 10.'));
   if (s.workflow && !WORKFLOWS.includes(s.workflow)) issues.push(issue('settings.workflow', 'Unbekannter Ablauf an der Bar.'));
   const groups = priorityGroups(event).filter((g) => g.active);
   const noUrl = !s.guestAccess || (!s.guestAccess.localUrl && !s.guestAccess.publicUrl);
@@ -825,6 +936,8 @@ function publicEventView(event) {
       return { personal: personal.length > 0, personalLabel: personal[0] ? personal[0].label : 'Mitglied', orgNames, link: groups.some((g) => g.access === 'link') };
     })(),
     exclusiveWindows: publicExclusiveWindows(event),
+    maxItemsPerOrder: Math.max(1, Number(s.maxItemsPerOrder) || 1),
+    currency: s.currency || 'EUR',
     kioskResetSeconds: s.kioskResetSeconds,
     idleResetSeconds: s.idleResetSeconds,
     hostLabel: s.hostLabel,
@@ -849,8 +962,12 @@ function publicEventView(event) {
           story: d.story,
           soldOut: !!d.soldOut || d.stock === 0,
           kind: d.kind || 'drink',
+          priceCents: isPaidItem(d) ? d.priceCents : null,
+          priceText: isPaidItem(d) ? formatPrice(d.priceCents, s.currency || 'EUR') : '',
+          allergenCodes: d.allergenCodes || [],
+          maxPerOrder: d.maxPerOrder || null,
           sponsors: sp.map((o) => ({ id: o.id, name: o.name, logoUrl: o.logoUrl })),
-          sponsorLine: sponsorLine(event, 'menuSponsorLine', d.name, sp.map((o) => o.name)),
+          sponsorLine: sp.length ? sponsorLine(event, 'menuSponsorLine', d.name, sp.map((o) => o.name)) : fillTemplate(({ ...DEFAULT_TEXTS, ...(s.texts || {}) }).priceLine, { artikel: d.name, drink: d.name, preis: formatPrice(d.priceCents, s.currency || 'EUR') }),
         };
       }),
     donation: publicDonation(event),
@@ -884,6 +1001,7 @@ function duplicateEvent(event, newName) {
   copy.settings.donation = donationSettings(copy);
   // Gruppenlinks gelten nur für eine Veranstaltung: neue Codes, Zeiten bleiben zum Anpassen.
   migratePriorityGroups(copy);
+  migrateItems(copy);
   copy.settings.priorityGroups = priorityGroups(copy).map((g) => ({ ...g, id: newId('pg'), code: g.access === 'link' ? generateMemberCode() : '' }));
   copy.organizations.forEach((o) => { o.id = remap(o.id, 'org'); });
   copy.categories.forEach((c) => { c.id = remap(c.id, 'cat'); });
@@ -895,9 +1013,12 @@ function duplicateEvent(event, newName) {
     d.categoryId = m(d.categoryId);
     d.sponsorOrgIds = (d.sponsorOrgIds || []).map(m);
     d.soldOut = false;
+    d.stock = typeof d.initialStock === 'number' ? d.initialStock : null; // Bestand beginnt neu
+    d.sellerOrgId = m(d.sellerOrgId);
   });
   copy.offers.forEach((o) => { o.id = newId('off'); o.orgId = m(o.orgId); });
   copy.settings.intro.orgIds = (copy.settings.intro.orgIds || []).map(m);
+  copy.settings.payment.readers = (copy.settings.payment.readers || []).map((r) => ({ ...r, sellerOrgId: m(r.sellerOrgId) }));
   copy.settings.donation.options.forEach((o) => {
     const nid = newId('don');
     if (copy.settings.donation.monitorOptionId === o.id) copy.settings.donation.monitorOptionId = nid;
@@ -931,12 +1052,22 @@ function computeStats(event, orders, offerClicks, donationClicks) {
   const memberWait = [];
   const memberIds = new Set();
   const byGroup = new Map();
+  const byKind = {};
+  const revenueBySeller = new Map();
   for (const o of real) {
     byStatus[o.status] = (byStatus[o.status] || 0) + 1;
     if (o.status === 'cancelled') continue;
     for (const line of o.lines) {
       const dk = line.itemId;
       if (!byDrink.has(dk)) byDrink.set(dk, { drinkId: dk, name: line.name, kind: line.kind, count: 0, pickedUp: 0 });
+      byKind[line.kind || 'drink'] = (byKind[line.kind || 'drink'] || 0) + (line.quantity || 1);
+      if (line.unitPriceCents && line.sellerOrgId) {
+        const settled = o.payment && ['paid', 'waived'].includes(o.payment.status);
+        if (!revenueBySeller.has(line.sellerOrgId)) revenueBySeller.set(line.sellerOrgId, { orgId: line.sellerOrgId, name: ((event.organizations || []).find((x) => x.id === line.sellerOrgId) || {}).name || '', paidCents: 0, openCents: 0 });
+        const r = revenueBySeller.get(line.sellerOrgId);
+        const amount = line.unitPriceCents * (line.quantity || 1);
+        if (settled && o.payment.status === 'paid') r.paidCents += amount; else if (!settled) r.openCents += amount;
+      }
       const db = byDrink.get(dk);
       db.count += line.quantity || 1;
       if (o.status === 'picked_up') db.pickedUp += line.quantity || 1;
@@ -982,6 +1113,8 @@ function computeStats(event, orders, offerClicks, donationClicks) {
     memberOrders,
     distinctMembers: memberIds.size,
     byPriorityGroup: [...byGroup.values()],
+    byKind,
+    revenueBySeller: [...revenueBySeller.values()],
     medianSecondsToReadyMembers: median(memberWait),
     donationClicks: donationSettings(event).options.map((o) => ({ optionId: o.id, label: o.label, type: o.type, clicks: (donationClicks && donationClicks[o.id]) || 0 })),
     offerClicks: (event.offers || []).map((o) => ({ offerId: o.id, label: o.label, clicks: (offerClicks && offerClicks[o.id]) || 0 })),
@@ -1001,6 +1134,20 @@ module.exports = {
   GROUP_DEFAULTS,
   GROUP_ACCESS,
   WORKFLOWS,
+  ITEM_KINDS,
+  PAYMENT_MODES,
+  PAYMENT_TIMINGS,
+  PAYMENT_STATUSES,
+  PAYMENT_SETTLED,
+  DEFAULT_PAYMENT,
+  ALLERGENS,
+  ALLERGEN_IDS,
+  isPaidItem,
+  paymentSettings,
+  stations,
+  formatPrice,
+  migrateItems,
+  deriveOrderStatus,
   migratePriorityGroups,
   priorityGroups,
   normalizeGroup,
