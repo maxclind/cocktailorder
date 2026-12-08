@@ -185,8 +185,46 @@
       <label class="btn btn-sm">Hochladen<input type="file" accept="${accept}" data-upload="${path}" class="hidden"></label>
       ${v ? html`<button class="btn btn-sm btn-ghost" data-clear="${path}">Entfernen</button>` : ''}</div>`;
   };
+  // Prüfmeldungen verlinken auf die betroffene Stelle (Bereich, Eintrag, Feld).
+  const ISSUE_SECTIONS = [
+    [/^(name|slug|settings\.(orderPrefix|intro|kioskResetSeconds|idleResetSeconds|hostLabel))/, 'basics'],
+    [/^organizations/, 'orgs'], [/^sponsorRule/, 'sponsor'], [/^(drinks|categories|media)/, 'drinks'], [/^offers/, 'offers'],
+    [/^settings\.donation/, 'donation'], [/^settings\.(guestGroups|exclusiveWindows)/, 'guests'],
+    [/^settings\.(members|guestAccess|mobileOrdering|mobileMaxActiveOrders)/, 'access'],
+    [/^settings\.monitor/, 'monitor'], [/^settings\.texts/, 'texts'],
+  ];
+  const issueSection = (path) => (ISSUE_SECTIONS.find(([re]) => re.test(path || '')) || [])[1] || null;
+  const issueLink = (i) => (issueSection(i.path) ? html` <button type="button" class="issue-go" data-issuego="${i.path}">Zur Stelle →</button>` : '');
+  const issueItems = (issues) => issues.map((i) => html`<li class="${i.severity === 'warning' ? 'warning' : ''}">${i.severity === 'warning' ? 'Hinweis: ' : ''}${i.message}${issueLink(i)}</li>`);
+
+  async function goToIssue(path) {
+    const section = issueSection(path);
+    if (!section) return;
+    // Einträge in Listen: „drinks.<id>.feld“ entspricht data-bind „drinks.#<id>.feld“
+    const m = /^(drinks|offers|organizations|categories)\.([^.#]+)(?:\.(.+))?$/.exec(path);
+    const bind = m ? `${m[1]}.#${m[2]}${m[3] ? `.${m[3]}` : ''}` : path;
+    if (m && m[1] === 'drinks') state.openDrink = m[2];
+    state.section = section;
+    render();
+    window.scrollTo(0, 0);
+    await new Promise((r) => requestAnimationFrame(r));
+    const esc = (v) => (window.CSS && CSS.escape ? CSS.escape(v) : v.replace(/"/g, '\\"'));
+    let target = main.querySelector(`[data-bind="${esc(bind)}"]`);
+    // Kein genaues Feld (z. B. „drinks“ oder „offers.<id>“): erstes Feld darunter bzw. der Eintrag
+    if (!target) target = main.querySelector(`[data-bind^="${esc(bind)}."]`);
+    if (!target && m) target = main.querySelector(`[data-bind^="${esc(`${m[1]}.#${m[2]}`)}"]`);
+    if (!target) return;
+    const box = target.closest('.list-item, .card, label, .f') || target;
+    box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    box.classList.add('issue-target');
+    setTimeout(() => box.classList.remove('issue-target'), 2600);
+    if (target.type !== 'checkbox' && target.type !== 'radio' && target.type !== 'hidden' && !target.classList.contains('hidden')) {
+      try { target.focus({ preventScroll: true }); } catch { /* egal */ }
+    }
+  }
+
   const issuesList = (issues) => (issues.length
-    ? html`<ul class="issues">${issues.map((i) => html`<li class="${i.severity === 'warning' ? 'warning' : ''}">${i.severity === 'warning' ? 'Hinweis: ' : ''}${i.message}</li>`)}</ul>`
+    ? html`<ul class="issues">${issueItems(issues)}</ul>`
     : html`<ul class="issues"><li class="ok">Alles vollständig. Die Veranstaltung kann geöffnet werden.</li></ul>`);
   const orgOptions = () => state.draft.organizations.map((o) => ({ value: o.id, label: o.name || '(ohne Namen)' }));
 
@@ -466,7 +504,7 @@
           ${f('Text', area('settings.donation.text', 'rows="2" maxlength="300"'), 'Bitte deutlich machen, dass es freiwillig ist.', true)}
         </div>
       </section>
-      ${issues.length ? html`<ul class="issues">${issues.map((i) => html`<li class="${i.severity === 'warning' ? 'warning' : ''}">${i.message}</li>`)}</ul>` : ''}
+      ${issues.length ? html`<ul class="issues">${issueItems(issues)}</ul>` : ''}
       ${dn.options.map((o) => {
         const p = `settings.donation.options.#${o.id}`;
         const t = DONATION_TYPES[o.type] || DONATION_TYPES.paypal;
@@ -559,7 +597,7 @@
     const mem = d.settings.members || {};
     return html`<h2>★ Ehrengäste & Zeitfenster</h2>
       <p class="muted">Gruppen anderer Organisationen, z. B. eine BAG, die sich am Stand trifft. Jede Gruppe bekommt einen Gruppenlink bzw. QR-Code. Wer ihn öffnet, bestellt <strong>nur im Zeitfenster der Gruppe</strong> wie ein Mitglied: am Handy, auch wenn die Handybestellung sonst aus ist, mit eigener Nummer (${gg.numberPrefix || 'E'}-001) und an der Bar oben. Vorher und danach ist man ein ganz normaler Gast. Pro Handy gilt das übliche Limit offener Bestellungen.</p>
-      ${issues.length ? html`<ul class="issues">${issues.map((i) => html`<li class="${i.severity === 'warning' ? 'warning' : ''}">${i.message}</li>`)}</ul>` : ''}
+      ${issues.length ? html`<ul class="issues">${issueItems(issues)}</ul>` : ''}
       <section class="card stack"><h3 style="margin:0">Einstellungen</h3>
         <div class="form-grid">
           ${f('Bezeichnung', text('settings.guestGroups.label', 'maxlength="24"'), 'Markierung an der Bar und am Handy.')}
@@ -1097,6 +1135,7 @@ Bis bald am Stand!`;
     const d = state.draft;
     const ds = b.dataset;
     try {
+      if (ds.issuego) { await goToIssue(ds.issuego); return; }
       if (ds.sectionGo) { if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return; } state.section = ds.sectionGo; if (ds.sectionGo === 'members') await loadMembers(); render(); window.scrollTo(0, 0); return; }
       if (ds.memberqr) { state.memberQr = ds.memberqr; render(); return; }
       if (ds.act === 'member-import-cancel') { state.memberImport = null; render(); return; }

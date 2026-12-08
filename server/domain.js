@@ -657,10 +657,10 @@ function validateEvent(event) {
   }
   for (const g of activeGroups) {
     const label = g.name ? `„${g.name}“` : 'ohne Namen';
-    if (!String(g.name || '').trim()) issues.push(issue(`settings.guestGroups.#${g.id}.name`, 'Eine Ehrengast-Gruppe hat keinen Namen.'));
+    if (!String(g.name || '').trim()) issues.push(issue(`settings.guestGroups.groups.#${g.id}.name`, 'Eine Ehrengast-Gruppe hat keinen Namen.'));
     const st = windowState(g.from, g.until);
-    if (st === 'invalid') issues.push(issue(`settings.guestGroups.#${g.id}.from`, `Ehrengäste ${label}: Das Zeitfenster fehlt oder endet vor dem Beginn.`));
-    else if (st === 'after') issues.push(issue(`settings.guestGroups.#${g.id}.until`, `Ehrengäste ${label}: Das Zeitfenster liegt in der Vergangenheit.`, 'warning'));
+    if (st === 'invalid') issues.push(issue(`settings.guestGroups.groups.#${g.id}.from`, `Ehrengäste ${label}: Das Zeitfenster fehlt oder endet vor dem Beginn.`));
+    else if (st === 'after') issues.push(issue(`settings.guestGroups.groups.#${g.id}.until`, `Ehrengäste ${label}: Das Zeitfenster liegt in der Vergangenheit.`, 'warning'));
   }
   for (const w of Array.isArray(s.exclusiveWindows) ? s.exclusiveWindows : []) {
     const st = windowState(w.from, w.until);
