@@ -285,3 +285,13 @@ table.t th { background: #f6f7f4; font-size: .85rem; }
 .viewmenu-list .btn { margin: .25rem .5rem; }
 .pw-wrap { position: relative; }
 .pw-wrap button { position: absolute; right: .4rem; top: 50%; transform: translateY(-50%); }
+
+/* ---------- Vollbild & verstecktes Team-Menü ---------- */
+.fs-prompt { position: fixed; inset: 0; z-index: 2000; background: rgba(0,0,0,.55); display: grid; place-items: center; cursor: pointer; }
+.fs-prompt > div { background: #fff; color: var(--ink); border-radius: 18px; padding: 1.5rem 2rem; text-align: center; max-width: 90vw; box-shadow: var(--shadow); display: grid; gap: .4rem; }
+.fs-prompt strong { font-size: 1.6rem; }
+.fs-prompt span { color: var(--muted); }
+.staff-corner { position: fixed; top: 0; left: 0; width: 70px; height: 70px; z-index: 1500; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; touch-action: none; }
+.staff-corner.pressing { background: radial-gradient(circle at 0 0, rgba(242,183,5,.55), transparent 70%); }
+.staff-overlay { position: fixed; inset: 0; z-index: 2100; background: rgba(0,0,0,.5); display: grid; place-items: center; }
+.staff-panel { position: static; min-width: 300px; font-size: 1rem; }

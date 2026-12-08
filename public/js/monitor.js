@@ -106,5 +106,6 @@
   CB.live({ onChange: load, onStatus: (ok) => $('offline').classList.toggle('hidden', ok), pollMs: 7000 });
   // Vollbild per Antippen/Klick (Browser erlauben das nur nach Nutzeraktion)
   document.body.addEventListener('click', () => { if (!eventId && !document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {}); });
+  CB.hiddenStaffMenu('/monitor');
   load();
 })();

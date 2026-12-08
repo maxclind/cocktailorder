@@ -522,5 +522,6 @@
   // Unbestätigte Versuche nach Neuladen weiter auflösen
   setInterval(() => { if (state.pending && state.screen === 'pending') resolvePending(); }, 5000);
 
+  if (MODE === 'kiosk') CB.hiddenStaffMenu('/kiosk');
   loadEvent();
 })();

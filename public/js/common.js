@@ -167,31 +167,132 @@ const CB = (() => {
     }
   }, true);
 
+  // ---------------------------------------------------------------------------
+  // Vollbild. Browser erlauben Vollbild nur nach einem Antippen und beenden es bei jedem Seitenwechsel.
+  // Deshalb merkt sich das Gerät den Wunsch („Vollbild beim Wechseln“) und bittet nach dem Wechsel
+  // um ein einziges Antippen. Als Home-Bildschirm-App (iPad) ist die Seite ohnehin randlos.
+
+  const FS_KEY = 'cb.fullscreen';
+  const fsPref = () => { try { return localStorage.getItem(FS_KEY) !== '0'; } catch { return true; } };
+  const setFsPref = (on) => { try { localStorage.setItem(FS_KEY, on ? '1' : '0'); } catch { /* egal */ } };
+  const fsSupported = () => { const d = document.documentElement; return !!(d.requestFullscreen || d.webkitRequestFullscreen); };
+  const isStandalone = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  const isFullscreen = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+  function enterFullscreen() {
+    const d = document.documentElement;
+    const fn = d.requestFullscreen || d.webkitRequestFullscreen;
+    if (!fn) return Promise.reject(new Error('nicht unterstützt'));
+    try { const r = fn.call(d); return r && r.then ? r : Promise.resolve(); } catch (e) { return Promise.reject(e); }
+  }
+  function exitFullscreen() {
+    const fn = document.exitFullscreen || document.webkitExitFullscreen;
+    if (fn && isFullscreen()) try { const r = fn.call(document); if (r && r.catch) r.catch(() => {}); } catch { /* egal */ }
+  }
+
+  // Nach einem Wechsel über das Menü (?vollbild=1): ein Antippen startet das Vollbild.
+  function fullscreenAfterSwitch() {
+    const params = new URLSearchParams(location.search);
+    if (params.get('vollbild') !== '1') return;
+    params.delete('vollbild');
+    const clean = location.pathname + (params.toString() ? `?${params}` : '') + location.hash;
+    history.replaceState(null, '', clean);
+    if (isStandalone() || isFullscreen()) return;
+    const ov = document.createElement('div');
+    ov.className = 'fs-prompt';
+    ov.setAttribute('role', 'button');
+    ov.tabIndex = 0;
+    ov.innerHTML = fsSupported()
+      ? '<div><strong>Antippen für Vollbild</strong><span>Menü später: oben links 2 Sekunden gedrückt halten</span></div>'
+      : '<div><strong>Vollbild ist in diesem Browser nicht möglich</strong><span>Tipp fürs iPad/iPhone: Teilen → „Zum Home-Bildschirm“ und von dort starten. Antippen zum Schließen.</span></div>';
+    const go = () => { ov.remove(); if (fsSupported()) enterFullscreen().catch(() => {}); };
+    ov.addEventListener('click', go);
+    ov.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') go(); });
+    document.body.appendChild(ov);
+  }
+
   // Umschalter zwischen den Ansichten für Team-Geräte (Bar, Ausgabe, Monitor, Gäste-iPad, Administration).
-  async function staffNav(el, current) {
-    if (!el) return;
+  // Ziele öffnen im selben Fenster; mit „Vollbild beim Wechseln“ geht es danach randlos weiter.
+  function navTarget(href) {
+    if (!fsPref()) return href;
+    return href + (href.includes('?') ? '&' : '?') + 'vollbild=1';
+  }
+
+  async function menuHtml(current) {
     let role = null;
     try { role = (await api('/api/session')).role; } catch { /* offline: Menü trotzdem zeigen */ }
-    const item = (href, label, opts = {}) => html`<a href="${href}" ${opts.blank ? raw('target="_blank" rel="noopener"') : ''} ${current === href ? raw('aria-current="page"') : ''}>${label}</a>`;
-    el.innerHTML = String(html`<details class="viewmenu">
-      <summary>Ansicht wechseln ▾</summary>
-      <div class="viewmenu-list">
+    const item = (href, label) => html`<a href="${navTarget(href)}" data-nav ${current === href ? raw('aria-current="page"') : ''}>${label}</a>`;
+    return { role, markup: html`
         ${item('/bar?view=prep', 'Bar · Zubereitung')}
         ${item('/bar?view=pickup', 'Ausgabe')}
         ${item('/bar?view=avail', 'Verfügbarkeit & Pause')}
-        ${item('/monitor', 'Abholmonitor (neues Fenster)', { blank: true })}
-        ${item('/kiosk', 'Gäste-iPad (neues Fenster)', { blank: true })}
-        ${role === 'admin' ? item('/admin', 'Administration') : item('/login?next=/admin&need=admin', 'Administration (Admin-Passwort)')}
+        ${item('/monitor', 'Abholmonitor')}
+        ${item('/kiosk', 'Gäste-iPad')}
+        ${role === 'admin' ? item('/admin', 'Administration') : html`<a href="/login?next=/admin&need=admin">Administration (Admin-Passwort)</a>`}
         <hr>
-        <span class="small muted">Angemeldet als ${role === 'admin' ? 'Admin' : role === 'bar' ? 'Bar-Team' : '–'}</span>
-        <button type="button" class="btn btn-sm" data-logout>Abmelden</button>
-      </div></details>`);
-    el.querySelector('[data-logout]').addEventListener('click', async () => {
+        <label class="check small" style="padding:0 .75rem"><input type="checkbox" data-fspref ${fsPref() ? 'checked' : ''}> Vollbild beim Wechseln</label>
+        ${fsSupported() ? html`<button type="button" class="btn btn-sm" data-fstoggle>${isFullscreen() ? 'Vollbild beenden' : 'Vollbild jetzt'}</button>` : ''}
+        <span class="small muted">Angemeldet als ${role === 'admin' ? 'Admin' : role === 'bar' ? 'Bar-Team' : '– (nicht angemeldet)'}</span>
+        ${role ? html`<button type="button" class="btn btn-sm" data-logout>Abmelden</button>` : html`<a href="/login?next=${encodeURIComponent(location.pathname)}">Anmelden</a>`}` };
+  }
+
+  function wireMenu(root) {
+    const logout = root.querySelector('[data-logout]');
+    if (logout) logout.addEventListener('click', async () => {
       try { await api('/api/logout', { method: 'POST' }); } catch { /* egal */ }
       location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
     });
-    document.addEventListener('click', (e) => { const d = el.querySelector('details'); if (d && d.open && !el.contains(e.target)) d.open = false; });
+    const pref = root.querySelector('[data-fspref]');
+    if (pref) pref.addEventListener('change', () => {
+      setFsPref(pref.checked);
+      root.querySelectorAll('[data-nav]').forEach((a) => {
+        const base = a.getAttribute('href').replace(/[?&]vollbild=1$/, '');
+        a.setAttribute('href', navTarget(base));
+      });
+    });
+    const tog = root.querySelector('[data-fstoggle]');
+    if (tog) tog.addEventListener('click', () => {
+      if (isFullscreen()) exitFullscreen(); else enterFullscreen().catch(() => toast('Vollbild ist hier nicht möglich.', 'error'));
+      setTimeout(() => { tog.textContent = isFullscreen() ? 'Vollbild beenden' : 'Vollbild jetzt'; }, 300);
+    });
   }
 
-  return { staffNav, esc, html, raw, uuid, api, ApiError, live, qrUrl, fmtTime, minutesSince, joinNames, fill, toast, statusLabel, channelLabel, connectionBadge };
+  async function staffNav(el, current) {
+    if (!el) return;
+    const { markup } = await menuHtml(current);
+    el.innerHTML = String(html`<details class="viewmenu"><summary>Ansicht wechseln ▾</summary><div class="viewmenu-list">${markup}</div></details>`);
+    wireMenu(el);
+    document.addEventListener('click', (e) => { const d = el.querySelector('details'); if (d && d.open && !el.contains(e.target)) d.open = false; });
+    fullscreenAfterSwitch();
+  }
+
+  // Verstecktes Menü für Gästeansichten (Gäste-iPad, Monitor): oben links 2 Sekunden gedrückt halten
+  // oder Taste „M“. Ohne Anmeldung führt es nur zur Anmeldung.
+  function hiddenStaffMenu(current) {
+    fullscreenAfterSwitch();
+    const zone = document.createElement('div');
+    zone.className = 'staff-corner';
+    zone.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(zone);
+    let timer = null;
+    let closeTimer = null;
+    const open = async () => {
+      if (document.querySelector('.staff-overlay')) return;
+      const { markup } = await menuHtml(current);
+      const ov = document.createElement('div');
+      ov.className = 'staff-overlay';
+      ov.innerHTML = String(html`<div class="viewmenu-list staff-panel" role="dialog" aria-label="Ansicht wechseln"><strong style="padding:.5rem .75rem">Ansicht wechseln</strong>${markup}<button type="button" class="btn btn-sm btn-primary" data-close>Schließen</button></div>`);
+      document.body.appendChild(ov);
+      wireMenu(ov);
+      const close = () => { clearTimeout(closeTimer); ov.remove(); };
+      ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-close]')) close(); });
+      closeTimer = setTimeout(close, 20000);
+    };
+    const cancel = () => { clearTimeout(timer); timer = null; zone.classList.remove('pressing'); };
+    zone.addEventListener('pointerdown', (e) => { e.preventDefault(); zone.classList.add('pressing'); timer = setTimeout(() => { cancel(); open(); }, 2000); });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((t) => zone.addEventListener(t, cancel));
+    zone.addEventListener('contextmenu', (e) => e.preventDefault());
+    window.addEventListener('keydown', (e) => { if ((e.key === 'm' || e.key === 'M') && !/input|textarea/i.test((e.target.tagName || ''))) open(); });
+  }
+
+  return { staffNav, hiddenStaffMenu, enterFullscreen, isFullscreen, esc, html, raw, uuid, api, ApiError, live, qrUrl, fmtTime, minutesSince, joinNames, fill, toast, statusLabel, channelLabel, connectionBadge };
 })();

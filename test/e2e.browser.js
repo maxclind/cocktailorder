@@ -224,6 +224,31 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await shot(mon, '16-monitor-gestaltet');
     step('Monitor: Farben und Footer angepasst, live auf dem Monitor');
 
+    // --- Ansicht wechseln mit Vollbild: Bar → Monitor → (verstecktes Menü) → Bar
+    const sw = await barCtx.newPage();
+    watch(sw, 'switch');
+    await sw.goto(`${base}/bar`);
+    await sw.click('.viewmenu summary');
+    await sw.click('.viewmenu-list >> text=Abholmonitor');
+    await sw.waitForURL(/\/monitor$/);
+    await sw.waitForSelector('.fs-prompt');
+    await shot(sw, '17-vollbild-antippen');
+    await sw.click('.fs-prompt');
+    await sw.waitForFunction(() => !!document.fullscreenElement, null, { timeout: 5000 });
+    assert.equal(await sw.locator('.viewmenu').count(), 0, 'Monitor zeigt keine Wechselleiste');
+    const box = await sw.locator('.staff-corner').boundingBox();
+    await sw.mouse.move(box.x + 20, box.y + 20);
+    await sw.mouse.down();
+    await sw.waitForTimeout(2300);
+    await sw.mouse.up();
+    await sw.waitForSelector('.staff-overlay >> text=Bar · Zubereitung');
+    await shot(sw, '18-verstecktes-menue');
+    await sw.click('.staff-overlay >> text=Bar · Zubereitung');
+    await sw.waitForURL(/\/bar\?view=prep$/);
+    await sw.waitForSelector('.fs-prompt');
+    await sw.close();
+    step('Ansicht wechseln: Monitor im Vollbild ohne Leiste, verstecktes Menü zurück zur Bar');
+
     // --- Folgeveranstaltung
     await admin.click('nav >> text=Veranstaltungen');
     await admin.click('[data-duplicate] >> nth=0');

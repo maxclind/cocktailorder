@@ -45,9 +45,10 @@ Optionen: `--port 8080`, `--host 0.0.0.0`, `--data ./data`, `--admin-password �
 ## Zwischen den Ansichten wechseln
 
 * Jedes Gerät öffnet einmal seine Adresse (am besten als Lesezeichen bzw. auf dem iPad „Zum Home-Bildschirm“). Die Übersicht `/` listet alle Ansichten.
-* Auf Team-Geräten (Bar und Administration) gibt es oben rechts **„Ansicht wechseln“**: Zubereitung, Ausgabe, Verfügbarkeit & Pause, Abholmonitor und Gäste-iPad (jeweils in neuem Fenster), Administration und Abmelden. Mit dem Bar-Passwort führt „Administration“ zur Anmeldung mit dem Admin-Passwort.
+* In Bar und Administration gibt es oben rechts **„Ansicht wechseln“**: Zubereitung, Ausgabe, Verfügbarkeit & Pause, Abholmonitor, Gäste-iPad, Administration und Abmelden. Der Wechsel passiert im selben Fenster.
+* **Vollbild beim Wechseln** (im Menü, standardmäßig an): Nach dem Wechsel erscheint „Antippen für Vollbild“. Ein Tippen blendet Browserleisten aus. Browser erlauben Vollbild nur nach einem Antippen und beenden es bei jedem Seitenwechsel, deshalb dieser eine Tipp. Auf iPad und iPhone gibt es echtes Vollbild nur als Home-Bildschirm-App (Teilen → „Zum Home-Bildschirm“), dort ist die Seite immer randlos.
+* **Monitor und Gäste-iPad** zeigen keine Wechselleiste. Für das Team gibt es ein verstecktes Menü: **oben links 2 Sekunden gedrückt halten** (am Rechner auch Taste **M**). Ohne Anmeldung führt es nur zur Anmeldung. Es schließt sich nach 20 Sekunden von selbst.
 * Bar und Ausgabe sind dieselbe Seite mit Tabs. Direkt aufrufbar sind sie auch über `/bar?view=prep`, `/bar?view=pickup` und `/bar?view=avail`.
-* Monitor und Gäste-iPad haben absichtlich kein Menü, weil Gäste sie bedienen bzw. sehen.
 
 ## Ablauf in Kurzform
 
