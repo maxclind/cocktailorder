@@ -35,6 +35,7 @@ Optionen: `--port 8080`, `--host 0.0.0.0`, `--data ./data`, `--admin-password �
 
 | Adresse | Gerät | Zweck |
 |---|---|---|
+| `/m?gruppe=CODE` | Handy von Ehrengästen | Bevorzugte Bestellung nur im Zeitfenster der Gruppe |
 | `/kiosk` | Gäste-iPad | Einstieg, Getränkekarte, Detail mit Zutaten und Sponsor, Rufname, Bestellung, Bestätigung mit Nummer und QR-Angeboten, automatischer Rücksprung |
 | `/m` | Gästehandy | Dieselbe Bestellung mobil. Der Status der eigenen Bestellung aktualisiert sich live, Angebote erscheinen als Links |
 | `/bar` | Bar- und Ausgabe-iPads (Bar- oder Admin-Passwort) | Tabs „Zubereitung“, „Ausgabe“, „Alle offenen“, „Verfügbarkeit“ (Ausverkauft, Bestand, Annahmepause, Handybestellung), „Verlauf“. Dazu Thekenbestellung |
@@ -62,6 +63,14 @@ Optionen: `--port 8080`, `--host 0.0.0.0`, `--data ./data`, `--admin-password �
 * **Import/Export**: „CSV importieren …“ zeigt erst eine Vorschau. Erkannte Spalten: Name (oder Vorname + Nachname), Organisation, Mitgliedsnummer, Notiz, Code, Aktiv, Zusage (ja/nein/eingeladen). Abgleich über Code, dann Organisation + Mitgliedsnummer, dann eindeutigen Namen innerhalb der Organisation. Der Export ist wieder importierbar.
 * **Mehrere Organisationen** (z. B. netzbegrünung und verdigado an einem Stand): Oben unter „Organisation“ wählen, für wen gerade angelegt oder importiert wird, oder in der CSV eine Spalte „Organisation“ mitgeben. Mitgliedsnummern gelten nur innerhalb ihrer Organisation, Nr. 17 kann es also in beiden Vereinen geben. Eine Zeile mit Mitgliedsnummer, aber ohne Organisation wird übersprungen. Liste und Export lassen sich nach Organisation filtern, so bekommt jeder Verein seine eigene Link-Mail-Liste. Bar und Bestellexport zeigen die Organisation des Mitglieds.
 * **Einladen und zusagen** (über euer Mail-Tool): Mitglieder mit Mitgliedsnummer importieren, Einladung aus eurem Tool verschicken, Zusagen als CSV mit Spalte „Zusage“ zurückspielen (oder in der Liste setzen), „Nur Zusagen mit Links“ exportieren und als Serienmail verschicken. Vorlagen für beide Mails mit Hinweis „nicht übertragbar“ stehen unter „★ Mitglieder“. Optional dürfen nur Mitglieder mit Zusage als Mitglied bestellen.
+
+## Ehrengäste und exklusive Zeitfenster
+
+* **Administration → ★ Ehrengäste & Zeitfenster**: Gruppe anlegen (z. B. „BAG Digitales und Medien“) mit Zeitfenster (z. B. 18:30 bis 19:30). Nach dem Speichern gibt es einen **Gruppenlink** `…/m?gruppe=CODE` mit QR-Code zum Weiterschicken.
+* Wer den Gruppenlink öffnet, bestellt **nur im Zeitfenster** bevorzugt: am Handy, auch wenn die Handybestellung sonst aus ist, mit eigenen Nummern (E-001 …), an der Bar oben und mit „★ Ehrengast · Gruppenname“ markiert. Vorher und danach ist man ein normaler Gast. Pro Handy gilt das übliche Limit offener Bestellungen. „Neuer Code“ macht einen weitergegebenen Link ungültig.
+* An der Theke lässt sich eine Bestellung einer Gruppe zuordnen.
+* **Exklusive Zeitfenster**: In diesen Zeiten bestellen am iPad und am Handy nur Mitglieder und Ehrengäste in ihrem Fenster. Andere Gäste sehen am iPad, am Handy und auf dem Monitor den Hinweis (Text unter „Texte“), der Monitor kündigt das Fenster eine Stunde vorher an. Die Theke kann immer bestellen. Ein Haken an der Gruppe macht ihr Zeitfenster automatisch exklusiv.
+* Uhrzeiten sind die Ortszeit des Laptops. Die Geräte rechnen mit der Uhr des Servers, eine falsch gestellte iPad-Uhr verschiebt also nichts.
 
 ## Freiwillige Spende
 
@@ -93,6 +102,7 @@ npm test                      # Fachlogik und kompletter API-Ablauf (node:test, 
 node test/e2e.browser.js      # Browser-Durchlauf mit Playwright (vorher: npm i -D playwright && npx playwright install chromium)
 node test/e2e.mitglieder.browser.js   # Mitgliederbestellung im Browser
 node test/e2e.spende.browser.js       # Spendenanzeige auf iPad, Handy und Monitor
+node test/e2e.ehrengaeste.browser.js  # Ehrengäste und exklusive Zeitfenster
 ```
 
 Der Browser-Durchlauf deckt Einrichten, Sponsor-Vorschau, Öffnen, iPad-Bestellung, Bar, Monitor, Ausgabe, Handybestellung mit Live-Status, Ausverkauft, Netzabbruch beim Absenden ohne Doppelbestellung, Annahmepause, Auswertung und Duplizieren ab.

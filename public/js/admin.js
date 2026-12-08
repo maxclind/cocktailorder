@@ -21,6 +21,7 @@
     { id: 'offers', label: 'Anschlussangebote' },
     { id: 'donation', label: 'Freiwillige Spende' },
     { id: 'access', label: 'Gästezugang & QR-Codes' },
+    { id: 'guests', label: '★ Ehrengäste & Zeitfenster' },
     { id: 'monitor', label: 'Abholmonitor gestalten' },
     { id: 'texts', label: 'Texte' },
     { id: 'stats', label: 'Auswertung & Export' },
@@ -170,6 +171,7 @@
   const text = (path, attrs = '') => html`<input type="text" data-bind="${path}" value="${getPath(state.draft, path) || ''}" ${raw(attrs)}>`;
   const url = (path, attrs = '') => html`<input type="url" data-bind="${path}" value="${getPath(state.draft, path) || ''}" placeholder="https://…" ${raw(attrs)}>`;
   const num = (path, attrs = '') => html`<input type="number" data-bind="${path}" data-type="number" value="${getPath(state.draft, path) == null ? '' : getPath(state.draft, path)}" ${raw(attrs)}>`;
+  const dtl = (path) => html`<input type="datetime-local" data-bind="${path}" value="${getPath(state.draft, path) || ''}" step="300">`;
   const area = (path, attrs = '') => html`<textarea data-bind="${path}" ${raw(attrs)}>${getPath(state.draft, path) || ''}</textarea>`;
   const check = (path, label, attrs = '') => html`<label class="check"><input type="checkbox" data-bind="${path}" ${getPath(state.draft, path) ? 'checked' : ''} ${raw(attrs)}> ${label}</label>`;
   const select = (path, options, { empty = '', rerender = false } = {}) => {
@@ -533,6 +535,75 @@
       <p class="small muted">Gestaltung und Rufnamen des Abholmonitors: Bereich „Abholmonitor gestalten“.</p>`;
   }
 
+  const GUEST_GROUP_DEFAULTS = { numberPrefix: 'E', label: 'Ehrengast', welcomeText: 'Während eures Treffens bestellt ihr bequem am Handy und werdet an der Bar bevorzugt.', groups: [] };
+
+  function groupLink(code) {
+    const ga = state.draft.settings.guestAccess || {};
+    const base = ga.publicUrl || ga.localUrl || `${location.origin}/m`;
+    return `${base}${base.includes('?') ? '&' : '?'}gruppe=${encodeURIComponent(code)}`;
+  }
+
+  function fmtWindow(from, until) {
+    if (!from || !until) return 'kein Zeitfenster';
+    const day = (v) => new Date(v).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' });
+    return `${day(from)} ${from.slice(11)}–${from.slice(0, 10) === until.slice(0, 10) ? '' : `${day(until)} `}${until.slice(11)} Uhr`;
+  }
+
+  function viewGuests() {
+    const d = state.draft;
+    d.settings.guestGroups = { ...GUEST_GROUP_DEFAULTS, ...(d.settings.guestGroups || {}) };
+    d.settings.exclusiveWindows = d.settings.exclusiveWindows || [];
+    const gg = d.settings.guestGroups;
+    const saved = ((state.saved.settings.guestGroups || {}).groups || []);
+    const issues = (state.saved && state.saved.issues ? state.saved.issues : []).filter((i) => i.path.startsWith('settings.guestGroups') || i.path.startsWith('settings.exclusiveWindows'));
+    const mem = d.settings.members || {};
+    return html`<h2>★ Ehrengäste & Zeitfenster</h2>
+      <p class="muted">Gruppen anderer Organisationen, z. B. eine BAG, die sich am Stand trifft. Jede Gruppe bekommt einen Gruppenlink bzw. QR-Code. Wer ihn öffnet, bestellt <strong>nur im Zeitfenster der Gruppe</strong> wie ein Mitglied: am Handy, auch wenn die Handybestellung sonst aus ist, mit eigener Nummer (${gg.numberPrefix || 'E'}-001) und an der Bar oben. Vorher und danach ist man ein ganz normaler Gast. Pro Handy gilt das übliche Limit offener Bestellungen.</p>
+      ${issues.length ? html`<ul class="issues">${issues.map((i) => html`<li class="${i.severity === 'warning' ? 'warning' : ''}">${i.message}</li>`)}</ul>` : ''}
+      <section class="card stack"><h3 style="margin:0">Einstellungen</h3>
+        <div class="form-grid">
+          ${f('Bezeichnung', text('settings.guestGroups.label', 'maxlength="24"'), 'Markierung an der Bar und am Handy.')}
+          ${f('Nummernpräfix', text('settings.guestGroups.numberPrefix', 'maxlength="2" style="width:5rem"'), `Normal ${d.settings.orderPrefix || 'A'}-…, Mitglieder ${mem.numberPrefix || 'M'}-…`)}
+          ${f('Begrüßung', area('settings.guestGroups.welcomeText', 'rows="2" maxlength="300"'), '', true)}
+        </div>
+      </section>
+      ${gg.groups.map((g) => {
+        const p = `settings.guestGroups.groups.#${g.id}`;
+        const sv = saved.find((x) => x.id === g.id);
+        const link = sv && sv.code && sv.code === g.code ? groupLink(g.code) : '';
+        return html`<div class="list-item">
+          <div class="list-head"><h3>${g.name || 'Neue Gruppe'}</h3><span class="pill pill-muted">${fmtWindow(g.from, g.until)}</span><span class="spacer"></span>${check(`${p}.active`, 'aktiv')}<button class="btn btn-sm btn-ghost" data-groupremove="${g.id}">Löschen</button></div>
+          <div class="form-grid" style="margin-top:.75rem">
+            ${f('Name der Gruppe', text(`${p}.name`, 'maxlength="80" placeholder="z. B. BAG Digitales und Medien"'), '', true)}
+            ${f('Bevorzugt ab', dtl(`${p}.from`))}
+            ${f('bis', dtl(`${p}.until`))}
+            <div class="f wide">${check(`${p}.exclusive`, 'In diesem Zeitfenster bestellen nur Mitglieder und Ehrengäste')}<small>Andere Gäste sehen am iPad, am Handy und auf dem Monitor einen Hinweis. Die Theke kann weiter für alle bestellen.</small></div>
+          </div>
+          ${link ? html`<div class="row" style="margin-top:.75rem;align-items:flex-start;gap:1rem">
+              <img src="${CB.qrUrl(link)}" alt="QR-Code Gruppenlink" style="width:120px;height:120px;background:#fff;padding:4px;border-radius:8px">
+              <div style="display:flex;flex-direction:column;gap:.4rem;min-width:0"><strong>Gruppenlink</strong><code style="word-break:break-all">${link}</code>
+                <div class="row"><button class="btn btn-sm" data-copy="${link}">Link kopieren</button><button class="btn btn-sm btn-ghost" data-groupnewcode="${g.id}">Neuer Code</button></div>
+                <small class="muted">Gültig nur im Zeitfenster. „Neuer Code“ macht den alten Link sofort ungültig (nach dem Speichern). Für Links per E-Mail im Gästezugang die öffentliche Adresse eintragen.</small></div>
+            </div>` : html`<p class="small muted">Link und QR-Code erscheinen nach dem Speichern.</p>`}
+        </div>`;
+      })}
+      <p class="row" style="margin-top:1rem"><button class="btn btn-primary" data-act="add-group">+ Ehrengast-Gruppe</button></p>
+
+      <h2 style="margin-top:2rem">Exklusive Zeitfenster</h2>
+      <p class="muted">In diesen Zeiten bestellen am iPad und am Handy nur Mitglieder (mit persönlichem Link) und Ehrengäste in ihrem Zeitfenster. Alle anderen sehen den Hinweis aus „Texte“ (z. B. „Von 18:30 bis 19:30 Uhr bestellen nur Mitglieder und Ehrengäste“), der Monitor kündigt das Fenster eine Stunde vorher an. Die Theke kann immer bestellen. Zeitfenster einer Gruppe mit Haken oben zählen automatisch dazu.</p>
+      ${!mem.enabled ? html`<p class="banner banner-warn">Die Mitgliederbestellung ist bei dieser Veranstaltung aus (Gästezugang & QR-Codes). In exklusiven Zeitfenstern können dann nur Ehrengäste bestellen.</p>` : ''}
+      ${d.settings.exclusiveWindows.map((w) => {
+        const p = `settings.exclusiveWindows.#${w.id}`;
+        return html`<div class="list-item"><div class="form-grid">
+          ${f('Nur Mitglieder und Ehrengäste ab', dtl(`${p}.from`))}
+          ${f('bis', dtl(`${p}.until`))}
+          ${f('Notiz (nur intern)', text(`${p}.label`, 'maxlength="80" placeholder="z. B. Mitgliederstunde"'))}
+          <div class="f"><span>&nbsp;</span><button class="btn btn-sm btn-ghost" data-windowremove="${w.id}">Löschen</button></div>
+        </div></div>`;
+      })}
+      <p class="row" style="margin-top:1rem"><button class="btn" data-act="add-window">+ Exklusives Zeitfenster</button></p>`;
+  }
+
   const MEMBER_DEFAULTS = { enabled: false, numberPrefix: 'M', label: 'Mitglied', orgId: null, welcomeText: 'Schön, dass du da bist! Als Mitglied bestellst du bequem am Handy und wirst an der Bar bevorzugt.', allowWhenPaused: false, confirmedOnly: false, drinksPerOrder: 1, maxDrinksPerEvent: null };
 
   function viewMemberSettings() {
@@ -764,6 +835,7 @@ Bis bald am Stand!`;
         ${f('Begrüßung auf der Bestätigung (mit Rufnamen)', text('settings.texts.confirmGreeting'), '', true)}
         ${f('Abholhinweis', area('settings.texts.pickupHint'), '', true)}
         ${f('Hinweis während der Annahmepause', area('settings.texts.pauseMessage'), '', true)}
+        ${f('Hinweis im exklusiven Zeitfenster', area('settings.texts.exclusiveMessage'), 'Platzhalter: {von}, {bis} (Uhrzeiten). Erscheint am iPad, am Handy und auf dem Monitor.', true)}
       </div></section>
       <section class="card stack"><h3 style="margin:0">So sieht es aus</h3>${textPreview()}</section>`;
   }
@@ -807,6 +879,7 @@ Bis bald am Stand!`;
         <div class="card kpi"><div class="v">${st.byStatus.cancelled}</div><div class="l">storniert</div></div>
         <div class="card kpi"><div class="v">${fmtDur(st.medianSecondsToReady)}</div><div class="l">Median Bestellung → abholbereit</div></div>
         <div class="card kpi"><div class="v">${fmtDur(st.medianSecondsReadyToPickup)}</div><div class="l">Median abholbereit → ausgegeben</div></div>
+        ${(st.byGuestGroup || []).map((g) => html`<div class="card kpi"><div class="v">${g.orders}</div><div class="l">★ ${g.name} (${g.drinks} Drinks)</div></div>`)}
         ${st.memberOrders ? html`<div class="card kpi"><div class="v">${st.memberOrders}</div><div class="l">★ Mitgliederbestellungen (${st.distinctMembers} Mitglieder)</div></div>
         <div class="card kpi"><div class="v">${fmtDur(st.medianSecondsToReadyMembers)}</div><div class="l">★ Median Mitglieder → abholbereit</div></div>` : ''}
       </div>
@@ -852,7 +925,7 @@ Bis bald am Stand!`;
     else {
       out = {
         overview: viewOverview, basics: viewBasics, orgs: viewOrgs, sponsor: viewSponsor, drinks: viewDrinks,
-        offers: viewOffers, donation: viewDonation, access: viewAccess, monitor: viewMonitor, texts: viewTexts, stats: viewStats, system: viewSystem,
+        offers: viewOffers, donation: viewDonation, access: viewAccess, guests: viewGuests, monitor: viewMonitor, texts: viewTexts, stats: viewStats, system: viewSystem,
       }[state.section]();
     }
     main.innerHTML = String(out);
@@ -1109,6 +1182,12 @@ Bis bald am Stand!`;
         if (dn.monitorOptionId === ds.donationremove) dn.monitorOptionId = null;
         changed({ rerender: true }); return;
       }
+      if (ds.groupremove) {
+        if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Wirklich löschen?'; b.classList.add('btn-danger'); return; }
+        d.settings.guestGroups.groups = d.settings.guestGroups.groups.filter((g) => g.id !== ds.groupremove); changed({ rerender: true }); return;
+      }
+      if (ds.groupnewcode) { const g = d.settings.guestGroups.groups.find((x) => x.id === ds.groupnewcode); if (g) g.code = ''; changed({ rerender: true }); return; }
+      if (ds.windowremove) { d.settings.exclusiveWindows = d.settings.exclusiveWindows.filter((w) => w.id !== ds.windowremove); changed({ rerender: true }); return; }
       if (ds.offerremove) { d.offers = d.offers.filter((o) => o.id !== ds.offerremove); changed({ rerender: true }); return; }
 
       switch (ds.act) {
@@ -1126,6 +1205,14 @@ Bis bald am Stand!`;
           d.settings.donation.options = [...(d.settings.donation.options || []), { id: `don_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, type: ds.type, active: true, label: labels[ds.type], orgId: d.organizations.length === 1 ? d.organizations[0].id : null, url: '', recipient: '', iban: '', bic: '', purpose: 'Spende Vereinsarbeit', amount: null }];
           changed({ rerender: true }); break;
         }
+        case 'add-group': {
+          d.settings.guestGroups = { ...GUEST_GROUP_DEFAULTS, ...(d.settings.guestGroups || {}) };
+          d.settings.guestGroups.groups = [...(d.settings.guestGroups.groups || []), { id: `grp_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: '', code: '', from: '', until: '', active: true, exclusive: false }];
+          changed({ rerender: true }); break;
+        }
+        case 'add-window':
+          d.settings.exclusiveWindows = [...(d.settings.exclusiveWindows || []), { id: `exw_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, from: '', until: '', label: '' }];
+          changed({ rerender: true }); break;
         case 'add-offer': d.offers.push({ id: `off_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, orgId: null, label: '', description: '', url: '', active: true }); changed({ rerender: true }); break;
         case 'monitor-reset-colors':
           Object.assign(d.settings.monitor, { bgColor: MONITOR_DEFAULTS.bgColor, textColor: MONITOR_DEFAULTS.textColor, readyColor: MONITOR_DEFAULTS.readyColor, highlightColor: MONITOR_DEFAULTS.highlightColor });

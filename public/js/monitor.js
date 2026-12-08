@@ -69,6 +69,7 @@
     first = false;
     $('prep').innerHTML = String(html`${prep.map((o) => num(o, false))}`);
     $('ready').innerHTML = String(ready.length ? html`${ready.map((o) => num(o, freshIds.has(o.number)))}` : html`<p style="font-size:3vh;opacity:.7">Gleich geht's los …</p>`);
+    renderExclusive();
     const pause = $('pause');
     if (e && (!e.acceptingOrders || e.status === 'closed')) {
       pause.textContent = e.status === 'closed' ? 'Die Bar hat geschlossen. Danke!' : e.pauseMessage;
@@ -76,11 +77,25 @@
     } else pause.classList.add('hidden');
   }
 
+  // Exklusive Zeitfenster: Hinweis eine Stunde vorher, während des Fensters deutlich.
+  function renderExclusive() {
+    const box = $('exclusive');
+    const e = lastData && lastData.event;
+    const offset = lastData && lastData.serverTime ? Date.parse(lastData.serverTime) - (lastData.receivedAt || Date.now()) : 0;
+    const x = CB.exclusiveState(e && e.exclusiveWindows, offset);
+    const w = x.active || x.soon;
+    box.classList.toggle('hidden', !w);
+    box.classList.toggle('soon', !x.active);
+    if (w) box.textContent = x.active ? `★ ${w.message}` : `Hinweis: ${w.message}`;
+  }
+  setInterval(() => { if (lastData) renderExclusive(); }, 15000);
+
   async function load() {
     try {
       const data = await CB.api(`/api/monitor${eventId ? `?eventId=${encodeURIComponent(eventId)}` : ''}`, { timeout: 6000 });
       $('offline').classList.add('hidden');
       lastData = data;
+      data.receivedAt = Date.now();
       render(data);
     } catch {
       $('offline').classList.remove('hidden');

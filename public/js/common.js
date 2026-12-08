@@ -41,6 +41,15 @@ const CB = (() => {
     return `${path}${path.includes('?') ? '&' : '?'}event=${encodeURIComponent(scope)}`;
   }
   // Seitenadresse im selben Veranstaltungsbereich: '/bar?view=prep' → '/e/<kurzname>/bar?view=prep'
+  // Exklusive Zeitfenster (Mitglieder und Ehrengäste). offset = Serverzeit - Gerätezeit.
+  function exclusiveState(windows, offset = 0, soonMinutes = 60) {
+    const now = Date.now() + offset;
+    const list = (windows || []).map((w) => ({ ...w, a: Date.parse(w.from), b: Date.parse(w.until) }));
+    const active = list.find((w) => now >= w.a && now < w.b) || null;
+    const soon = active ? null : list.find((w) => w.a > now && w.a - now <= soonMinutes * 60000) || null;
+    return { active, soon };
+  }
+
   function pageUrl(href) {
     if (!scope) return href;
     const m = href.match(/^\/(kiosk|m|monitor|bar)(\?.*)?$/);
@@ -311,5 +320,5 @@ const CB = (() => {
     window.addEventListener('keydown', (e) => { if ((e.key === 'm' || e.key === 'M') && !/input|textarea/i.test((e.target.tagName || ''))) open(); });
   }
 
-  return { scope, page, pageUrl, scopedApi, staffNav, hiddenStaffMenu, enterFullscreen, isFullscreen, esc, html, raw, uuid, api, ApiError, live, qrUrl, fmtTime, minutesSince, joinNames, fill, toast, statusLabel, channelLabel, connectionBadge };
+  return { scope, page, pageUrl, exclusiveState, scopedApi, staffNav, hiddenStaffMenu, enterFullscreen, isFullscreen, esc, html, raw, uuid, api, ApiError, live, qrUrl, fmtTime, minutesSince, joinNames, fill, toast, statusLabel, channelLabel, connectionBadge };
 })();

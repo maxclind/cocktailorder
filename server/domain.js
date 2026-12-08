@@ -17,6 +17,8 @@ const DEFAULT_TEXTS = {
   pickupHint: 'Wir rufen deine Nummer an der Theke auf. Auf dem Monitor siehst du, wann dein Drink bereit ist.',
   confirmGreeting: 'Danke, {name}!',
   pauseMessage: 'Die Bar macht gerade eine kurze Pause. Bitte versuch es gleich noch einmal.',
+  // {von}, {bis} = Uhrzeiten des Zeitfensters
+  exclusiveMessage: 'Von {von} bis {bis} Uhr bestellen nur Mitglieder und Ehrengäste. Ab {bis} Uhr wieder für alle!',
 };
 
 // Gestaltung des öffentlichen Abholmonitors (pro Veranstaltung)
@@ -52,6 +54,97 @@ const DEFAULT_MEMBERS = {
   drinksPerOrder: 1, // z. B. 2: ein Drink für einen Gast am Stand
   maxDrinksPerEvent: null, // Kontingent pro Mitglied und Veranstaltung, null = unbegrenzt
 };
+
+// Ehrengäste: Gruppen anderer Organisationen (z. B. eine BAG, die sich am Stand trifft).
+// Jede Gruppe hat einen Gruppenlink (…/m?gruppe=CODE), der nur in ihrem Zeitfenster
+// Vorzug gibt. Außerhalb des Fensters sind die Personen ganz normale Gäste.
+const DEFAULT_GUEST_GROUPS = {
+  numberPrefix: 'E',
+  label: 'Ehrengast',
+  welcomeText: 'Während eures Treffens bestellt ihr bequem am Handy und werdet an der Bar bevorzugt.',
+  groups: [], // { id, name, code, from: 'YYYY-MM-DDTHH:MM', until, active, exclusive }
+};
+
+// Zeitangaben sind Ortszeit des Laptops ('YYYY-MM-DDTHH:MM', wie <input type="datetime-local">).
+function parseLocalDateTime(v) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(String(v || ''));
+  if (!m) return NaN;
+  return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime();
+}
+
+function guestGroupSettings(event) {
+  const g = { ...DEFAULT_GUEST_GROUPS, ...((event.settings && event.settings.guestGroups) || {}) };
+  g.groups = Array.isArray(g.groups) ? g.groups : [];
+  return g;
+}
+
+function windowState(from, until, now = Date.now()) {
+  const a = parseLocalDateTime(from);
+  const b = parseLocalDateTime(until);
+  if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a) return 'invalid';
+  if (now < a) return 'before';
+  if (now >= b) return 'after';
+  return 'active';
+}
+
+function findGuestGroup(event, code) {
+  const a = Buffer.from(normalizeMemberCode(code));
+  if (a.length < 6) return null;
+  let hit = null;
+  for (const g of guestGroupSettings(event).groups) {
+    const b = Buffer.from(normalizeMemberCode(g.code));
+    if (b.length === a.length && crypto.timingSafeEqual(a, b) && g.active !== false) hit = g;
+  }
+  return hit;
+}
+
+// Exklusive Zeitfenster: eigene Fenster plus Gruppen mit „exclusive“. In diesen Fenstern
+// bestellen am iPad und am Handy nur Mitglieder und Ehrengäste mit gültigem Fenster.
+function exclusiveWindows(event) {
+  const s = event.settings || {};
+  const own = (Array.isArray(s.exclusiveWindows) ? s.exclusiveWindows : []).map((w) => ({ id: w.id, from: w.from, until: w.until, label: w.label || '' }));
+  const fromGroups = guestGroupSettings(event).groups.filter((g) => g.active !== false && g.exclusive).map((g) => ({ id: g.id, from: g.from, until: g.until, label: g.name }));
+  return [...own, ...fromGroups]
+    .map((w) => ({ ...w, fromMs: parseLocalDateTime(w.from), untilMs: parseLocalDateTime(w.until) }))
+    .filter((w) => Number.isFinite(w.fromMs) && Number.isFinite(w.untilMs) && w.untilMs > w.fromMs)
+    .sort((a, b) => a.fromMs - b.fromMs);
+}
+
+// Liefert das gerade laufende exklusive Fenster. Überlappende Fenster werden zusammengefasst,
+// damit „bis“ die Zeit ist, ab der wieder alle bestellen dürfen.
+function activeExclusiveWindow(event, now = Date.now()) {
+  const list = exclusiveWindows(event);
+  const cur = list.find((w) => now >= w.fromMs && now < w.untilMs);
+  if (!cur) return null;
+  let until = cur.untilMs;
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const w of list) if (w.fromMs <= until && w.untilMs > until) { until = w.untilMs; changed = true; }
+  }
+  return { fromMs: cur.fromMs, untilMs: until, label: cur.label };
+}
+
+function hhmm(ms) {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function exclusiveMessage(event, win) {
+  const texts = { ...DEFAULT_TEXTS, ...((event.settings && event.settings.texts) || {}) };
+  return fillTemplate(texts.exclusiveMessage || DEFAULT_TEXTS.exclusiveMessage, { von: hhmm(win.fromMs), bis: hhmm(win.untilMs) });
+}
+
+// Öffentliche Sicht auf die Fenster (für iPad, Handy und Monitor). Die Geräte rechnen mit
+// der Serverzeit, damit eine falsch gestellte iPad-Uhr nichts verschiebt.
+function publicExclusiveWindows(event) {
+  const merged = [];
+  for (const w of exclusiveWindows(event)) {
+    const last = merged[merged.length - 1];
+    if (last && w.fromMs <= last.untilMs) last.untilMs = Math.max(last.untilMs, w.untilMs);
+    else merged.push({ fromMs: w.fromMs, untilMs: w.untilMs });
+  }
+  return merged.map((w) => ({ from: new Date(w.fromMs).toISOString(), until: new Date(w.untilMs).toISOString(), message: exclusiveMessage(event, w) }));
+}
 
 function memberMayOrder(event, member) {
   if (!member || !member.id) return true; // an der Theke ohne Code markiert
@@ -289,6 +382,8 @@ function emptyEvent(name) {
       monitorReadyMinutes: 10,
       monitor: { ...DEFAULT_MONITOR },
       members: { ...DEFAULT_MEMBERS },
+      guestGroups: { ...DEFAULT_GUEST_GROUPS, groups: [] },
+      exclusiveWindows: [],
       donation: { ...DEFAULT_DONATION, options: [] },
       hostLabel: '',
       texts: { ...DEFAULT_TEXTS },
@@ -553,6 +648,26 @@ function validateEvent(event) {
     if (mem.orgId && !orgs.some((o) => o.id === mem.orgId)) issues.push(issue('settings.members.orgId', 'Mitgliederbestellung: Die gewählte Organisation gehört nicht mehr zur Veranstaltung.'));
     if (!s.guestAccess || (!s.guestAccess.localUrl && !s.guestAccess.publicUrl)) issues.push(issue('settings.members', 'Mitgliederbestellung ist aktiv, aber es ist keine Adresse für die Handybestellung eingetragen (Gästezugang).', 'warning'));
   }
+  const gg = guestGroupSettings(event);
+  const activeGroups = gg.groups.filter((g) => g.active !== false);
+  if (activeGroups.length) {
+    if (!/^[A-Z]{1,2}$/.test(gg.numberPrefix || '')) issues.push(issue('settings.guestGroups.numberPrefix', 'Ehrengäste: Das Nummernpräfix muss aus 1 bis 2 Großbuchstaben bestehen.'));
+    else if ([s.orderPrefix || '', 'T', mem.enabled ? mem.numberPrefix : null].includes(gg.numberPrefix)) issues.push(issue('settings.guestGroups.numberPrefix', 'Ehrengäste: Das Präfix muss sich von normalen Bestellungen, Mitgliedern und „T“ (Test) unterscheiden.'));
+    if (!s.guestAccess || (!s.guestAccess.localUrl && !s.guestAccess.publicUrl)) issues.push(issue('settings.guestGroups', 'Ehrengäste sind eingerichtet, aber es ist keine Adresse für die Handybestellung eingetragen (Gästezugang).', 'warning'));
+  }
+  for (const g of activeGroups) {
+    const label = g.name ? `„${g.name}“` : 'ohne Namen';
+    if (!String(g.name || '').trim()) issues.push(issue(`settings.guestGroups.#${g.id}.name`, 'Eine Ehrengast-Gruppe hat keinen Namen.'));
+    const st = windowState(g.from, g.until);
+    if (st === 'invalid') issues.push(issue(`settings.guestGroups.#${g.id}.from`, `Ehrengäste ${label}: Das Zeitfenster fehlt oder endet vor dem Beginn.`));
+    else if (st === 'after') issues.push(issue(`settings.guestGroups.#${g.id}.until`, `Ehrengäste ${label}: Das Zeitfenster liegt in der Vergangenheit.`, 'warning'));
+  }
+  for (const w of Array.isArray(s.exclusiveWindows) ? s.exclusiveWindows : []) {
+    const st = windowState(w.from, w.until);
+    if (st === 'invalid') issues.push(issue(`settings.exclusiveWindows.#${w.id}.from`, 'Exklusives Zeitfenster: Beginn oder Ende fehlt, oder es endet vor dem Beginn.'));
+    else if (st === 'after') issues.push(issue(`settings.exclusiveWindows.#${w.id}.until`, 'Ein exklusives Zeitfenster liegt in der Vergangenheit.', 'warning'));
+  }
+  if (exclusiveWindows(event).length && !mem.enabled && !activeGroups.length) issues.push(issue('settings.exclusiveWindows', 'Es gibt exklusive Zeitfenster, aber weder Mitgliederbestellung noch Ehrengäste. In diesen Fenstern könnte niemand bestellen.', 'warning'));
   const don = donationSettings(event);
   don.options.forEach((o, i) => {
     if (o.active === false) return;
@@ -621,6 +736,11 @@ function publicEventView(event) {
       const org = m.orgId ? (event.organizations || []).find((o) => o.id === m.orgId) : null;
       return { enabled: !!m.enabled, label: m.label, welcomeText: m.welcomeText, allowWhenPaused: !!m.allowWhenPaused, orgName: org ? org.name : '', drinksPerOrder: Math.max(1, Math.min(4, Number(m.drinksPerOrder) || 1)) };
     })(),
+    guestGroups: (() => {
+      const g = guestGroupSettings(event);
+      return { enabled: g.groups.some((x) => x.active !== false), label: g.label, welcomeText: g.welcomeText };
+    })(),
+    exclusiveWindows: publicExclusiveWindows(event),
     kioskResetSeconds: s.kioskResetSeconds,
     idleResetSeconds: s.idleResetSeconds,
     hostLabel: s.hostLabel,
@@ -679,6 +799,9 @@ function duplicateEvent(event, newName) {
   copy.settings.acceptingOrders = true;
   copy.settings.members = { ...DEFAULT_MEMBERS, ...(copy.settings.members || {}) };
   copy.settings.donation = donationSettings(copy);
+  // Gruppenlinks gelten nur für eine Veranstaltung: neue Codes, Zeiten bleiben zum Anpassen.
+  copy.settings.guestGroups = guestGroupSettings(copy);
+  copy.settings.guestGroups.groups = copy.settings.guestGroups.groups.map((g) => ({ ...g, id: newId('grp'), code: generateMemberCode() }));
   copy.organizations.forEach((o) => { o.id = remap(o.id, 'org'); });
   copy.categories.forEach((c) => { c.id = remap(c.id, 'cat'); });
   const m = (id) => (id && map.has(id) ? map.get(id) : id);
@@ -725,6 +848,7 @@ function computeStats(event, orders, offerClicks, donationClicks) {
   let memberOrders = 0;
   const memberWait = [];
   const memberIds = new Set();
+  const byGroup = new Map();
   for (const o of real) {
     byStatus[o.status] = (byStatus[o.status] || 0) + 1;
     if (o.status === 'cancelled') continue;
@@ -749,6 +873,12 @@ function computeStats(event, orders, offerClicks, donationClicks) {
     if (o.readyAt) waitToReady.push((Date.parse(o.readyAt) - Date.parse(o.createdAt)) / 1000);
     if (o.pickedUpAt && o.readyAt) waitToPickup.push((Date.parse(o.pickedUpAt) - Date.parse(o.readyAt)) / 1000);
     if (o.callName) named.withName++; else named.withoutName++;
+    if (o.guestGroupId) {
+      if (!byGroup.has(o.guestGroupId)) byGroup.set(o.guestGroupId, { groupId: o.guestGroupId, name: o.guestGroupName, orders: 0, drinks: 0 });
+      const g = byGroup.get(o.guestGroupId);
+      g.orders++;
+      g.drinks += o.lines.length;
+    }
     if (o.member) {
       memberOrders++;
       if (o.memberId) memberIds.add(o.memberId);
@@ -768,6 +898,7 @@ function computeStats(event, orders, offerClicks, donationClicks) {
     named,
     memberOrders,
     distinctMembers: memberIds.size,
+    byGuestGroup: [...byGroup.values()],
     medianSecondsToReadyMembers: median(memberWait),
     donationClicks: donationSettings(event).options.map((o) => ({ optionId: o.id, label: o.label, type: o.type, clicks: (donationClicks && donationClicks[o.id]) || 0 })),
     offerClicks: (event.offers || []).map((o) => ({ offerId: o.id, label: o.label, clicks: (offerClicks && offerClicks[o.id]) || 0 })),
@@ -785,6 +916,16 @@ module.exports = {
   publicDonation,
   monitorDonation,
   DEFAULT_MEMBERS,
+  DEFAULT_GUEST_GROUPS,
+  parseLocalDateTime,
+  guestGroupSettings,
+  windowState,
+  findGuestGroup,
+  exclusiveWindows,
+  activeExclusiveWindow,
+  exclusiveMessage,
+  publicExclusiveWindows,
+  hhmm,
   generateMemberCode,
   normalizeMemberCode,
   memberSettings,

@@ -640,3 +640,118 @@ test('Ohne TRUST_PROXY lässt sich die IP-Grenze nicht per Header umgehen', asyn
   }
   assert.equal(r.status, 429, 'gefälschte Weiterleitungs-Header werden ignoriert');
 });
+
+function localStr(ms) {
+  const d = new Date(ms);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+test('Ehrengäste mit Zeitfenster und exklusive Zeitfenster', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
+  const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
+  await require('../server/seed').seedDemoEvent(app.repo);
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const staff = client(base);
+  const phone = client(base);
+  const late = client(base);
+  const kiosk = client(base);
+  await staff('POST', '/api/login', { password: 'admin-geheim-1' });
+  let { data: { event: ev } } = await staff('GET', `/api/admin/events/${await app.repo.getActiveEventId()}`);
+  const now = Date.now();
+  const H = 3600 * 1000;
+  let r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: {
+    mobileOrdering: false,
+    members: { enabled: true },
+    guestGroups: { numberPrefix: 'e', groups: [
+      { name: 'BAG Digitales und Medien', from: localStr(now - H), until: localStr(now + H) },
+      { name: 'Später', from: localStr(now + 2 * H), until: localStr(now + 3 * H) },
+    ] },
+  } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  ev = r.data.event;
+  const [bag, spaeter] = ev.settings.guestGroups.groups;
+  assert.match(bag.code, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  assert.notEqual(bag.code, spaeter.code);
+  assert.equal(ev.settings.guestGroups.numberPrefix, 'E');
+  assert.equal((await staff('POST', `/api/admin/events/${ev.id}/open`, {})).status, 200);
+  const pub = (await phone('GET', '/api/guest/event')).data.event;
+  assert.equal(pub.guestGroups.enabled, true);
+  assert.ok(!JSON.stringify(pub).includes(bag.code), 'Gruppencodes nie öffentlich');
+  assert.deepEqual(pub.exclusiveWindows, []);
+
+  r = await phone('POST', '/api/guest/group-check', { code: 'falsch-123' });
+  assert.equal(r.status, 403);
+  r = await phone('POST', '/api/guest/group-check', { code: bag.code.toLowerCase() });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.group.name, 'BAG Digitales und Medien');
+  assert.equal(r.data.group.state, 'active');
+  r = await late('POST', '/api/guest/group-check', { code: spaeter.code });
+  assert.equal(r.data.group.state, 'before');
+
+  const drink = ev.drinks.find((d) => d.status === 'published');
+  const ids = new Map();
+  const order = (c, extra) => {
+    if (!ids.has(c)) ids.set(c, `c-${Math.random()}`);
+    return c('POST', '/api/guest/orders', { eventId: ev.id, itemId: drink.id, idempotencyKey: `k-${Math.random()}`, clientId: ids.get(c), ...extra });
+  };
+  // Im Fenster: Handybestellung trotz „aus“, eigene Nummer, Vorzug
+  r = await order(phone, { channel: 'mobile', groupCode: bag.code });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(r.data.order.number, 'E-001');
+  assert.equal(r.data.order.guestGroup, 'BAG Digitales und Medien');
+  // Außerhalb des Fensters: normaler Gast, Handybestellung ist aus
+  r = await order(late, { channel: 'mobile', groupCode: spaeter.code });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.code, 'mobile_off');
+  // Bar sieht die Gruppe und den Vorzug
+  const bar = (await staff('GET', '/api/bar/state')).data;
+  const o = bar.orders.find((x) => x.number === 'E-001');
+  assert.equal(o.priority, true);
+  assert.equal(o.guestGroupName, 'BAG Digitales und Medien');
+  // Theke kann als Ehrengast bestellen
+  r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemId: drink.id, idempotencyKey: 'theke-g1', guestGroupId: spaeter.id });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(r.data.order.number, 'E-002');
+
+  // Exklusives Fenster jetzt: iPad-Gäste abgewiesen, Ehrengäste und Mitglieder dürfen
+  ev = (await staff('GET', `/api/admin/events/${ev.id}`)).data.event;
+  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { exclusiveWindows: [{ from: localStr(now - H), until: localStr(now + 30 * 60 * 1000) }] } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  // Gruppe „exclusive“ hängt das Fenster an
+  ev = r.data.event;
+  const groups = ev.settings.guestGroups.groups.map((g) => (g.id === bag.id ? { ...g, exclusive: true } : g));
+  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { guestGroups: { ...ev.settings.guestGroups, groups } } });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.event.settings.guestGroups.groups[0].code, bag.code, 'Code bleibt beim Speichern');
+  const pub2 = (await kiosk('GET', '/api/guest/event')).data.event;
+  assert.equal(pub2.exclusiveWindows.length, 1, 'überlappende Fenster zusammengefasst');
+  assert.match(pub2.exclusiveWindows[0].message, /nur Mitglieder und Ehrengäste/);
+  r = await order(kiosk, { channel: 'kiosk' });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.code, 'exclusive');
+  // „bis“ = Ende des überlappenden Gruppenfensters (now + 1h)
+  assert.match(r.data.error, new RegExp(`bis ${localStr(now + H).slice(11)} Uhr`));
+  r = await order(phone, { channel: 'mobile', groupCode: bag.code });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.code, 'limit', 'normales Limit offener Bestellungen gilt weiter');
+  const mem = (await staff('POST', '/api/admin/members', { names: ['Mia Mitglied'] })).data.members[0];
+  r = await order(late, { channel: 'mobile', memberCode: mem.code });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  // Theke darf immer
+  r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemId: drink.id, idempotencyKey: 'theke-normal' });
+  assert.equal(r.status, 201);
+  const mon = (await kiosk('GET', '/api/monitor')).data.event;
+  assert.equal(mon.exclusiveWindows.length, 1);
+  // Auswertung und Export
+  const stats = (await staff('GET', `/api/admin/events/${ev.id}/stats`)).data;
+  const st = stats.stats || stats;
+  assert.equal(st.byGuestGroup.find((g) => g.name === 'BAG Digitales und Medien').orders, 1);
+  // Duplizieren erzeugt neue Gruppencodes
+  r = await staff('POST', `/api/admin/events/${ev.id}/duplicate`, {});
+  assert.equal(r.status, 201, JSON.stringify(r.data).slice(0, 200));
+  const copy = r.data.event;
+  assert.notEqual(copy.settings.guestGroups.groups[0].code, bag.code);
+});

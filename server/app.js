@@ -331,6 +331,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       channel: order.channel,
       test: !!order.test,
       member: !!order.member,
+      guestGroup: order.guestGroupName || '',
       createdAt: order.createdAt,
       readyAt: order.readyAt,
       pickedUpAt: order.pickedUpAt,
@@ -345,7 +346,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
 
   // Legt eine Bestellung an. Läuft immer innerhalb von repo.withLock (siehe handle), damit derselbe
   // Idempotenzschlüssel auch bei gleichzeitigen Anfragen nur eine Bestellung ergibt.
-  async function createOrder(ev, input, { channel, test, clientId, ip, member = null }) {
+  async function createOrder(ev, input, { channel, test, clientId, ip, member = null, group = null }) {
     const key = String(input.idempotencyKey || '').slice(0, 100);
     if (!key) throw new HttpError(400, 'Es fehlt ein Bestellschlüssel.');
     const existing = await repo.findOrderByKey(key, ev.id);
@@ -354,7 +355,13 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     if (ev.status === 'closed') throw new HttpError(409, 'Die Veranstaltung ist beendet.', { code: 'closed' });
     if (ev.status === 'draft' && !test) throw new HttpError(409, 'Die Veranstaltung ist noch nicht geöffnet.', { code: 'not_open' });
     const mem = D.memberSettings(ev);
-    if (!ev.settings.acceptingOrders && channel !== 'counter' && !(member && mem.allowWhenPaused)) {
+    const gg = D.guestGroupSettings(ev);
+    if (member) group = null;
+    const privileged = !!(member || group);
+    // Exklusives Zeitfenster: am iPad und Handy nur Mitglieder und Ehrengäste. Die Theke darf immer.
+    const excl = channel !== 'counter' && !privileged ? D.activeExclusiveWindow(ev) : null;
+    if (excl) throw new HttpError(409, D.exclusiveMessage(ev, excl), { code: 'exclusive', until: new Date(excl.untilMs).toISOString() });
+    if (!ev.settings.acceptingOrders && channel !== 'counter' && !(privileged && mem.allowWhenPaused)) {
       throw new HttpError(409, D.fillTemplate(ev.settings.texts.pauseMessage || D.DEFAULT_TEXTS.pauseMessage, {}), { code: 'paused' });
     }
     const maxOpen = Number(ev.settings.mobileMaxActiveOrders) || 1;
@@ -367,7 +374,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       }
     }
     if (channel === 'mobile') {
-      if (!ev.settings.mobileOrdering && !member) throw new HttpError(409, 'Die Handybestellung ist gerade nicht aktiv. Bitte bestell am iPad am Stand.', { code: 'mobile_off' });
+      if (!ev.settings.mobileOrdering && !privileged) throw new HttpError(409, 'Die Handybestellung ist gerade nicht aktiv. Bitte bestell am iPad am Stand.', { code: 'mobile_off' });
       if (!rateLimit(`ip:${ip}`, 20, 10 * 60 * 1000)) throw new HttpError(429, 'Zu viele Bestellungen in kurzer Zeit. Bitte wende dich an die Theke.', { code: 'rate' });
       if (clientId) {
         const active = await repo.listOrders({ eventId: ev.id, clientId, statuses: D.ACTIVE_ORDER_STATUSES });
@@ -410,9 +417,10 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     });
     let callName = String(input.callName || '').replace(/\s+/g, ' ').trim().slice(0, 30);
     if (!callName && member) callName = D.firstName(member.name).slice(0, 30);
-    const seqKey = test ? 'nextTestSeq' : member ? 'nextMemberSeq' : 'nextOrderSeq';
+    const seqKey = test ? 'nextTestSeq' : member ? 'nextMemberSeq' : group ? 'nextGroupSeq' : 'nextOrderSeq';
     const seq = await repo.nextSequence(ev.id, seqKey);
-    const prefix = test ? (member ? `T${mem.numberPrefix}` : 'T') : member ? mem.numberPrefix : ev.settings.orderPrefix;
+    const basePrefix = member ? mem.numberPrefix : group ? gg.numberPrefix : '';
+    const prefix = test ? `T${basePrefix}` : basePrefix || ev.settings.orderPrefix;
     const now = D.nowIso();
     const order = {
       id: D.newId('ord'),
@@ -424,7 +432,9 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       memberId: member ? member.id : null,
       memberName: member ? member.name || null : null,
       memberOrg: member ? member.organization || '' : '',
-      priority: !!member,
+      guestGroupId: group ? group.id : null,
+      guestGroupName: group ? group.name : '',
+      priority: privileged,
       idempotencyKey: key,
       channel,
       clientId: clientId || null,
@@ -525,6 +535,32 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         bic: String(o.bic || '').toUpperCase().replace(/\s/g, '').slice(0, 11),
         purpose: String(o.purpose || '').slice(0, 140),
         amount: o.amount === '' || o.amount == null ? null : Number(o.amount),
+      }));
+      next.settings.guestGroups = { ...D.DEFAULT_GUEST_GROUPS, ...(current.settings.guestGroups || {}), ...(input.settings.guestGroups || {}) };
+      const usedCodes = new Set();
+      next.settings.guestGroups.numberPrefix = String(next.settings.guestGroups.numberPrefix || '').toUpperCase().trim();
+      next.settings.guestGroups.label = String(next.settings.guestGroups.label || '').slice(0, 40);
+      next.settings.guestGroups.welcomeText = String(next.settings.guestGroups.welcomeText || '').slice(0, 300);
+      const localDt = (v) => (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(v || '')) ? String(v) : '');
+      next.settings.guestGroups.groups = (Array.isArray(next.settings.guestGroups.groups) ? next.settings.guestGroups.groups : []).slice(0, 30).map((g) => {
+        let code = D.normalizeMemberCode(g.code).length === 8 ? String(g.code).toUpperCase() : '';
+        while (!code || usedCodes.has(D.normalizeMemberCode(code))) code = D.generateMemberCode();
+        usedCodes.add(D.normalizeMemberCode(code));
+        return {
+          id: /^grp_[a-z0-9]{4,24}$/i.test(g.id || '') ? g.id : D.newId('grp'),
+          name: String(g.name || '').slice(0, 80),
+          code,
+          from: localDt(g.from),
+          until: localDt(g.until),
+          active: g.active !== false,
+          exclusive: !!g.exclusive,
+        };
+      });
+      next.settings.exclusiveWindows = (Array.isArray(next.settings.exclusiveWindows) ? next.settings.exclusiveWindows : []).slice(0, 20).map((w) => ({
+        id: /^exw_[a-z0-9]{4,24}$/i.test(w.id || '') ? w.id : D.newId('exw'),
+        from: localDt(w.from),
+        until: localDt(w.until),
+        label: String(w.label || '').slice(0, 80),
       }));
       next.settings.members.numberPrefix = String(next.settings.members.numberPrefix || '').toUpperCase().trim();
       next.settings.members.drinksPerOrder = Math.max(1, Math.min(4, Math.floor(Number(next.settings.members.drinksPerOrder) || 1)));
@@ -655,6 +691,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     if (!isActive && ev.status !== 'open') requireStaff(req); // Entwürfe nur als Vorschau fürs Team
     const view = D.publicEventView(ev);
     view.preview = !isActive && ev.status === 'draft';
+    view.serverTime = D.nowIso();
     if (query.get('eventId') && ev.status === 'draft') view.preview = true;
     send(res, 200, { event: view });
   });
@@ -666,6 +703,27 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     if (!D.memberMayOrder(ev, member)) throw new HttpError(403, 'Für diese Veranstaltung liegt von dir keine Zusage vor. Du kannst ganz normal bestellen oder an der Theke fragen.', { code: 'member_not_confirmed' });
     return member;
   }
+
+  // Gruppenlink der Ehrengäste: gibt nur im Zeitfenster Vorzug, sonst normaler Gast.
+  function groupForGuest(ev, code) {
+    const group = D.findGuestGroup(ev, code);
+    if (!group) throw new HttpError(403, 'Dieser Gruppenlink ist nicht (mehr) gültig. Du kannst ganz normal bestellen.', { code: 'group_invalid' });
+    return { group, state: D.windowState(group.from, group.until) };
+  }
+
+  function groupInfo(ev, group, state) {
+    const gg = D.guestGroupSettings(ev);
+    return { name: group.name, label: gg.label, welcomeText: gg.welcomeText, state, from: new Date(D.parseLocalDateTime(group.from)).toISOString(), until: new Date(D.parseLocalDateTime(group.until)).toISOString() };
+  }
+
+  route('POST', '/api/guest/group-check', async (req, res, { query }) => {
+    const body = await readJson(req);
+    const ev = await resolveEvent({ query, body });
+    if (!ev || !await guestMayAccess(req, ev)) throw new HttpError(404, 'Veranstaltung nicht gefunden.');
+    if (!rateLimit(`member:${clientIp(req)}`, 15, 10 * 60 * 1000)) throw new HttpError(429, 'Zu viele Versuche. Bitte kurz warten.');
+    const { group, state } = groupForGuest(ev, body.code);
+    send(res, 200, { ok: true, group: groupInfo(ev, group, state), serverTime: D.nowIso() });
+  });
 
   route('POST', '/api/guest/orders', async (req, res) => {
     const body = await readJson(req);
@@ -679,7 +737,13 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       if (!rateLimit(`member:${clientIp(req)}`, 30, 10 * 60 * 1000)) throw new HttpError(429, 'Zu viele Versuche. Bitte kurz warten.');
       member = await memberForGuest(req, ev, body.memberCode);
     }
-    const { order, replay } = await createOrder(ev, body, { channel, test, member, clientId: String(body.clientId || '').slice(0, 64) || null, ip: clientIp(req) });
+    let group = null;
+    if (!member && body.groupCode) {
+      if (!rateLimit(`member:${clientIp(req)}`, 30, 10 * 60 * 1000)) throw new HttpError(429, 'Zu viele Versuche. Bitte kurz warten.');
+      const g = groupForGuest(ev, body.groupCode);
+      if (g.state === 'active') group = g.group; // außerhalb des Fensters: normaler Gast
+    }
+    const { order, replay } = await createOrder(ev, body, { channel, test, member, group, clientId: String(body.clientId || '').slice(0, 64) || null, ip: clientIp(req) });
     if (!replay) broadcast('orders', ev.id);
     send(res, replay ? 200 : 201, { order: guestOrderView(order), replay });
   });
@@ -748,7 +812,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       .filter((o) => (includeTest || !o.test) && (D.ACTIVE_ORDER_STATUSES.includes(o.status) || (o.status === 'picked_up' && Date.parse(o.pickedUpAt) > since)))
       .map((o) => monitorView(o, ev.settings.monitorShowNames));
     send(res, 200, {
-      event: { id: ev.id, slug: ev.slug, name: ev.name, status: ev.status, acceptingOrders: ev.settings.acceptingOrders, hostLabel: ev.settings.hostLabel, pauseMessage: ev.settings.texts.pauseMessage, readyMinutes: ev.settings.monitorReadyMinutes, monitor: D.monitorSettings(ev), donation: D.monitorDonation(ev), organizations: ev.organizations.map((o) => ({ name: o.name, logoUrl: o.logoUrl })) },
+      event: { id: ev.id, slug: ev.slug, name: ev.name, status: ev.status, acceptingOrders: ev.settings.acceptingOrders, hostLabel: ev.settings.hostLabel, pauseMessage: ev.settings.texts.pauseMessage, readyMinutes: ev.settings.monitorReadyMinutes, monitor: D.monitorSettings(ev), donation: D.monitorDonation(ev), exclusiveWindows: D.publicExclusiveWindows(ev), organizations: ev.organizations.map((o) => ({ name: o.name, logoUrl: o.logoUrl })) },
       orders,
       serverTime: D.nowIso(),
     });
@@ -788,6 +852,10 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         acceptingOrders: ev.settings.acceptingOrders,
         mobileOrdering: ev.settings.mobileOrdering,
         members: { enabled: !!D.memberSettings(ev).enabled, label: D.memberSettings(ev).label },
+        guestGroups: (() => {
+          const gg = D.guestGroupSettings(ev);
+          return { label: gg.label, groups: gg.groups.filter((g) => g.active !== false).map((g) => ({ id: g.id, name: g.name, state: D.windowState(g.from, g.until), from: g.from, until: g.until })) };
+        })(),
         drinks: ev.drinks.map((d) => ({ id: d.id, name: d.name, status: d.status, soldOut: d.soldOut, stock: d.stock, station: d.station, kind: d.kind, recipe: d.recipe, sponsors: D.resolveSponsors(ev, d).map((o) => o.name) })),
         categories: ev.categories,
       },
@@ -825,7 +893,12 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         member = { id: null, name: '' }; // an der Theke als Mitglied erkannt, ohne Code
       }
     }
-    const { order, replay } = await createOrder(ev, body, { channel: 'counter', test, member, clientId: null, ip: clientIp(req) });
+    let group = null;
+    if (!member && body.guestGroupId) {
+      group = D.guestGroupSettings(ev).groups.find((g) => g.id === body.guestGroupId && g.active !== false);
+      if (!group) throw new HttpError(404, 'Ehrengast-Gruppe nicht gefunden.');
+    }
+    const { order, replay } = await createOrder(ev, body, { channel: 'counter', test, member, group, clientId: null, ip: clientIp(req) });
     if (!replay) broadcast('orders', ev.id);
     send(res, replay ? 200 : 201, { order });
   });
@@ -1056,8 +1129,8 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   route('GET', '/api/admin/events/:id/orders.csv', async (req, res, { params }) => {
     requireStaff(req, 'admin');
     const ev = await getEventOr404(params.id);
-    const header = ['Nummer', 'Status', 'Test', 'Mitglied', 'Organisation des Mitglieds', 'Kanal', 'Rufname', 'Drink', 'Sponsoren', 'Sponsortext', 'Bestellt', 'Abholbereit', 'Ausgegeben', 'Storniert', 'Stornogrund'];
-    const rows = (await repo.listOrders({ eventId: ev.id })).map((o) => [o.number, o.status, o.test ? 'ja' : 'nein', o.member ? 'ja' : 'nein', o.memberOrg || '', o.channel, o.callName, o.lines.map((l) => l.name).join(' + '), o.lines.map((l) => l.sponsors.map((s) => s.name).join(' & ')).join(' | '), o.lines.map((l) => l.sponsorText).join(' | '), o.createdAt, o.readyAt, o.pickedUpAt, o.cancelledAt, o.cancelReason]);
+    const header = ['Nummer', 'Status', 'Test', 'Mitglied', 'Organisation des Mitglieds', 'Ehrengast-Gruppe', 'Kanal', 'Rufname', 'Drink', 'Sponsoren', 'Sponsortext', 'Bestellt', 'Abholbereit', 'Ausgegeben', 'Storniert', 'Stornogrund'];
+    const rows = (await repo.listOrders({ eventId: ev.id })).map((o) => [o.number, o.status, o.test ? 'ja' : 'nein', o.member ? 'ja' : 'nein', o.memberOrg || '', o.guestGroupName || '', o.channel, o.callName, o.lines.map((l) => l.name).join(' + '), o.lines.map((l) => l.sponsors.map((s) => s.name).join(' & ')).join(' | '), o.lines.map((l) => l.sponsorText).join(' | '), o.createdAt, o.readyAt, o.pickedUpAt, o.cancelledAt, o.cancelReason]);
     const csv = '﻿' + [header, ...rows].map((r) => r.map(csvEscape).join(';')).join('\r\n');
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="bestellungen-${ev.slug}.csv"` });
     res.end(csv);
