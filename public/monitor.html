@@ -8,12 +8,15 @@
 </head>
 <body class="monitor">
   <div class="mon">
-    <div class="mon-head"><span class="title" id="title">Abholung</span><span class="spacer"></span><span id="clock"></span></div>
-    <div class="mon-cols">
-      <section class="mon-col"><h2>In Zubereitung</h2><div class="mon-list" id="prep"></div></section>
-      <section class="mon-col ready"><h2>Abholbereit</h2><div class="mon-list" id="ready"></div></section>
+    <header class="mon-head-wrap">
+      <img id="headerImg" class="mon-header-img hidden" alt="">
+      <div class="mon-head"><span class="title" id="title">Abholung</span><span class="spacer"></span><span id="clock"></span></div>
+    </header>
+    <div class="mon-cols" id="cols">
+      <section class="mon-col" id="prepCol"><h2 id="prepLabel">In Zubereitung</h2><div class="mon-list" id="prep"></div></section>
+      <section class="mon-col ready"><h2 id="readyLabel">Abholbereit</h2><div class="mon-list" id="ready"></div></section>
     </div>
-    <div class="mon-foot" id="foot"></div>
+    <footer class="mon-foot" id="foot"></footer>
   </div>
   <div class="mon-pause hidden" id="pause"></div>
   <div class="mon-offline hidden" id="offline">Verbindung unterbrochen · letzter Stand</div>

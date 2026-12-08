@@ -20,6 +20,7 @@
     { id: 'drinks', label: 'Drinks & Kategorien' },
     { id: 'offers', label: 'Anschlussangebote' },
     { id: 'access', label: 'Gästezugang & QR-Codes' },
+    { id: 'monitor', label: 'Abholmonitor gestalten' },
     { id: 'texts', label: 'Texte' },
     { id: 'stats', label: 'Auswertung & Export' },
   ];
@@ -450,8 +451,52 @@
       <section class="card stack"><h3 style="margin:0">Stand-Poster</h3>
         <p class="small muted">Druckbare Seite mit WLAN-QR-Code und Bestell-QR-Codes (gespeicherter Stand).</p>
         <div><a class="btn" href="/poster?eventId=${d.id}" target="_blank">Poster öffnen</a></div></section>
-      <section class="card stack"><h3 style="margin:0">Abholmonitor</h3>
-        ${check('settings.monitorShowNames', 'Rufnamen auf dem öffentlichen Monitor zeigen (Standard: aus)')}</section>`;
+      <p class="small muted">Gestaltung und Rufnamen des Abholmonitors: Bereich „Abholmonitor gestalten“.</p>`;
+  }
+
+  const MONITOR_DEFAULTS = { title: '', headerImageUrl: '', headerImageHeight: 14, footerText: '', footerImageUrl: '', bgColor: '#0f1512', textColor: '#ffffff', readyColor: '#1b8a3c', highlightColor: '#f2b705', prepLabel: 'In Zubereitung', readyLabel: 'Abholbereit', showClock: true, showPrep: true };
+
+  function color(path, label) {
+    const v = getPath(state.draft, path) || '#000000';
+    return html`<label class="f"><span>${label}</span><span class="color-row"><input type="color" data-bind="${path}" value="${v}"><input type="text" data-bind="${path}" value="${v}" pattern="#[0-9a-fA-F]{6}" style="width:7rem"></span></label>`;
+  }
+
+  function viewMonitor() {
+    const d = state.draft;
+    d.settings.monitor = { ...MONITOR_DEFAULTS, ...(d.settings.monitor || {}) };
+    return html`<h2>Abholmonitor gestalten</h2>
+      <p class="muted">Gilt für diese Veranstaltung und wird beim Duplizieren übernommen. Die Vorschau zeigt Änderungen sofort, auf dem echten Monitor erscheinen sie nach dem Speichern.</p>
+      <section class="card stack"><h3 style="margin:0">Kopfbereich</h3>
+        <div class="form-grid">
+          ${f('Headergrafik (Banner oder Logos)', media('settings.monitor.headerImageUrl', 'image/*'), 'Breites Bild, z. B. 1920 × 250 px. PNG mit transparentem Hintergrund passt zu jeder Farbe.', true)}
+          ${f('Höhe der Headergrafik (% der Bildschirmhöhe)', num('settings.monitor.headerImageHeight', 'min="5" max="40"'))}
+          ${f('Überschrift', text('settings.monitor.title', `placeholder="${esc(d.name)} · Abholung"`), 'Leer = Name der Veranstaltung.')}
+          <div class="f"><span>Anzeige</span>${check('settings.monitor.showClock', 'Uhrzeit zeigen')}${check('settings.monitor.showPrep', 'Spalte „In Zubereitung“ zeigen')}${check('settings.monitorShowNames', 'Rufnamen zeigen (Standard: aus)')}</div>
+          ${f('Überschrift linke Spalte', text('settings.monitor.prepLabel'))}
+          ${f('Überschrift rechte Spalte', text('settings.monitor.readyLabel'))}
+        </div></section>
+      <section class="card stack"><h3 style="margin:0">Farben</h3>
+        <div class="form-grid">
+          ${color('settings.monitor.bgColor', 'Hintergrund')}
+          ${color('settings.monitor.textColor', 'Schrift')}
+          ${color('settings.monitor.readyColor', 'Abholbereit (Nummernfelder)')}
+          ${color('settings.monitor.highlightColor', 'Hervorhebung neuer Nummern und Pause')}
+        </div>
+        <div class="row"><button class="btn btn-sm" data-act="monitor-reset-colors">Standardfarben</button><span class="small muted">Die Schrift auf den grünen Feldern wählt sich automatisch hell oder dunkel.</span></div>
+      </section>
+      <section class="card stack"><h3 style="margin:0">Fußzeile</h3>
+        <div class="form-grid">
+          ${f('Text', area('settings.monitor.footerText', 'rows="2"'), 'Leer = „Gastgeber: … · Deine Nummer steht auf deiner Bestellbestätigung.“', true)}
+          ${f('Grafik in der Fußzeile (z. B. Logoleiste)', media('settings.monitor.footerImageUrl', 'image/*'), '', true)}
+        </div></section>
+      <section class="card stack"><div class="row"><h3 style="margin:0">Vorschau (16:9)</h3><span class="spacer"></span><a class="btn btn-sm" href="/monitor?eventId=${d.id}&demo=1" target="_blank">In neuem Fenster</a></div>
+        <div class="monitor-frame" style="width:${1920 * 0.42 + 20}px;height:${1080 * 0.42 + 20}px"><iframe id="monitorPreview" title="Monitor-Vorschau" src="/monitor?eventId=${d.id}&demo=1" style="width:1920px;height:1080px;transform:scale(.42);transform-origin:0 0"></iframe></div>
+      </section>`;
+  }
+
+  function pushMonitorPreview() {
+    const fr = document.getElementById('monitorPreview');
+    if (fr && fr.contentWindow) fr.contentWindow.postMessage({ type: 'cb-monitor-preview', monitor: { ...state.draft.settings.monitor } }, location.origin);
   }
 
   function viewTexts() {
@@ -546,10 +591,12 @@
     else {
       out = {
         overview: viewOverview, basics: viewBasics, orgs: viewOrgs, sponsor: viewSponsor, drinks: viewDrinks,
-        offers: viewOffers, access: viewAccess, texts: viewTexts, stats: viewStats, system: viewSystem,
+        offers: viewOffers, access: viewAccess, monitor: viewMonitor, texts: viewTexts, stats: viewStats, system: viewSystem,
       }[state.section]();
     }
     main.innerHTML = String(out);
+    const mp = document.getElementById('monitorPreview');
+    if (mp) mp.addEventListener('load', () => setTimeout(pushMonitorPreview, 300));
     if (state.section === 'sponsor' && d && !state.sponsorPreview && main.querySelector('[data-act="sponsor-preview"]')) refreshSponsorPreview();
   }
 
@@ -576,6 +623,10 @@
     if (!el.dataset.bind || el.type === 'checkbox' || el.tagName === 'SELECT') return;
     setPath(state.draft, el.dataset.bind, readInput(el));
     markDirty();
+    if (state.section === 'monitor') {
+      if (el.type === 'color' || /^#[0-9a-f]{6}$/i.test(el.value)) main.querySelectorAll(`[data-bind="${el.dataset.bind}"]`).forEach((x) => { if (x !== el) x.value = el.value; });
+      pushMonitorPreview();
+    }
     if (state.section === 'texts') { const p = main.querySelector('section.card.stack:last-child'); if (p) p.innerHTML = `<h3 style="margin:0">So sieht es aus</h3>${textPreview()}`; }
   });
   main.addEventListener('change', async (e) => {
@@ -583,6 +634,7 @@
     if (el.dataset.bind && (el.type === 'checkbox' || el.tagName === 'SELECT')) {
       setPath(state.draft, el.dataset.bind, readInput(el));
       changed({ rerender: el.hasAttribute('data-rerender') || el.dataset.bind.startsWith('sponsorRule'), sponsor: el.dataset.bind.startsWith('sponsorRule') });
+      if (state.section === 'monitor') pushMonitorPreview();
       return;
     }
     if (el.dataset.mode) {
@@ -728,6 +780,10 @@
           state.openDrink = id; changed({ rerender: true }); break;
         }
         case 'add-offer': d.offers.push({ id: `off_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, orgId: null, label: '', description: '', url: '', active: true }); changed({ rerender: true }); break;
+        case 'monitor-reset-colors':
+          Object.assign(d.settings.monitor, { bgColor: MONITOR_DEFAULTS.bgColor, textColor: MONITOR_DEFAULTS.textColor, readyColor: MONITOR_DEFAULTS.readyColor, highlightColor: MONITOR_DEFAULTS.highlightColor });
+          changed({ rerender: true });
+          break;
         case 'sponsor-preview': state.sponsorPreview = null; render(); break;
         case 'reload-stats': await loadStats(); render(); break;
         case 'delete-tests': await api(`/api/admin/events/${d.id}/test-orders`, { method: 'DELETE' }); await loadEvent(d.id); render(); CB.toast('Testbestellungen gelöscht.', 'ok'); break;

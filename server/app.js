@@ -386,6 +386,7 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
       next.settings.texts = { ...D.DEFAULT_TEXTS, ...(input.settings.texts || current.settings.texts) };
       next.settings.intro = { ...current.settings.intro, ...(input.settings.intro || {}) };
       next.settings.guestAccess = { ...current.settings.guestAccess, ...(input.settings.guestAccess || {}) };
+      next.settings.monitor = { ...D.DEFAULT_MONITOR, ...(current.settings.monitor || {}), ...(input.settings.monitor || {}) };
       next.settings.kioskResetSeconds = Number(next.settings.kioskResetSeconds);
       next.settings.idleResetSeconds = Number(next.settings.idleResetSeconds) || 120;
       next.settings.mobileMaxActiveOrders = Math.max(1, Number(next.settings.mobileMaxActiveOrders) || 1);
@@ -554,8 +555,12 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
   });
 
   // --- Monitor (öffentlich, nur Nummern und Status)
-  route('GET', '/api/monitor', async (req, res) => {
-    const ev = store.activeEvent();
+  route('GET', '/api/monitor', async (req, res, { query }) => {
+    let ev = store.activeEvent();
+    if (query.get('eventId') && query.get('eventId') !== db.activeEventId) {
+      requireStaff(req);
+      ev = getEventOr404(query.get('eventId'));
+    }
     if (!ev) return send(res, 200, { event: null, orders: [] });
     const includeTest = ev.status === 'draft';
     const since = Date.now() - 3 * 60 * 1000;
@@ -563,7 +568,7 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
       .filter((o) => (includeTest || !o.test) && (D.ACTIVE_ORDER_STATUSES.includes(o.status) || (o.status === 'picked_up' && Date.parse(o.pickedUpAt) > since)))
       .map((o) => monitorView(o, ev.settings.monitorShowNames));
     send(res, 200, {
-      event: { id: ev.id, name: ev.name, status: ev.status, acceptingOrders: ev.settings.acceptingOrders, hostLabel: ev.settings.hostLabel, pauseMessage: ev.settings.texts.pauseMessage, readyMinutes: ev.settings.monitorReadyMinutes, organizations: ev.organizations.map((o) => ({ name: o.name, logoUrl: o.logoUrl })) },
+      event: { id: ev.id, name: ev.name, status: ev.status, acceptingOrders: ev.settings.acceptingOrders, hostLabel: ev.settings.hostLabel, pauseMessage: ev.settings.texts.pauseMessage, readyMinutes: ev.settings.monitorReadyMinutes, monitor: D.monitorSettings(ev), organizations: ev.organizations.map((o) => ({ name: o.name, logoUrl: o.logoUrl })) },
       orders,
       serverTime: D.nowIso(),
     });

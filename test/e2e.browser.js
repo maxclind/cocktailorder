@@ -206,6 +206,24 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await shot(admin, '12-auswertung');
     step('Auswertung');
 
+    // --- Monitor gestalten mit Live-Vorschau
+    await admin.click('nav >> text=Abholmonitor gestalten');
+    await admin.waitForSelector('#monitorPreview');
+    await admin.fill('input[type=text][data-bind="settings.monitor.bgColor"]', '#f4f1e8');
+    await admin.fill('input[type=text][data-bind="settings.monitor.textColor"]', '#1d2420');
+    await admin.fill('input[type=text][data-bind="settings.monitor.readyColor"]', '#2f7d4f');
+    await admin.fill('textarea[data-bind="settings.monitor.footerText"]', 'Danke an verdigado eG und netzbegrünung e.V. · Prost!');
+    const frame = admin.frameLocator('#monitorPreview');
+    await frame.locator('.mon-foot-text:has-text("Prost!")').waitFor();
+    const bg = await frame.locator('body').evaluate((b) => getComputedStyle(b).backgroundColor);
+    assert.equal(bg, 'rgb(244, 241, 232)');
+    await shot(admin, '15-admin-monitor-gestalten');
+    await admin.click('#save');
+    await admin.waitForSelector('#savebar.hidden', { state: 'attached' });
+    await mon.waitForFunction(() => getComputedStyle(document.body).backgroundColor === 'rgb(244, 241, 232)', null, { timeout: 15000 });
+    await shot(mon, '16-monitor-gestaltet');
+    step('Monitor: Farben und Footer angepasst, live auf dem Monitor');
+
     // --- Folgeveranstaltung
     await admin.click('nav >> text=Veranstaltungen');
     await admin.click('[data-duplicate] >> nth=0');

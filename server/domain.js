@@ -19,6 +19,49 @@ const DEFAULT_TEXTS = {
   pauseMessage: 'Die Bar macht gerade eine kurze Pause. Bitte versuch es gleich noch einmal.',
 };
 
+// Gestaltung des öffentlichen Abholmonitors (pro Veranstaltung)
+const DEFAULT_MONITOR = {
+  title: '', // leer = Name der Veranstaltung
+  headerImageUrl: '',
+  headerImageHeight: 14, // Prozent der Bildschirmhöhe
+  footerText: '',
+  footerImageUrl: '',
+  bgColor: '#0f1512',
+  textColor: '#ffffff',
+  readyColor: '#1b8a3c',
+  highlightColor: '#f2b705',
+  prepLabel: 'In Zubereitung',
+  readyLabel: 'Abholbereit',
+  showClock: true,
+  showPrep: true,
+};
+
+const HEX = /^#[0-9a-f]{6}$/i;
+
+function luminance(hex) {
+  const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+}
+
+function contrast(a, b) {
+  const [l1, l2] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (l1 + 0.05) / (l2 + 0.05);
+}
+
+/** Lesbare Schriftfarbe (schwarz/weiß) auf einer Hintergrundfarbe. */
+function readableOn(hex) {
+  // Sehr große Ziffern: Kontrast 3:1 reicht (WCAG für große Schrift); Weiß bevorzugt.
+  return contrast(hex, '#ffffff') >= 3 ? '#ffffff' : '#000000';
+}
+
+function monitorSettings(event) {
+  const m = { ...DEFAULT_MONITOR, ...((event.settings && event.settings.monitor) || {}) };
+  for (const k of ['bgColor', 'textColor', 'readyColor', 'highlightColor']) if (!HEX.test(m[k] || '')) m[k] = DEFAULT_MONITOR[k];
+  m.headerImageHeight = Math.min(40, Math.max(5, Number(m.headerImageHeight) || DEFAULT_MONITOR.headerImageHeight));
+  m.readyTextColor = readableOn(m.readyColor);
+  return m;
+}
+
 function newId(prefix) {
   return `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
 }
@@ -57,6 +100,7 @@ function emptyEvent(name) {
       mobileMaxActiveOrders: 1,
       monitorShowNames: false,
       monitorReadyMinutes: 10,
+      monitor: { ...DEFAULT_MONITOR },
       hostLabel: '',
       texts: { ...DEFAULT_TEXTS },
       intro: { type: 'none', title: '', text: '', mediaUrl: '', posterUrl: '', captionsUrl: '', orgIds: [] },
@@ -302,10 +346,19 @@ function validateEvent(event) {
   if (intro.type === 'text' && !String(intro.title || intro.text || '').trim() && !(intro.orgIds || []).length) {
     issues.push(issue('settings.intro.text', 'Für den Text-Einstieg fehlt Titel, Text oder eine vorgestellte Organisation.'));
   }
+  const mon = { ...DEFAULT_MONITOR, ...(s.monitor || {}) };
+  for (const [k, label] of [['bgColor', 'Hintergrundfarbe'], ['textColor', 'Schriftfarbe'], ['readyColor', 'Farbe „Abholbereit“'], ['highlightColor', 'Hervorhebungsfarbe']]) {
+    if (!HEX.test(mon[k] || '')) issues.push(issue(`settings.monitor.${k}`, `Abholmonitor: ${label} ist keine gültige Farbe (Format #rrggbb).`));
+  }
+  if (HEX.test(mon.bgColor || '') && HEX.test(mon.textColor || '') && contrast(mon.bgColor, mon.textColor) < 4.5) {
+    issues.push(issue('settings.monitor.textColor', 'Abholmonitor: Schrift- und Hintergrundfarbe haben wenig Kontrast und sind aus der Entfernung schwer lesbar.', 'warning'));
+  }
   const external = [];
   const checkMedia = (url, label) => { if (url && /^https?:\/\//.test(url)) external.push(label); };
   checkMedia(intro.mediaUrl, 'Einstiegsmedium');
   checkMedia(intro.posterUrl, 'Standbild des Einstiegs');
+  checkMedia(mon.headerImageUrl, 'Headergrafik des Monitors');
+  checkMedia(mon.footerImageUrl, 'Footergrafik des Monitors');
   orgs.forEach((o) => checkMedia(o.logoUrl, `Logo von „${o.name}“`));
   (event.drinks || []).forEach((d) => checkMedia(d.imageUrl, `Bild von „${d.name}“`));
   if (external.length) issues.push(issue('media', `Extern geladene Medien funktionieren ohne Internet nicht: ${external.join(', ')}. Besser hochladen.`, 'warning'));
@@ -480,6 +533,9 @@ function computeStats(event, orders, offerClicks) {
 }
 
 module.exports = {
+  DEFAULT_MONITOR,
+  monitorSettings,
+  contrast,
   SPONSOR_MODES,
   INTRO_TYPES,
   DRINK_STATUSES,

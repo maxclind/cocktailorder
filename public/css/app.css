@@ -176,24 +176,37 @@ body.bar { background: #eef1ec; }
 .switch input { width: 1.4rem; height: 1.4rem; }
 .empty { text-align: center; padding: 3rem 1rem; color: var(--muted); font-size: 1.15rem; }
 
-/* ---------- Monitor ---------- */
-body.monitor { background: #0f1512; color: #fff; height: 100vh; overflow: hidden; }
+/* ---------- Monitor (Farben per Variablen, in der Administration anpassbar) ---------- */
+body.monitor {
+  --mon-bg: #0f1512; --mon-text: #ffffff; --mon-ready: #1b8a3c; --mon-ready-text: #ffffff; --mon-hl: #f2b705;
+  background: var(--mon-bg); color: var(--mon-text); height: 100vh; overflow: hidden;
+}
 .mon { display: grid; grid-template-rows: auto 1fr auto; height: 100vh; }
+.mon-head-wrap { display: flex; flex-direction: column; }
+.mon-header-img { display: block; width: 100%; height: var(--mon-header-h, 14vh); object-fit: contain; padding: 1vh 2vw 0; }
 .mon-head { display: flex; align-items: center; gap: 1rem; padding: 1.2vh 2vw; font-size: 2.6vh; }
 .mon-head .title { font-weight: 800; }
 .mon-cols { display: grid; grid-template-columns: 1fr 1.6fr; gap: 2vw; padding: 0 2vw 2vh; min-height: 0; }
-.mon-col { background: rgba(255,255,255,.05); border-radius: 18px; padding: 2vh 1.5vw; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
+.mon-cols.no-prep { grid-template-columns: 1fr; }
+.mon-col { background: color-mix(in srgb, var(--mon-text) 6%, transparent); border-radius: 18px; padding: 2vh 1.5vw; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
 .mon-col h2 { font-size: 4vh; margin-bottom: 2vh; }
-.mon-col.ready { background: rgba(27,138,60,.22); }
+.mon-col.ready { background: color-mix(in srgb, var(--mon-ready) 22%, transparent); }
 .mon-list { display: flex; flex-wrap: wrap; gap: 1.5vh 1.5vw; align-content: flex-start; }
-.mon-num { font-size: 7vh; font-weight: 900; font-variant-numeric: tabular-nums; padding: .5vh 1.2vw; border-radius: 12px; background: rgba(255,255,255,.08); }
-.mon-col.ready .mon-num { font-size: 10vh; background: var(--ready); }
-.mon-num.fresh { animation: pop 1.2s ease-out 3; box-shadow: 0 0 0 .6vh var(--accent); }
+.mon-num { font-size: 7vh; font-weight: 900; font-variant-numeric: tabular-nums; padding: .5vh 1.2vw; border-radius: 12px; background: color-mix(in srgb, var(--mon-text) 10%, transparent); }
+.mon-col.ready .mon-num { font-size: 10vh; background: var(--mon-ready); color: var(--mon-ready-text); }
+.mon-num.fresh { animation: pop 1.2s ease-out 3; box-shadow: 0 0 0 .6vh var(--mon-hl); }
 .mon-num small { display: block; font-size: 2.5vh; font-weight: 600; opacity: .85; }
 @keyframes pop { 0% { transform: scale(1); } 30% { transform: scale(1.12); } 100% { transform: scale(1); } }
-.mon-foot { padding: 1vh 2vw 2vh; font-size: 2.4vh; opacity: .9; display: flex; gap: 2vw; align-items: center; }
-.mon-pause { position: absolute; inset: auto 2vw 10vh 2vw; background: var(--accent); color: #000; font-size: 4vh; font-weight: 800; padding: 2vh; border-radius: 18px; text-align: center; }
+.mon-foot { padding: 1vh 2vw 2vh; font-size: 2.4vh; opacity: .95; display: flex; gap: 2vw; align-items: center; }
+.mon-foot .mon-foot-text { white-space: pre-line; flex: 1; }
+.mon-foot img { max-height: 9vh; max-width: 50vw; object-fit: contain; }
+.mon-pause { position: absolute; inset: auto 2vw 12vh 2vw; background: var(--mon-hl); color: #000; font-size: 4vh; font-weight: 800; padding: 2vh; border-radius: 18px; text-align: center; }
 .mon-offline { position: absolute; top: 1vh; right: 1vw; background: var(--danger); color: #fff; padding: .5vh 1vw; border-radius: 10px; font-size: 2vh; }
+.mon-preview-flag { position: absolute; top: 1vh; left: 50%; transform: translateX(-50%); background: var(--accent); color: #000; padding: .4vh 1vw; border-radius: 8px; font-size: 1.8vh; font-weight: 700; }
+.color-row { display: flex; gap: .5rem; align-items: center; }
+.color-row input[type=color] { width: 3rem; height: 42px; padding: 0; border: 1px solid #cfd6cf; border-radius: 10px; background: #fff; }
+.monitor-frame { border: 10px solid #222; border-radius: 14px; overflow: hidden; background: #000; }
+.monitor-frame iframe { display: block; border: 0; }
 
 /* ---------- Administration ---------- */
 body.admin { background: #f3f4f1; }

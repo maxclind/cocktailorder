@@ -225,6 +225,19 @@ test('Ablauf vom Einrichten bis zur Ausgabe', async (t) => {
   assert.equal(r.status, 302);
   assert.equal(r.headers.get('location'), 'https://example.org/mitglied');
 
+  // Monitor-Gestaltung: speichern, prüfen, ausliefern
+  let mev = (await staff('GET', `/api/admin/events/${ev.id}`)).data.event;
+  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: mev.rev, settings: { monitor: { bgColor: '#ffffff', textColor: '#111111', readyColor: '#ffe100', headerImageUrl: '/media/header.png', footerText: 'Danke an alle!' } } });
+  assert.equal(r.status, 200);
+  r = await guest('GET', '/api/monitor');
+  assert.equal(r.data.event.monitor.bgColor, '#ffffff');
+  assert.equal(r.data.event.monitor.readyTextColor, '#000000', 'dunkle Schrift auf Gelb');
+  assert.equal(r.data.event.monitor.footerText, 'Danke an alle!');
+  assert.equal(r.data.event.monitor.prepLabel, 'In Zubereitung', 'nicht gesetzte Werte bleiben Standard');
+  mev = r.status && (await staff('GET', `/api/admin/events/${ev.id}`)).data.event;
+  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: mev.rev, settings: { monitor: { bgColor: 'rot' } } });
+  assert.equal(r.status, 422, 'ungültige Farbe wird bei geöffneter Veranstaltung abgelehnt');
+
   // QR-Code
   r = await guest('GET', `/api/qr.svg?data=${encodeURIComponent('http://10.0.0.2:8080/m')}`);
   assert.ok(r.data.startsWith('<svg'));

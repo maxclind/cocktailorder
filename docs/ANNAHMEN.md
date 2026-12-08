@@ -32,6 +32,7 @@ Die Übergabe ließ einige Produktdetails offen bzw. endete nach Abschnitt 4.4. 
 | Kennzahlen | Bestellungen gesamt, nach Status, je Drink, je Sponsor (gemeinsame Drinks zählen bei allen Beteiligten, separat ausgewiesen), je Bestellweg, pro Stunde, Median-Zeiten Bestellung→abholbereit und abholbereit→ausgegeben, Anteil mit Rufnamen, Angebotsaufrufe. Testbestellungen und Stornos sind ausgenommen. |
 | Statusmodell | `new → in_progress → ready → picked_up`, dazu `cancelled`. Rückschritte sind erlaubt (Freigeben, zurück in Zubereitung, „doch nicht ausgegeben“, Storno zurücknehmen). Jede Änderung landet mit Zeit und Gerät in der Historie der Bestellung. |
 | Aktive Veranstaltung | Es gibt genau eine „aktive“ Veranstaltung; iPads, Bar und Monitor zeigen immer diese. Die Gäste-Vorschau anderer Veranstaltungen ist nur für angemeldete Team-Geräte möglich. |
+| Abholmonitor | Pro Veranstaltung gestaltbar: Hintergrund-, Schrift-, Abholbereit- und Hervorhebungsfarbe, Headergrafik mit einstellbarer Höhe, Überschrift, Spaltentitel, Uhrzeit und „In Zubereitung“ ein/aus, Fußzeilentext und Fußzeilengrafik. Die Schrift auf den Abholbereit-Feldern wählt sich automatisch hell oder dunkel. Zu wenig Kontrast zwischen Schrift und Hintergrund ergibt einen Hinweis in der Prüfung. Die Gestaltung wird beim Duplizieren übernommen. |
 | Kategorien | Vorbelegt: Cocktail, Longdrink, Alkoholfrei ✏️. Zusätzlich gibt es pro Drink das Merkmal „alkoholfrei“ mit eigenem Hinweistext. |
 
 ## Erweiterbarkeit (Snacks, Bezahlung)
