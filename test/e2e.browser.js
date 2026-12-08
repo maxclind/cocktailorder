@@ -91,7 +91,8 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await kiosk.waitForSelector('.confirm .number');
     assert.equal(await kiosk.textContent('.confirm .number'), 'A-001');
     assert.ok(await kiosk.isVisible('text=Dein Gartenfizz geht aufs Haus. Gesponsert von verdigado eG.'));
-    assert.equal(await kiosk.locator('.offer img.qr').count(), 2);
+    assert.equal(await kiosk.locator('.offers .offer img.qr').count(), 2);
+    assert.equal(await kiosk.locator('.track-phone img.qr').count(), 1);
     await shot(kiosk, '04-ipad-bestaetigung');
     step('iPad: Bestellung A-001 bestätigt mit Sponsor und Angeboten');
     await kiosk.click('text=Fertig / nächste Bestellung');

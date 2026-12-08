@@ -2,6 +2,11 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.6.0 – 2026-12-08
+- **Signalton am Handy:** Wird eine Bestellung abholbereit, spielt das Handy einen Signalton (und vibriert auf Android), solange die Bestellseite offen ist. Browser erlauben Ton erst nach einem Antippen: Nach „Drink bestellen“ ist er an, sonst gibt es den Knopf „🔔 Ton einschalten“.
+- **Bestellung am Handy verfolgen:** Die Bestätigung am Gäste-iPad zeigt einen QR-Code. Wer ihn scannt, sieht den Status der iPad-Bestellung am eigenen Handy, mit Signalton. Funktioniert auch, wenn die Handybestellung aus ist. Abschaltbar unter „Gästezugang & QR-Codes“ (Standard: an).
+- Damit lässt sich die Abholung auch ohne Abholmonitor organisieren.
+
 ## 1.5.0 – 2026-12-08
 - **Grundentscheidungen pro Veranstaltung** ganz oben unter „Grunddaten & Einstieg“: auch kostenpflichtige Artikel (sonst alles kostenlos), bevorzugte Gruppen, freiwillige Spende, mehrere Ausgabestationen. Was aus ist, wird in Administration, Bar und Auswertung ausgeblendet und wirkt nicht; die Daten bleiben erhalten. Bestehende Veranstaltungen bekommen die Schalter passend zum bisherigen Stand.
 
