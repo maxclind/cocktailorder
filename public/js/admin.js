@@ -122,7 +122,7 @@
 
   document.getElementById('save').addEventListener('click', save);
   document.getElementById('discard').addEventListener('click', () => { state.draft = clone(state.saved); state.dirty = false; state.sponsorPreview = null; state.orgRemoval = null; savebar.classList.add('hidden'); render(); });
-  document.getElementById('logout').addEventListener('click', async () => { await api('/api/logout', { method: 'POST' }); location.href = '/login?next=/admin'; });
+  CB.staffNav(document.getElementById('viewNav'), '/admin');
   window.addEventListener('beforeunload', (e) => { if (state.dirty) { e.preventDefault(); e.returnValue = ''; } });
 
   // -------------------------------------------------------------------------
@@ -134,7 +134,7 @@
       <button data-section="events" aria-current="${state.section === 'events'}">Veranstaltungen</button>
       ${d ? html`<div class="navsep">${d.name}</div>${SECTIONS.map((s) => html`<button data-section="${s.id}" aria-current="${state.section === s.id}">${s.label}</button>`)}` : ''}
       <div class="navsep">System</div>
-      <button data-section="system" aria-current="${state.section === 'system'}">Team-PIN & Netzwerk</button>`);
+      <button data-section="system" aria-current="${state.section === 'system'}">Passwörter & Netzwerk</button>`);
     document.getElementById('evTitle').textContent = d ? `${d.name} · ${statusText(d.status)}${state.saved.isActive ? ' · aktiv' : ''}` : '';
   }
   nav.addEventListener('click', async (e) => {
@@ -521,10 +521,16 @@
 
   function viewSystem() {
     const net = state.network;
-    return html`<h2>Team-PIN & Netzwerk</h2>
-      <section class="card stack"><h3 style="margin:0">Team-PIN ändern</h3>
-        <form id="pinForm" class="row"><input type="password" inputmode="numeric" name="pin" placeholder="Neue PIN (4–12 Ziffern)" style="padding:.55rem .7rem;border:1px solid #cfd6cf;border-radius:10px"><button class="btn">Speichern</button></form>
-        <p class="small muted">Angemeldete Geräte bleiben angemeldet.</p></section>
+    const pwInput = (name, ph) => html`<input type="password" name="${name}" placeholder="${ph}" autocomplete="new-password" required minlength="10" style="padding:.55rem .7rem;border:1px solid #cfd6cf;border-radius:10px;min-width:16rem">`;
+    return html`<h2>Passwörter & Netzwerk</h2>
+      <section class="card stack"><h3 style="margin:0">Passwörter</h3>
+        <p class="small muted"><strong>Bar-Passwort</strong>: für die iPads hinter der Theke (Zubereitung, Ausgabe, Verfügbarkeit, Annahmepause). <strong>Admin-Passwort</strong>: für die Administration, gilt auch für die Bar. Mindestens 10 Zeichen, Bar und Admin verschieden. Nach einer Änderung müssen sich andere Geräte dieser Rolle neu anmelden.</p>
+        ${['bar', 'admin'].map((role) => html`<form class="pwForm stack" data-role="${role}" style="border-top:1px solid var(--line);padding-top:.75rem">
+          <strong>${role === 'admin' ? 'Admin-Passwort ändern' : 'Bar-Passwort ändern'}</strong>
+          <div class="row">${pwInput('password', 'Neues Passwort')}${pwInput('repeat', 'Neues Passwort wiederholen')}</div>
+          <div class="row"><input type="password" name="currentPassword" placeholder="Aktuelles Admin-Passwort zur Bestätigung" autocomplete="current-password" required style="padding:.55rem .7rem;border:1px solid #cfd6cf;border-radius:10px;min-width:16rem"><button class="btn">Speichern</button></div>
+        </form>`)}
+      </section>
       <section class="card stack"><h3 style="margin:0">Adressen dieses Rechners</h3>
         ${net ? html`<table class="t"><thead><tr><th>Netzwerk</th><th>Adresse</th></tr></thead><tbody>${net.addresses.map((a) => html`<tr><td>${a.interface}</td><td><code>${a.url}</code></td></tr>`)}</tbody></table>` : html`<p class="muted">Nicht verfügbar.</p>`}
         <p class="small muted">Diese Adressen in die Gäste-iPads, die Bar-iPads und den Monitor-Browser eintragen.</p></section>`;
@@ -635,8 +641,14 @@
       state.section = 'orgs';
       render();
     }
-    if (e.target.id === 'pinForm') {
-      try { await api('/api/admin/pin', { method: 'POST', body: { pin: new FormData(e.target).get('pin') } }); CB.toast('PIN geändert.', 'ok'); e.target.reset(); } catch (err) { CB.toast(err.message, 'error'); }
+    if (e.target.classList.contains('pwForm')) {
+      const fd = new FormData(e.target);
+      if (fd.get('password') !== fd.get('repeat')) { CB.toast('Die beiden neuen Passwörter stimmen nicht überein.', 'error'); return; }
+      try {
+        await api('/api/admin/password', { method: 'POST', body: { role: e.target.dataset.role, password: fd.get('password'), currentPassword: fd.get('currentPassword') } });
+        CB.toast(e.target.dataset.role === 'admin' ? 'Admin-Passwort geändert.' : 'Bar-Passwort geändert. Bar-Geräte melden sich neu an.', 'ok', 5000);
+        e.target.reset();
+      } catch (err) { CB.toast(err.message, 'error', 6000); }
     }
   });
 

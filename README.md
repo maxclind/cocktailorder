@@ -18,7 +18,7 @@ node server/index.js --seed
 
 `--seed` legt beim allerersten Start die Beispielveranstaltung mit drei Drinks an (Gartenfizz von verdigado eG, Netzwerk-Mule von netzbegrünung e.V., Grüne Brause von beiden). Ist schon eine Veranstaltung vorhanden, passiert nichts.
 
-Das Serverfenster zeigt danach die **Team-PIN** und die Adressen im Netz, zum Beispiel:
+Beim allerersten Start erzeugt der Server zwei Passwörter und zeigt sie **einmalig** im Serverfenster an: das **Admin-Passwort** (Administration und Bar) und das **Bar-Passwort** (nur Bar & Ausgabe). Bitte notieren und danach in der Administration unter „Passwörter & Netzwerk“ durch eigene ersetzen (mindestens 10 Zeichen). Danach zeigt das Fenster die Adressen im Netz, zum Beispiel:
 
 ```
   Übersicht      http://192.168.1.10:8080/
@@ -29,7 +29,7 @@ Das Serverfenster zeigt danach die **Team-PIN** und die Adressen im Netz, zum Be
   Administration http://192.168.1.10:8080/admin
 ```
 
-Optionen: `--port 8080`, `--host 0.0.0.0`, `--data ./data`, `--pin 123456` (setzt die Team-PIN). Dieselben Werte gehen auch als Umgebungsvariablen `PORT`, `HOST`, `DATA_DIR`, `STAFF_PIN`. `PUBLIC_HOSTS=drinks.example.org` markiert zusätzliche öffentliche Hostnamen, auf denen nur die Gästeseiten erreichbar sind.
+Optionen: `--port 8080`, `--host 0.0.0.0`, `--data ./data`, `--admin-password …` und `--bar-password …` (setzen das jeweilige Passwort neu, z. B. wenn es vergessen wurde: `start.bat --admin-password NEUES-PASSWORT`). Dieselben Werte gehen auch als Umgebungsvariablen `PORT`, `HOST`, `DATA_DIR`, `ADMIN_PASSWORD`, `BAR_PASSWORD`. `PUBLIC_HOSTS=drinks.example.org` markiert zusätzliche öffentliche Hostnamen, auf denen nur die Gästeseiten erreichbar sind.
 
 ## Ansichten
 
@@ -37,10 +37,17 @@ Optionen: `--port 8080`, `--host 0.0.0.0`, `--data ./data`, `--pin 123456` (setz
 |---|---|---|
 | `/kiosk` | Gäste-iPad | Einstieg, Getränkekarte, Detail mit Zutaten und Sponsor, Rufname, Bestellung, Bestätigung mit Nummer und QR-Angeboten, automatischer Rücksprung |
 | `/m` | Gästehandy | Dieselbe Bestellung mobil. Der Status der eigenen Bestellung aktualisiert sich live, Angebote erscheinen als Links |
-| `/bar` | Bar- und Ausgabe-iPads (PIN) | Tabs „Zubereitung“, „Ausgabe“, „Alle offenen“, „Verfügbarkeit“ (Ausverkauft, Bestand, Annahmepause, Handybestellung), „Verlauf“. Dazu Thekenbestellung |
+| `/bar` | Bar- und Ausgabe-iPads (Bar- oder Admin-Passwort) | Tabs „Zubereitung“, „Ausgabe“, „Alle offenen“, „Verfügbarkeit“ (Ausverkauft, Bestand, Annahmepause, Handybestellung), „Verlauf“. Dazu Thekenbestellung |
 | `/monitor` | Bildschirm für Gäste | Vollbild mit Nummern „In Zubereitung“ und „Abholbereit“. Rufnamen nur, wenn ausdrücklich eingeschaltet |
-| `/admin` | Standorganisation (PIN) | Veranstaltungen anlegen, duplizieren, importieren. Organisationen, Sponsorregel, Drinks, Angebote, Einstieg mit iPad-Vorschau, Gästezugang, Texte, Prüfen und Öffnen, Auswertung und Export |
+| `/admin` | Standorganisation (Admin-Passwort) | Veranstaltungen anlegen, duplizieren, importieren. Organisationen, Sponsorregel, Drinks, Angebote, Einstieg mit iPad-Vorschau, Gästezugang, Texte, Prüfen und Öffnen, Auswertung und Export |
 | `/poster` | Drucker | Stand-Poster mit WLAN-QR-Code und Bestell-QR-Codes |
+
+## Zwischen den Ansichten wechseln
+
+* Jedes Gerät öffnet einmal seine Adresse (am besten als Lesezeichen bzw. auf dem iPad „Zum Home-Bildschirm“). Die Übersicht `/` listet alle Ansichten.
+* Auf Team-Geräten (Bar und Administration) gibt es oben rechts **„Ansicht wechseln“**: Zubereitung, Ausgabe, Verfügbarkeit & Pause, Abholmonitor und Gäste-iPad (jeweils in neuem Fenster), Administration und Abmelden. Mit dem Bar-Passwort führt „Administration“ zur Anmeldung mit dem Admin-Passwort.
+* Bar und Ausgabe sind dieselbe Seite mit Tabs. Direkt aufrufbar sind sie auch über `/bar?view=prep`, `/bar?view=pickup` und `/bar?view=avail`.
+* Monitor und Gäste-iPad haben absichtlich kein Menü, weil Gäste sie bedienen bzw. sehen.
 
 ## Ablauf in Kurzform
 

@@ -59,7 +59,8 @@ const CB = (() => {
     }
     let data = null;
     try { data = await res.json(); } catch { data = {}; }
-    if (res.status === 401 && !location.pathname.startsWith('/login') && !['/kiosk', '/m', '/monitor'].includes(location.pathname)) {
+    const staffPage = !location.pathname.startsWith('/login') && !['/kiosk', '/m', '/monitor'].includes(location.pathname);
+    if (res.status === 401 && staffPage) {
       location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
     }
     if (!res.ok) throw new ApiError(data.error || `Fehler ${res.status}`, res.status, data, false);
@@ -166,5 +167,31 @@ const CB = (() => {
     }
   }, true);
 
-  return { esc, html, raw, uuid, api, ApiError, live, qrUrl, fmtTime, minutesSince, joinNames, fill, toast, statusLabel, channelLabel, connectionBadge };
+  // Umschalter zwischen den Ansichten für Team-Geräte (Bar, Ausgabe, Monitor, Gäste-iPad, Administration).
+  async function staffNav(el, current) {
+    if (!el) return;
+    let role = null;
+    try { role = (await api('/api/session')).role; } catch { /* offline: Menü trotzdem zeigen */ }
+    const item = (href, label, opts = {}) => html`<a href="${href}" ${opts.blank ? raw('target="_blank" rel="noopener"') : ''} ${current === href ? raw('aria-current="page"') : ''}>${label}</a>`;
+    el.innerHTML = String(html`<details class="viewmenu">
+      <summary>Ansicht wechseln ▾</summary>
+      <div class="viewmenu-list">
+        ${item('/bar?view=prep', 'Bar · Zubereitung')}
+        ${item('/bar?view=pickup', 'Ausgabe')}
+        ${item('/bar?view=avail', 'Verfügbarkeit & Pause')}
+        ${item('/monitor', 'Abholmonitor (neues Fenster)', { blank: true })}
+        ${item('/kiosk', 'Gäste-iPad (neues Fenster)', { blank: true })}
+        ${role === 'admin' ? item('/admin', 'Administration') : item('/login?next=/admin&need=admin', 'Administration (Admin-Passwort)')}
+        <hr>
+        <span class="small muted">Angemeldet als ${role === 'admin' ? 'Admin' : role === 'bar' ? 'Bar-Team' : '–'}</span>
+        <button type="button" class="btn btn-sm" data-logout>Abmelden</button>
+      </div></details>`);
+    el.querySelector('[data-logout]').addEventListener('click', async () => {
+      try { await api('/api/logout', { method: 'POST' }); } catch { /* egal */ }
+      location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
+    });
+    document.addEventListener('click', (e) => { const d = el.querySelector('details'); if (d && d.open && !el.contains(e.target)) d.open = false; });
+  }
+
+  return { staffNav, esc, html, raw, uuid, api, ApiError, live, qrUrl, fmtTime, minutesSince, joinNames, fill, toast, statusLabel, channelLabel, connectionBadge };
 })();

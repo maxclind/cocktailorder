@@ -18,7 +18,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
   const shots = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'cb-shots'));
   fs.mkdirSync(shots, { recursive: true });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-e2e-'));
-  const app = createApp({ dataDir: dir, port: 0, staffPin: '2468', log: () => {} });
+  const app = createApp({ dataDir: dir, port: 0, adminPassword: 'messe-admin-2026', barPassword: 'messe-bar-2026', log: () => {} });
   seedDemoEvent(app.store);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
@@ -38,7 +38,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     watch(admin, 'admin');
     await admin.goto(`${base}/admin`);
     await admin.waitForURL(/\/login/);
-    await admin.fill('#pin', '2468');
+    await admin.fill('#password', 'messe-admin-2026');
     await admin.click('button:has-text("Anmelden")');
     await admin.waitForURL(/\/admin/);
     await admin.waitForSelector('text=Prüfung vor dem Öffnen');
@@ -98,8 +98,19 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await kiosk.waitForSelector('text=Zur Getränkekarte');
     step('iPad: Rücksetzen für nächsten Gast');
 
-    // --- Bar
-    const bar = await staffCtx.newPage();
+    // --- Bar (eigenes Gerät mit Bar-Passwort, ohne Zugriff auf die Administration)
+    const barCtx = await browser.newContext({ viewport: { width: 1180, height: 820 } });
+    const bar = await barCtx.newPage();
+    await bar.goto(`${base}/bar`);
+    await bar.waitForURL(/\/login/);
+    await bar.fill('#password', 'messe-bar-2026');
+    await bar.click('button:has-text("Anmelden")');
+    await bar.waitForURL(/\/bar/);
+    await bar.click('.viewmenu summary');
+    assert.ok(await bar.isVisible('text=Administration (Admin-Passwort)'));
+    await shot(bar, '14-bar-ansicht-wechseln');
+    await bar.click('.viewmenu summary');
+    step('Bar: Anmeldung mit Bar-Passwort, Ansichtsmenü');
     watch(bar, 'bar');
     await bar.setViewportSize({ width: 1180, height: 820 });
     await bar.goto(`${base}/bar`);

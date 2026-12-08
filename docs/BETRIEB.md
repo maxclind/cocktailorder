@@ -19,7 +19,7 @@
 | Gerät | Adresse | Tipps |
 |---|---|---|
 | Gäste-iPad | `http://<laptop-ip>:8080/kiosk` | In Safari öffnen, „Teilen → Zum Home-Bildschirm“, dann von dort starten (Vollbild). Mit **Geführtem Zugriff** (Einstellungen → Bedienungshilfen) auf die App sperren. Automatische Sperre aus. |
-| Bar-/Ausgabe-iPad | `http://<laptop-ip>:8080/bar` | Einmal mit Team-PIN anmelden (bleibt 14 Tage). Oben einen Gerätenamen eintragen, z. B. „Bar links“. Ein iPad kann auf „Zubereitung“, ein anderes auf „Ausgabe“ stehen. |
+| Bar-/Ausgabe-iPad | `http://<laptop-ip>:8080/bar` | Einmal mit dem Bar-Passwort anmelden (bleibt 14 Tage). Das Admin-Passwort nur auf Geräten der Standorganisation verwenden. Oben einen Gerätenamen eintragen, z. B. „Bar links“. Ein iPad kann auf „Zubereitung“, ein anderes auf „Ausgabe“ stehen. |
 | Monitor | `http://<laptop-ip>:8080/monitor` | Browser im Vollbild (F11, oder einmal antippen bzw. klicken). Ruhezustand des Bildschirms aus. |
 | Administration | `http://<laptop-ip>:8080/admin` | Auf dem Laptop selbst oder einem Team-Gerät. |
 
@@ -30,7 +30,7 @@ In **Administration → Gästezugang & QR-Codes** die Handybestellung einschalte
 ### Variante A: lokales Gäste-WLAN
 
 * Gäste verbinden sich mit dem Stand-WLAN (der WLAN-QR-Code auf dem Poster hilft) und scannen danach den Bestell-QR-Code `http://<laptop-ip>:8080/m`.
-* Kein Internet nötig. Die Gäste teilen sich das Netz mit den Stand-Geräten. Ideal ist ein eigenes Gäste-WLAN mit **Client-Isolation**, das aber den Laptop erreichen darf. Sonst nutzen Gäste dasselbe WLAN wie die iPads. Bar und Admin sind trotzdem durch die Team-PIN geschützt.
+* Kein Internet nötig. Die Gäste teilen sich das Netz mit den Stand-Geräten. Ideal ist ein eigenes Gäste-WLAN mit **Client-Isolation**, das aber den Laptop erreichen darf. Sonst nutzen Gäste dasselbe WLAN wie die iPads. Bar und Admin sind trotzdem durch Passwörter geschützt.
 * Viele Handys verlassen ein WLAN ohne Internet automatisch. Den Gästen hilft der Hinweis „Mobile Daten ausschalten bzw. WLAN beibehalten“, oder ihr nutzt Variante B.
 
 ### Variante B: öffentlicher HTTPS-Zugang (Mobilfunk/Internet)

@@ -8,13 +8,17 @@
 </head>
 <body>
   <main class="login card stack">
-    <h1>Team-Anmeldung</h1>
-    <p class="muted">Bar, Ausgabe und Administration sind mit der Team-PIN geschützt. Die PIN steht beim Start im Serverfenster.</p>
+    <h1 id="title">Team-Anmeldung</h1>
+    <p class="muted" id="hint">Bitte das Bar-Passwort oder das Admin-Passwort eingeben.</p>
     <form id="f" class="stack">
-      <input id="pin" type="password" inputmode="numeric" autocomplete="current-password" aria-label="Team-PIN" required autofocus>
+      <div class="pw-wrap">
+        <input id="password" type="password" autocomplete="current-password" aria-label="Passwort" required autofocus autocapitalize="off" autocorrect="off" spellcheck="false">
+        <button type="button" class="btn btn-sm btn-ghost" id="toggle">Zeigen</button>
+      </div>
       <p id="err" class="banner banner-danger hidden"></p>
       <button class="btn btn-primary btn-lg" style="width:100%">Anmelden</button>
     </form>
+    <p class="small muted">Passwort vergessen? Am Server-Rechner neu setzen: <code>start.bat --admin-password NEUES-PASSWORT</code></p>
   </main>
   <script src="/js/common.js"></script>
   <script src="/js/login.js"></script>

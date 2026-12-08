@@ -42,9 +42,44 @@ const PAGES = {
   '/login': 'login.html',
   '/poster': 'poster.html',
 };
-const STAFF_PAGES = new Set(['/bar', '/admin', '/poster']);
+const STAFF_PAGES = { '/bar': 'bar', '/admin': 'admin', '/poster': 'admin' };
 const SESSION_COOKIE = 'cb_staff';
 const SESSION_DAYS = 14;
+
+const PASSWORD_MIN = 10;
+
+function passwordProblem(pw) {
+  if (pw.length < PASSWORD_MIN) return `Mindestens ${PASSWORD_MIN} Zeichen.`;
+  if (pw.length > 200) return 'Höchstens 200 Zeichen.';
+  if (/^\d+$/.test(pw)) return 'Bitte nicht nur Ziffern verwenden.';
+  return null;
+}
+
+function hashPassword(pw) {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(pw, salt, 32, { N: 16384, r: 8, p: 1 });
+  return `scrypt$${salt.toString('base64')}$${hash.toString('base64')}`;
+}
+
+function verifyPassword(pw, stored) {
+  if (!stored || !stored.startsWith('scrypt$')) return false;
+  const [, saltB64, hashB64] = stored.split('$');
+  const expected = Buffer.from(hashB64, 'base64');
+  const actual = crypto.scryptSync(String(pw), Buffer.from(saltB64, 'base64'), expected.length, { N: 16384, r: 8, p: 1 });
+  return crypto.timingSafeEqual(actual, expected);
+}
+
+// Gut lesbares Zufallspasswort ohne verwechselbare Zeichen, z. B. "kmbt-7xqe-r4wh"
+function generatePassword() {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const groups = [];
+  for (let g = 0; g < 3; g++) {
+    let part = '';
+    for (let i = 0; i < 4; i++) part += alphabet[crypto.randomInt(alphabet.length)];
+    groups.push(part);
+  }
+  return groups.join('-');
+}
 
 class HttpError extends Error {
   constructor(status, message, extra) {
@@ -54,13 +89,37 @@ class HttpError extends Error {
   }
 }
 
-function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
+function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = console.log } = {}) {
   const store = new Store(dataDir);
   const db = store.data;
-  if (staffPin) db.config.staffPin = String(staffPin);
-  if (!db.config.staffPin) {
-    db.config.staffPin = String(crypto.randomInt(100000, 999999));
-    log(`Neue Team-PIN erzeugt: ${db.config.staffPin} (änderbar in der Administration)`);
+  // Passwörter: getrennt für Bar (Bar & Ausgabe) und Administration (alles). Gespeichert nur als scrypt-Hash.
+  const generated = {};
+  if (db.config.staffPin) {
+    // Umstieg von der früheren Team-PIN: alte Sitzungen ungültig, neue Passwörter erzeugen.
+    delete db.config.staffPin;
+    db.sessions = {};
+  }
+  function revokeSessions(role) {
+    for (const [t, sess] of Object.entries(db.sessions)) if (sess.role === role) delete db.sessions[t];
+  }
+  for (const [role, given] of [['bar', barPassword], ['admin', adminPassword]]) {
+    if (given) {
+      const problem = passwordProblem(String(given));
+      if (problem) throw new Error(`${role === 'admin' ? 'Admin' : 'Bar'}-Passwort: ${problem}`);
+      if (!verifyPassword(String(given), db.config[`${role}PasswordHash`])) {
+        db.config[`${role}PasswordHash`] = hashPassword(String(given));
+        revokeSessions(role);
+      }
+    } else if (!db.config[`${role}PasswordHash`]) {
+      generated[role] = generatePassword();
+      db.config[`${role}PasswordHash`] = hashPassword(generated[role]);
+    }
+  }
+  for (const [t, sess] of Object.entries(db.sessions)) if (!sess.role) delete db.sessions[t];
+  if (generated.admin || generated.bar) {
+    log('Neue Passwörter erzeugt. Bitte notieren, sie werden nur jetzt angezeigt (änderbar in der Administration):');
+    if (generated.admin) log(`  Admin-Passwort: ${generated.admin}`);
+    if (generated.bar) log(`  Bar-Passwort:   ${generated.bar}`);
   }
   store.save();
 
@@ -138,10 +197,15 @@ function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
     return hosts.has(requestHost(req));
   }
 
-  function requireStaff(req) {
+  function hasRole(session, role) {
+    return !!session && (session.role === 'admin' || session.role === role);
+  }
+
+  function requireStaff(req, role = 'bar') {
     if (isPublicHost(req)) throw new HttpError(404, 'Nicht gefunden');
     const s = staffSession(req);
-    if (!s) throw new HttpError(401, 'Bitte mit der Team-PIN anmelden.');
+    if (!s) throw new HttpError(401, 'Bitte anmelden.');
+    if (!hasRole(s, role)) throw new HttpError(403, 'Dafür ist das Admin-Passwort nötig.', { code: 'admin_required' });
     return s;
   }
 
@@ -410,15 +474,18 @@ function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
     const ip = req.socket.remoteAddress;
     if (!rateLimit(`login:${ip}`, 10, 5 * 60 * 1000)) throw new HttpError(429, 'Zu viele Versuche. Bitte kurz warten.');
     const body = await readJson(req);
-    const given = Buffer.from(String(body.pin || ''));
-    const expected = Buffer.from(String(db.config.staffPin));
-    if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) throw new HttpError(401, 'Die PIN ist falsch.');
+    const pw = String(body.password || '');
+    let role = null;
+    if (verifyPassword(pw, db.config.adminPasswordHash)) role = 'admin';
+    else if (verifyPassword(pw, db.config.barPasswordHash)) role = 'bar';
+    if (!role) throw new HttpError(401, 'Das Passwort ist falsch.');
+    if (body.need === 'admin' && role !== 'admin') throw new HttpError(403, 'Das ist das Bar-Passwort. Für die Administration bitte das Admin-Passwort eingeben.', { code: 'admin_required' });
     const token = crypto.randomBytes(24).toString('hex');
     const expiresAt = new Date(Date.now() + SESSION_DAYS * 864e5).toISOString();
-    db.sessions[token] = { createdAt: D.nowIso(), expiresAt, device: String(body.device || '').slice(0, 40) };
+    db.sessions[token] = { role, createdAt: D.nowIso(), expiresAt, device: String(body.device || '').slice(0, 40) };
     for (const [t, s] of Object.entries(db.sessions)) if (Date.parse(s.expiresAt) < Date.now()) delete db.sessions[t];
     store.save();
-    send(res, 200, { ok: true }, { 'Set-Cookie': `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}` });
+    send(res, 200, { ok: true, role }, { 'Set-Cookie': `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}` });
   });
   route('POST', '/api/logout', async (req, res) => {
     const token = parseCookies(req)[SESSION_COOKIE];
@@ -426,7 +493,8 @@ function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
     send(res, 200, { ok: true }, { 'Set-Cookie': `${SESSION_COOKIE}=; Path=/; Max-Age=0` });
   });
   route('GET', '/api/session', async (req, res) => {
-    send(res, 200, { staff: !isPublicHost(req) && !!staffSession(req), publicHost: isPublicHost(req) });
+    const sess = isPublicHost(req) ? null : staffSession(req);
+    send(res, 200, { staff: !!sess, role: sess ? sess.role : null, publicHost: isPublicHost(req) });
   });
 
   // --- Gäste
@@ -592,7 +660,7 @@ function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
 
   // --- Administration
   route('GET', '/api/admin/events', async (req, res) => {
-    requireStaff(req);
+    requireStaff(req, 'admin');
     send(res, 200, {
       activeEventId: db.activeEventId,
       events: db.events.map((e) => ({ id: e.id, name: e.name, status: e.status, createdAt: e.createdAt, updatedAt: e.updatedAt, openedAt: e.openedAt, closedAt: e.closedAt, isActive: e.id === db.activeEventId, orderCount: store.ordersFor(e.id).filter((o) => !o.test).length, duplicatedFrom: e.duplicatedFrom })),
@@ -600,7 +668,7 @@ function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
   });
 
   route('POST', '/api/admin/events', async (req, res) => {
-    requireStaff(req);
+    requireStaff(req, 'admin');
     const body = await readJson(req);
     const ev = D.emptyEvent(String(body.name || '').trim() || 'Neue Veranstaltung');
     ev.rev = 1;
@@ -611,7 +679,7 @@ function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
   });
 
   route('POST', '/api/admin/events/import', async (req, res) => {
-    requireStaff(req);
+    requireStaff(req, 'admin');
     const body = await readJson(req);
     if (!body || !body.event || !Array.isArray(body.event.drinks)) throw new HttpError(400, 'Keine gültige Exportdatei.');
     const ev = D.duplicateEvent({ ...D.emptyEvent(), ...body.event, settings: { ...D.emptyEvent().settings, ...body.event.settings } }, body.name || `${body.event.name} (Import)`);
@@ -622,12 +690,12 @@ function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
   });
 
   route('GET', '/api/admin/events/:id', async (req, res, { params }) => {
-    requireStaff(req);
+    requireStaff(req, 'admin');
     send(res, 200, { event: adminEventView(getEventOr404(params.id)) });
   });
 
   route('PUT', '/api/admin/events/:id', async (req, res, { params }) => {
-    requireStaff(req);
+    requireStaff(req, 'admin');
     const ev = getEventOr404(params.id);
     const body = await readJson(req);
     if (body.rev != null && body.rev !== ev.rev) {
@@ -646,7 +714,7 @@ function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
   });
 
   route('DELETE', '/api/admin/events/:id', async (req, res, { params }) => {
-    requireStaff(req);
+    requireStaff(req, 'admin');
     const ev = getEventOr404(params.id);
     if (ev.status === 'open') throw new HttpError(409, 'Eine geöffnete Veranstaltung kann nicht gelöscht werden. Bitte zuerst beenden.');
     db.events = db.events.filter((e) => e.id !== ev.id);
@@ -658,12 +726,12 @@ function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
   });
 
   route('GET', '/api/admin/events/:id/validate', async (req, res, { params }) => {
-    requireStaff(req);
+    requireStaff(req, 'admin');
     send(res, 200, { issues: D.validateEvent(getEventOr404(params.id)) });
   });
 
   route('POST', '/api/admin/events/:id/sponsor-preview', async (req, res, { params }) => {
-    requireStaff(req);
+    requireStaff(req, 'admin');
     const ev = getEventOr404(params.id);
     const body = await readJson(req);
     const base = body.draft ? { ...ev, ...body.draft } : ev;
@@ -671,12 +739,12 @@ function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
   });
 
   route('GET', '/api/admin/events/:id/orgs/:orgId/references', async (req, res, { params }) => {
-    requireStaff(req);
+    requireStaff(req, 'admin');
     send(res, 200, { references: D.organizationReferences(getEventOr404(params.id), params.orgId) });
   });
 
   route('POST', '/api/admin/events/:id/orgs/:orgId/reassign', async (req, res, { params }) => {
-    requireStaff(req);
+    requireStaff(req, 'admin');
     const ev = getEventOr404(params.id);
     const body = await readJson(req);
     const replacement = body.replacementId || null;
@@ -694,7 +762,7 @@ function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
   });
 
   route('POST', '/api/admin/events/:id/activate', async (req, res, { params }) => {
-    requireStaff(req);
+    requireStaff(req, 'admin');
     const ev = getEventOr404(params.id);
     db.activeEventId = ev.id;
     store.save();
@@ -703,7 +771,7 @@ function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
   });
 
   route('POST', '/api/admin/events/:id/open', async (req, res, { params }) => {
-    requireStaff(req);
+    requireStaff(req, 'admin');
     const ev = getEventOr404(params.id);
     const issues = D.validateEvent(ev);
     const blocking = D.blockingIssues(issues);
@@ -724,7 +792,7 @@ function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
   });
 
   route('POST', '/api/admin/events/:id/close', async (req, res, { params }) => {
-    requireStaff(req);
+    requireStaff(req, 'admin');
     const ev = getEventOr404(params.id);
     ev.status = 'closed';
     ev.closedAt = D.nowIso();
@@ -735,7 +803,7 @@ function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
   });
 
   route('POST', '/api/admin/events/:id/reopen-draft', async (req, res, { params }) => {
-    requireStaff(req);
+    requireStaff(req, 'admin');
     const ev = getEventOr404(params.id);
     if (ev.status === 'open') throw new HttpError(409, 'Bitte die Veranstaltung zuerst beenden.');
     ev.status = 'draft';
@@ -746,7 +814,7 @@ function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
   });
 
   route('POST', '/api/admin/events/:id/duplicate', async (req, res, { params }) => {
-    requireStaff(req);
+    requireStaff(req, 'admin');
     const ev = getEventOr404(params.id);
     const body = await readJson(req);
     const copy = D.duplicateEvent(ev, String(body.name || '').trim() || undefined);
@@ -757,7 +825,7 @@ function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
   });
 
   route('DELETE', '/api/admin/events/:id/test-orders', async (req, res, { params }) => {
-    requireStaff(req);
+    requireStaff(req, 'admin');
     const ev = getEventOr404(params.id);
     const before = db.orders.length;
     db.orders = db.orders.filter((o) => !(o.eventId === ev.id && o.test));
@@ -769,20 +837,20 @@ function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
   });
 
   route('GET', '/api/admin/events/:id/stats', async (req, res, { params }) => {
-    requireStaff(req);
+    requireStaff(req, 'admin');
     const ev = getEventOr404(params.id);
     send(res, 200, { stats: D.computeStats(ev, store.ordersFor(ev.id), db.offerClicks[ev.id]) });
   });
 
   route('GET', '/api/admin/events/:id/export.json', async (req, res, { params }) => {
-    requireStaff(req);
+    requireStaff(req, 'admin');
     const ev = getEventOr404(params.id);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="veranstaltung-${ev.slug}.json"` });
     res.end(JSON.stringify({ exportedAt: D.nowIso(), event: ev }, null, 2));
   });
 
   route('GET', '/api/admin/events/:id/orders.csv', async (req, res, { params }) => {
-    requireStaff(req);
+    requireStaff(req, 'admin');
     const ev = getEventOr404(params.id);
     const header = ['Nummer', 'Status', 'Test', 'Kanal', 'Rufname', 'Drink', 'Sponsoren', 'Sponsortext', 'Bestellt', 'Abholbereit', 'Ausgegeben', 'Storniert', 'Stornogrund'];
     const rows = store.ordersFor(ev.id).map((o) => [o.number, o.status, o.test ? 'ja' : 'nein', o.channel, o.callName, o.lines.map((l) => l.name).join(' + '), o.lines.map((l) => l.sponsors.map((s) => s.name).join(' & ')).join(' | '), o.lines.map((l) => l.sponsorText).join(' | '), o.createdAt, o.readyAt, o.pickedUpAt, o.cancelledAt, o.cancelReason]);
@@ -796,18 +864,26 @@ function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
     send(res, 200, networkInfo());
   });
 
-  route('POST', '/api/admin/pin', async (req, res) => {
-    requireStaff(req);
+  route('POST', '/api/admin/password', async (req, res) => {
+    requireStaff(req, 'admin');
     const body = await readJson(req);
-    const pin = String(body.pin || '').trim();
-    if (!/^\d{4,12}$/.test(pin)) throw new HttpError(400, 'Die PIN muss aus 4 bis 12 Ziffern bestehen.');
-    db.config.staffPin = pin;
+    const role = body.role === 'admin' ? 'admin' : body.role === 'bar' ? 'bar' : null;
+    if (!role) throw new HttpError(400, 'Unbekannte Rolle.');
+    if (!verifyPassword(String(body.currentPassword || ''), db.config.adminPasswordHash)) throw new HttpError(403, 'Das aktuelle Admin-Passwort stimmt nicht.');
+    const pw = String(body.password || '');
+    const problem = passwordProblem(pw);
+    if (problem) throw new HttpError(400, problem);
+    if (verifyPassword(pw, db.config[role === 'admin' ? 'barPasswordHash' : 'adminPasswordHash'])) throw new HttpError(400, 'Bar- und Admin-Passwort müssen sich unterscheiden.');
+    db.config[`${role}PasswordHash`] = hashPassword(pw);
+    // Andere Geräte dieser Rolle müssen sich neu anmelden, das eigene bleibt angemeldet.
+    const own = parseCookies(req)[SESSION_COOKIE];
+    for (const [t, sess] of Object.entries(db.sessions)) if (sess.role === role && t !== own) delete db.sessions[t];
     store.save();
     send(res, 200, { ok: true });
   });
 
   route('POST', '/api/admin/media', async (req, res, { query }) => {
-    requireStaff(req);
+    requireStaff(req, 'admin');
     const original = path.basename(String(query.get('name') || 'datei'));
     const ext = path.extname(original).toLowerCase();
     if (!UPLOAD_EXT.has(ext)) throw new HttpError(400, `Dateityp ${ext || '(ohne Endung)'} wird nicht unterstützt.`);
@@ -869,8 +945,9 @@ function createApp({ dataDir, port = 8080, staffPin, log = console.log } = {}) {
           res.writeHead(302, { Location: '/m' });
           return res.end();
         }
-        if (STAFF_PAGES.has(pathname.replace(/\/+$/, '')) && !staffSession(req)) {
-          res.writeHead(302, { Location: `/login?next=${encodeURIComponent(pathname)}` });
+        const needRole = STAFF_PAGES[pathname.replace(/\/+$/, '')];
+        if (needRole && !hasRole(staffSession(req), needRole)) {
+          res.writeHead(302, { Location: `/login?next=${encodeURIComponent(pathname)}${needRole === 'admin' ? '&need=admin' : ''}` });
           return res.end();
         }
         return serveFile(req, res, path.join(PUBLIC_DIR, page), { 'Cache-Control': 'no-store', 'Content-Security-Policy': PAGE_CSP });

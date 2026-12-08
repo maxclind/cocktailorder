@@ -252,10 +252,23 @@ table.t th { background: #f6f7f4; font-size: .85rem; }
 .launcher a.card { text-decoration: none; color: inherit; display: block; }
 .launcher a.card:hover { outline: 2px solid var(--brand); }
 .login { max-width: 380px; margin: 12vh auto; }
-.login input { width: 100%; font-size: 1.6rem; letter-spacing: .3em; text-align: center; padding: .6rem; border-radius: 12px; border: 2px solid var(--line); }
+.login input { width: 100%; font-size: 1.3rem; padding: .7rem 6rem .7rem .9rem; border-radius: 12px; border: 2px solid var(--line); }
 
 /* ---------- Druck (Stand-Poster) ---------- */
 .poster { max-width: 900px; margin: 0 auto; padding: 2rem; text-align: center; }
 .poster .qrs { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 2rem; margin-top: 2rem; }
 .poster img { width: 100%; max-width: 300px; }
 @media print { .noprint { display: none !important; } body { background: #fff; } .card { box-shadow: none; border: 1px solid #ccc; } }
+
+/* ---------- Ansicht wechseln (Team-Geräte) ---------- */
+.viewmenu { position: relative; }
+.viewmenu summary { list-style: none; cursor: pointer; padding: .45rem .9rem; border-radius: 999px; background: #fff; color: var(--ink); font-weight: 700; font-size: .9rem; min-height: 38px; display: flex; align-items: center; }
+.viewmenu summary::-webkit-details-marker { display: none; }
+.viewmenu-list { position: absolute; right: 0; top: calc(100% + .4rem); z-index: 100; background: #fff; color: var(--ink); border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,.2); padding: .5rem; min-width: 260px; display: grid; gap: .15rem; }
+.viewmenu-list a { color: var(--ink); text-decoration: none; padding: .6rem .75rem; border-radius: 8px; font-weight: 600; }
+.viewmenu-list a:hover, .viewmenu-list a[aria-current="page"] { background: var(--brand-soft); color: var(--brand); }
+.viewmenu-list hr { border: 0; border-top: 1px solid var(--line); margin: .3rem 0; width: 100%; }
+.viewmenu-list .small { padding: 0 .75rem; }
+.viewmenu-list .btn { margin: .25rem .5rem; }
+.pw-wrap { position: relative; }
+.pw-wrap button { position: absolute; right: .4rem; top: 50%; transform: translateY(-50%); }

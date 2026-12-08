@@ -26,7 +26,7 @@ function client(base) {
 
 test('Ablauf vom Einrichten bis zur Ausgabe', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
-  const app = createApp({ dataDir: dir, port: 0, staffPin: '4711', log: () => {} });
+  const app = createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -37,8 +37,26 @@ test('Ablauf vom Einrichten bis zur Ausgabe', async (t) => {
   // Ohne Anmeldung kein Zugriff auf Bar/Admin
   assert.equal((await guest('GET', '/api/admin/events')).status, 401);
   assert.equal((await guest('GET', '/bar')).status, 302);
-  assert.equal((await staff('POST', '/api/login', { pin: '0000' })).status, 401);
-  assert.equal((await staff('POST', '/api/login', { pin: '4711' })).status, 200);
+  assert.equal((await staff('POST', '/api/login', { password: 'falsch-falsch' })).status, 401);
+  // Bar-Passwort: Bar ja, Administration nein
+  const barOnly = client(base);
+  let lr = await barOnly('POST', '/api/login', { password: 'bar-geheim-22' });
+  assert.equal(lr.data.role, 'bar');
+  assert.equal((await barOnly('GET', '/api/bar/state')).status, 200);
+  assert.equal((await barOnly('GET', '/api/admin/events')).status, 403);
+  assert.equal((await barOnly('GET', '/admin')).headers.get('location'), '/login?next=%2Fadmin&need=admin');
+  assert.equal((await barOnly('GET', '/bar')).status, 200);
+  assert.equal((await client(base)('POST', '/api/login', { password: 'bar-geheim-22', need: 'admin' })).status, 403);
+  lr = await staff('POST', '/api/login', { password: 'admin-geheim-1' });
+  assert.equal(lr.data.role, 'admin');
+  assert.equal((await staff('GET', '/api/bar/state')).status, 200, 'Admin darf auch an die Bar');
+  // Passwort ändern: zu kurz abgelehnt, danach muss sich die Bar neu anmelden
+  assert.equal((await staff('POST', '/api/admin/password', { role: 'bar', password: 'kurz', currentPassword: 'admin-geheim-1' })).status, 400);
+  assert.equal((await staff('POST', '/api/admin/password', { role: 'bar', password: 'neues-bar-pw-3', currentPassword: 'falsch' })).status, 403);
+  assert.equal((await staff('POST', '/api/admin/password', { role: 'bar', password: 'neues-bar-pw-3', currentPassword: 'admin-geheim-1' })).status, 200);
+  assert.equal((await barOnly('GET', '/api/bar/state')).status, 401);
+  assert.equal((await client(base)('POST', '/api/login', { password: 'neues-bar-pw-3' })).data.role, 'bar');
+  assert.equal((await staff('GET', '/api/admin/events')).status, 200, 'eigene Admin-Sitzung bleibt');
 
   // Veranstaltung anlegen: unvollständiger Entwurf ist erlaubt, Öffnen nicht
   let r = await staff('POST', '/api/admin/events', { name: 'Testmesse' });
@@ -211,8 +229,11 @@ test('Ablauf vom Einrichten bis zur Ausgabe', async (t) => {
   r = await guest('GET', `/api/qr.svg?data=${encodeURIComponent('http://10.0.0.2:8080/m')}`);
   assert.ok(r.data.startsWith('<svg'));
 
-  // Daten liegen dauerhaft auf der Platte und überleben einen Neustart
-  const reloaded = createApp({ dataDir: dir, port: 0, log: () => {} });
+  // Daten liegen dauerhaft auf der Platte und überleben einen Neustart, Passwörter bleiben gültig
+  const logs = [];
+  const reloaded = createApp({ dataDir: dir, port: 0, log: (m) => logs.push(m) });
+  assert.equal(logs.length, 0, 'keine neuen Passwörter beim Neustart');
+  assert.ok(!JSON.stringify(reloaded.store.data.config).includes('admin-geheim-1'), 'Passwort nur als Hash gespeichert');
   assert.equal(reloaded.store.data.orders.filter((o) => o.eventId === ev.id).length, 3);
   reloaded.server.close();
 
@@ -225,16 +246,29 @@ test('Ablauf vom Einrichten bis zur Ausgabe', async (t) => {
   assert.equal(r.data.event.drinks.find((d) => d.name === 'Gartenfizz').soldOut, false);
 });
 
+test('Erster Start erzeugt Passwörter, alte PIN wird abgelöst', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
+  fs.writeFileSync(path.join(dir, 'db.json'), JSON.stringify({ events: [], orders: [], sessions: { alt: { expiresAt: '2999-01-01' } }, config: { staffPin: '123456' } }));
+  const logs = [];
+  const app = createApp({ dataDir: dir, port: 0, log: (m) => logs.push(m) });
+  assert.ok(logs.some((l) => /Admin-Passwort: [a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}/.test(l)));
+  assert.ok(logs.some((l) => /Bar-Passwort:/.test(l)));
+  assert.equal(app.store.data.config.staffPin, undefined);
+  assert.deepEqual(app.store.data.sessions, {});
+  assert.throws(() => createApp({ dataDir: dir, port: 0, adminPassword: '12345678901', log: () => {} }), /Ziffern/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('Öffentlicher Host zeigt nur Gästeseiten', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
   process.env.PUBLIC_HOSTS = 'drinks.example.org';
-  const app = createApp({ dataDir: dir, port: 0, staffPin: '4711', log: () => {} });
+  const app = createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   t.after(() => { delete process.env.PUBLIC_HOSTS; app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   const pub = client(base);
   const h = { 'X-Forwarded-Host': 'drinks.example.org' };
-  assert.equal((await pub('POST', '/api/login', { pin: '4711' }, h)).status, 404);
+  assert.equal((await pub('POST', '/api/login', { password: 'admin-geheim-1' }, h)).status, 404);
   let r = await pub('GET', '/admin', undefined, h);
   assert.equal(r.status, 302);
   assert.equal(r.headers.get('location'), '/m');

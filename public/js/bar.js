@@ -254,5 +254,6 @@
     pollMs: 8000,
   });
   setInterval(() => { if (state.tab !== 'avail') render(); }, 30000); // Wartezeiten aktualisieren
+  CB.staffNav(document.getElementById('viewNav'), '/bar');
   load();
 })();

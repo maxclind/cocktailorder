@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Startpunkt: node server/index.js [--port 8080] [--data ./data] [--pin 123456] [--seed]
+// Startpunkt: node server/index.js [--port 8080] [--data ./data] [--admin-password …] [--bar-password …] [--seed]
 
 const path = require('node:path');
 const { createApp } = require('./app');
@@ -14,9 +14,16 @@ function arg(name, fallback) {
 const port = Number(arg('port', process.env.PORT || 8080));
 const host = arg('host', process.env.HOST || '0.0.0.0');
 const dataDir = path.resolve(arg('data', process.env.DATA_DIR || path.join(__dirname, '..', 'data')));
-const staffPin = arg('pin', process.env.STAFF_PIN);
+const adminPassword = arg('admin-password', process.env.ADMIN_PASSWORD);
+const barPassword = arg('bar-password', process.env.BAR_PASSWORD);
 
-const app = createApp({ dataDir, port, staffPin });
+let app;
+try {
+  app = createApp({ dataDir, port, adminPassword, barPassword });
+} catch (err) {
+  console.error(`Start abgebrochen: ${err.message}`);
+  process.exit(1);
+}
 
 if (process.argv.includes('--seed') && app.store.data.events.length === 0) {
   const { seedDemoEvent } = require('./seed');
@@ -30,7 +37,7 @@ app.server.listen(port, host, () => {
   console.log('');
   console.log('Cocktailbestellung läuft.');
   console.log(`Daten: ${dataDir}`);
-  console.log(`Team-PIN: ${app.store.data.config.staffPin}`);
+  console.log('Bar und Administration sind mit Passwörtern geschützt. Vergessen? Neu setzen mit --admin-password … bzw. --bar-password …');
   console.log('');
   for (const u of urls) {
     console.log(`  Übersicht      ${u}/`);
