@@ -39,7 +39,7 @@ Optionen: `--port 8080`, `--host 0.0.0.0`, `--data ./data`, `--admin-password �
 | `/m` | Gästehandy | Dieselbe Bestellung mobil. Der Status der eigenen Bestellung aktualisiert sich live, Angebote erscheinen als Links |
 | `/bar` | Bar- und Ausgabe-iPads (Bar- oder Admin-Passwort) | Tabs „Zubereitung“, „Ausgabe“, „Alle offenen“, „Verfügbarkeit“ (Ausverkauft, Bestand, Annahmepause, Handybestellung), „Verlauf“. Dazu Thekenbestellung |
 | `/monitor` | Bildschirm für Gäste | Vollbild mit Nummern „In Zubereitung“ und „Abholbereit“. Farben, Headergrafik, Überschriften und Fußzeile pro Veranstaltung unter „Abholmonitor gestalten“ (mit Live-Vorschau). Rufnamen nur, wenn ausdrücklich eingeschaltet |
-| `/admin` | Standorganisation (Admin-Passwort) | Veranstaltungen anlegen, duplizieren, importieren. Organisationen, Sponsorregel, Drinks, Angebote, Einstieg mit iPad-Vorschau, Gästezugang, Texte, Prüfen und Öffnen, Auswertung und Export |
+| `/admin` | Standorganisation (Admin-Passwort) | Veranstaltungen anlegen, duplizieren, importieren. Organisationen, Sponsorregel, Drinks, Angebote, freiwillige Spende, Einstieg mit iPad-Vorschau, Gästezugang mit Mitgliederbestellung, Texte, Prüfen und Öffnen, Auswertung und Export. Dazu „★ Mitglieder“ (für alle Veranstaltungen) |
 | `/poster` | Drucker | Stand-Poster mit WLAN-QR-Code und Bestell-QR-Codes |
 
 ## Zwischen den Ansichten wechseln
@@ -49,6 +49,24 @@ Optionen: `--port 8080`, `--host 0.0.0.0`, `--data ./data`, `--admin-password �
 * **Vollbild beim Wechseln** (im Menü, standardmäßig an): Nach dem Wechsel erscheint „Antippen für Vollbild“. Ein Tippen blendet Browserleisten aus. Browser erlauben Vollbild nur nach einem Antippen und beenden es bei jedem Seitenwechsel, deshalb dieser eine Tipp. Auf iPad und iPhone gibt es echtes Vollbild nur als Home-Bildschirm-App (Teilen → „Zum Home-Bildschirm“), dort ist die Seite immer randlos.
 * **Monitor und Gäste-iPad** zeigen keine Wechselleiste. Für das Team gibt es ein verstecktes Menü: **oben links 2 Sekunden gedrückt halten** (am Rechner auch Taste **M**). Ohne Anmeldung führt es nur zur Anmeldung. Es schließt sich nach 20 Sekunden von selbst.
 * Bar und Ausgabe sind dieselbe Seite mit Tabs. Direkt aufrufbar sind sie auch über `/bar?view=prep`, `/bar?view=pickup` und `/bar?view=avail`.
+
+## Bevorzugte Bestellung für Mitglieder
+
+* **Administration → ★ Mitglieder**: Namen eintragen (eine Zeile pro Mitglied). Jedes Mitglied bekommt einen persönlichen Code wie `K7QP-3MXA` und einen Link `…/m?mitglied=K7QP-3MXA`. „Link & QR“ zeigt beides zum Weitergeben oder Drucken, die CSV-Liste enthält alle Links für eine Serienmail. Die Liste gilt für alle Veranstaltungen.
+* **Gästezugang & QR-Codes → Bevorzugte Bestellung für Mitglieder** pro Veranstaltung einschalten. Präfix (Standard `M`), Bezeichnung, Begrüßung und „auch während der Annahmepause“ sind einstellbar.
+* Mitglieder öffnen ihren Link am Handy, werden mit Vornamen begrüßt und bestellen, ohne sich anzustellen, auch wenn die Handybestellung für andere Gäste aus ist. Ihre Bestellungen haben eigene Nummern (M-001 …), stehen in der Bar **ganz oben** und sind mit ★ markiert. Wer den Link nicht dabei hat, tippt den Code über „Mitglied? Code eingeben“ ein.
+* An der Theke kann das Team eine Bestellung als Mitglied anlegen (mit oder ohne Code).
+* **Sperren** oder **Neuer Code** wirkt sofort, z. B. wenn ein Link weitergegeben wurde. Pro Mitglied gilt dasselbe Limit offener Bestellungen wie pro Handy.
+
+## Freiwillige Spende
+
+Unter **Freiwillige Spende** lassen sich pro Veranstaltung bis zu zehn Spendenmöglichkeiten anlegen, jeweils einer Organisation zugeordnet:
+
+* **GiroCode**: QR-Code für eine SEPA-Überweisung (Empfänger, IBAN, optional BIC, Verwendungszweck, optional Betragsvorschlag). Kostenlos, ohne Anbieterkonto, das Geld geht direkt aufs Vereinskonto. Die IBAN wird geprüft.
+* **PayPal**: Link aus dem PayPal-Spenden-Button (`paypal.com/donate/?hosted_button_id=…`) oder `paypal.me`.
+* **SumUp**: Zahlungslink aus dem SumUp-Konto (Karte, Apple Pay, Google Pay).
+
+Gäste sehen die Möglichkeiten nach der Bestellung: auf dem iPad als QR-Codes, am Handy als Links bzw. Bankdaten mit GiroCode. Eine Möglichkeit kann zusätzlich als QR-Code in der Fußzeile des Abholmonitors stehen. Der Drink bleibt immer kostenlos; die App wickelt keine Zahlung ab und erfährt keine Beträge. Gezählt werden nur Aufrufe der PayPal-/SumUp-Links vom Handy.
 
 ## Ablauf in Kurzform
 
@@ -68,6 +86,8 @@ Annahmen und Entscheidungen: [docs/ANNAHMEN.md](docs/ANNAHMEN.md).
 ```bash
 npm test                      # Fachlogik und kompletter API-Ablauf (node:test, ohne Abhängigkeiten)
 node test/e2e.browser.js      # Browser-Durchlauf mit Playwright (vorher: npm i -D playwright && npx playwright install chromium)
+node test/e2e.mitglieder.browser.js   # Mitgliederbestellung im Browser
+node test/e2e.spende.browser.js       # Spendenanzeige auf iPad, Handy und Monitor
 ```
 
 Der Browser-Durchlauf deckt Einrichten, Sponsor-Vorschau, Öffnen, iPad-Bestellung, Bar, Monitor, Ausgabe, Handybestellung mit Live-Status, Ausverkauft, Netzabbruch beim Absenden ohne Doppelbestellung, Annahmepause, Auswertung und Duplizieren ab.

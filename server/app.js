@@ -257,6 +257,7 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
       callName: order.callName,
       channel: order.channel,
       test: !!order.test,
+      member: !!order.member,
       createdAt: order.createdAt,
       readyAt: order.readyAt,
       pickedUpAt: order.pickedUpAt,
@@ -269,7 +270,7 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     return { number: order.number, status: order.status, readyAt: order.readyAt, createdAt: order.createdAt, callName: showNames ? order.callName : undefined };
   }
 
-  function createOrder(ev, input, { channel, test, clientId, ip }) {
+  function createOrder(ev, input, { channel, test, clientId, ip, member = null }) {
     const key = String(input.idempotencyKey || '').slice(0, 100);
     if (!key) throw new HttpError(400, 'Es fehlt ein Bestellschlüssel.');
     const existing = db.orders.find((o) => o.eventId === ev.id && o.idempotencyKey === key);
@@ -277,11 +278,21 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
 
     if (ev.status === 'closed') throw new HttpError(409, 'Die Veranstaltung ist beendet.', { code: 'closed' });
     if (ev.status === 'draft' && !test) throw new HttpError(409, 'Die Veranstaltung ist noch nicht geöffnet.', { code: 'not_open' });
-    if (!ev.settings.acceptingOrders && channel !== 'counter') {
+    const mem = D.memberSettings(ev);
+    if (!ev.settings.acceptingOrders && channel !== 'counter' && !(member && mem.allowWhenPaused)) {
       throw new HttpError(409, D.fillTemplate(ev.settings.texts.pauseMessage || D.DEFAULT_TEXTS.pauseMessage, {}), { code: 'paused' });
     }
+    if (member) {
+      // Auch Mitglieder bekommen nicht unbegrenzt viele offene Bestellungen, damit ein
+      // weitergegebener Code die Theke nicht flutet.
+      const max = Number(ev.settings.mobileMaxActiveOrders) || 1;
+      const active = db.orders.filter((o) => o.eventId === ev.id && o.memberId === member.id && D.ACTIVE_ORDER_STATUSES.includes(o.status));
+      if (active.length >= max && channel === 'mobile') {
+        throw new HttpError(409, `Du hast schon eine offene Bestellung (${active[0].number}). Hol sie zuerst ab, dann kannst du erneut bestellen.`, { code: 'limit', order: guestOrderView(active[0]) });
+      }
+    }
     if (channel === 'mobile') {
-      if (!ev.settings.mobileOrdering) throw new HttpError(409, 'Die Handybestellung ist gerade nicht aktiv. Bitte bestell am iPad am Stand.', { code: 'mobile_off' });
+      if (!ev.settings.mobileOrdering && !member) throw new HttpError(409, 'Die Handybestellung ist gerade nicht aktiv. Bitte bestell am iPad am Stand.', { code: 'mobile_off' });
       if (!rateLimit(`ip:${ip}`, 20, 10 * 60 * 1000)) throw new HttpError(429, 'Zu viele Bestellungen in kurzer Zeit. Bitte wende dich an die Theke.', { code: 'rate' });
       if (clientId) {
         const max = Number(ev.settings.mobileMaxActiveOrders) || 1;
@@ -297,18 +308,24 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
 
     const sponsors = D.sponsorSnapshot(ev, drink);
     if (!sponsors.length) throw new HttpError(409, 'Für diesen Drink ist kein Sponsor zugeordnet. Bitte an der Theke melden.', { code: 'no_sponsor' });
-    const callName = String(input.callName || '').replace(/\s+/g, ' ').trim().slice(0, 30);
+    let callName = String(input.callName || '').replace(/\s+/g, ' ').trim().slice(0, 30);
+    if (!callName && member) callName = D.firstName(member.name).slice(0, 30);
     const names = sponsors.map((s) => s.name);
-    const seqKey = test ? 'nextTestSeq' : 'nextOrderSeq';
+    const seqKey = test ? 'nextTestSeq' : member ? 'nextMemberSeq' : 'nextOrderSeq';
     const seq = ev.counters[seqKey] || 1;
     ev.counters[seqKey] = seq + 1;
+    const prefix = test ? (member ? `T${mem.numberPrefix}` : 'T') : member ? mem.numberPrefix : ev.settings.orderPrefix;
     const now = D.nowIso();
     const order = {
       id: D.newId('ord'),
       eventId: ev.id,
       seq,
-      number: D.formatOrderNumber(test ? 'T' : ev.settings.orderPrefix, seq),
+      number: D.formatOrderNumber(prefix, seq),
       test: !!test,
+      member: !!member,
+      memberId: member ? member.id : null,
+      memberName: member ? member.name : null,
+      priority: !!member,
       idempotencyKey: key,
       channel,
       clientId: clientId || null,
@@ -387,6 +404,22 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
       next.settings.intro = { ...current.settings.intro, ...(input.settings.intro || {}) };
       next.settings.guestAccess = { ...current.settings.guestAccess, ...(input.settings.guestAccess || {}) };
       next.settings.monitor = { ...D.DEFAULT_MONITOR, ...(current.settings.monitor || {}), ...(input.settings.monitor || {}) };
+      next.settings.members = { ...D.DEFAULT_MEMBERS, ...(current.settings.members || {}), ...(input.settings.members || {}) };
+      next.settings.donation = { ...D.DEFAULT_DONATION, ...(current.settings.donation || {}), ...(input.settings.donation || {}) };
+      next.settings.donation.options = (Array.isArray(next.settings.donation.options) ? next.settings.donation.options : []).slice(0, 10).map((o) => ({
+        id: /^don_[a-z0-9]{4,24}$/i.test(o.id || '') ? o.id : D.newId('don'),
+        type: D.DONATION_TYPES.includes(o.type) ? o.type : 'paypal',
+        active: o.active !== false,
+        label: String(o.label || '').slice(0, 80),
+        orgId: o.orgId || null,
+        url: String(o.url || '').trim().slice(0, 500),
+        recipient: String(o.recipient || '').slice(0, 70),
+        iban: D.formatIban(o.iban),
+        bic: String(o.bic || '').toUpperCase().replace(/\s/g, '').slice(0, 11),
+        purpose: String(o.purpose || '').slice(0, 140),
+        amount: o.amount === '' || o.amount == null ? null : Number(o.amount),
+      }));
+      next.settings.members.numberPrefix = String(next.settings.members.numberPrefix || '').toUpperCase().trim();
       next.settings.kioskResetSeconds = Number(next.settings.kioskResetSeconds);
       next.settings.idleResetSeconds = Number(next.settings.idleResetSeconds) || 120;
       next.settings.mobileMaxActiveOrders = Math.max(1, Number(next.settings.mobileMaxActiveOrders) || 1);
@@ -423,6 +456,7 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
   }
 
   function adminEventView(ev) {
+    if (!ev.settings.members) ev.settings.members = { ...D.DEFAULT_MEMBERS };
     const orders = store.ordersFor(ev.id);
     const issues = D.validateEvent(ev);
     return {
@@ -522,15 +556,51 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     if (!ev) throw new HttpError(404, 'Veranstaltung nicht gefunden.');
     if (ev.id !== db.activeEventId && !staffSession(req)) throw new HttpError(409, 'Diese Veranstaltung ist gerade nicht aktiv.', { code: 'not_active' });
     const test = ev.status === 'draft' && !!staffSession(req) && !isPublicHost(req);
-    const { order, replay } = createOrder(ev, body, { channel, test, clientId: String(body.clientId || '').slice(0, 64) || null, ip: clientIp(req) });
+    let member = null;
+    if (body.memberCode) {
+      if (!D.memberSettings(ev).enabled) throw new HttpError(409, 'Die Mitgliederbestellung ist bei dieser Veranstaltung nicht aktiv. Du kannst ganz normal bestellen.', { code: 'member_off' });
+      if (!rateLimit(`member:${clientIp(req)}`, 30, 10 * 60 * 1000)) throw new HttpError(429, 'Zu viele Versuche. Bitte kurz warten.');
+      member = D.findMemberByCode(db.members, body.memberCode);
+      if (!member) throw new HttpError(403, 'Dein Mitgliedscode ist nicht (mehr) gültig. Du kannst ganz normal bestellen oder an der Theke fragen.', { code: 'member_invalid' });
+    }
+    const { order, replay } = createOrder(ev, body, { channel, test, member, clientId: String(body.clientId || '').slice(0, 64) || null, ip: clientIp(req) });
     if (!replay) broadcast('orders', ev.id);
     send(res, replay ? 200 : 201, { order: guestOrderView(order), replay });
+  });
+
+  // Mitgliedscode prüfen (ohne Bestellung). Begrenzte Versuche gegen Ausprobieren.
+  route('POST', '/api/guest/member-check', async (req, res) => {
+    const body = await readJson(req);
+    const ev = store.getEvent(body.eventId) || store.activeEvent();
+    if (!ev) throw new HttpError(404, 'Veranstaltung nicht gefunden.');
+    if (!rateLimit(`member:${clientIp(req)}`, 15, 10 * 60 * 1000)) throw new HttpError(429, 'Zu viele Versuche. Bitte kurz warten.');
+    if (!D.memberSettings(ev).enabled) throw new HttpError(409, 'Die Mitgliederbestellung ist bei dieser Veranstaltung nicht aktiv. Du kannst ganz normal bestellen.', { code: 'member_off' });
+    const member = D.findMemberByCode(db.members, body.code);
+    if (!member) throw new HttpError(403, 'Dieser Mitgliedscode ist nicht (mehr) gültig.', { code: 'member_invalid' });
+    member.lastSeenAt = D.nowIso();
+    store.save();
+    send(res, 200, { ok: true, member: { firstName: D.firstName(member.name) } });
   });
 
   route('GET', '/api/guest/orders/by-key/:key', async (req, res, { params, query }) => {
     const order = db.orders.find((o) => o.idempotencyKey === params.key && (!query.get('eventId') || o.eventId === query.get('eventId')));
     if (!order) return send(res, 404, { error: 'Keine Bestellung zu diesem Schlüssel.', code: 'not_found' });
     send(res, 200, { order: guestOrderView(order) });
+  });
+
+  // Spendenlink vom Gästehandy: zählen und weiterleiten (Zahlung passiert nur beim Anbieter).
+  route('GET', '/go/spende/:optionId', async (req, res, { params }) => {
+    for (const ev of db.events) {
+      const opt = D.publicDonation(ev).options.find((o) => o.id === params.optionId && o.url);
+      if (opt) {
+        db.donationClicks[ev.id] = db.donationClicks[ev.id] || {};
+        db.donationClicks[ev.id][opt.id] = (db.donationClicks[ev.id][opt.id] || 0) + 1;
+        store.save();
+        res.writeHead(302, { Location: opt.url, 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+    }
+    throw new HttpError(404, 'Spendenmöglichkeit nicht gefunden');
   });
 
   route('GET', '/go/:offerId', async (req, res, { params }) => {
@@ -568,7 +638,7 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
       .filter((o) => (includeTest || !o.test) && (D.ACTIVE_ORDER_STATUSES.includes(o.status) || (o.status === 'picked_up' && Date.parse(o.pickedUpAt) > since)))
       .map((o) => monitorView(o, ev.settings.monitorShowNames));
     send(res, 200, {
-      event: { id: ev.id, name: ev.name, status: ev.status, acceptingOrders: ev.settings.acceptingOrders, hostLabel: ev.settings.hostLabel, pauseMessage: ev.settings.texts.pauseMessage, readyMinutes: ev.settings.monitorReadyMinutes, monitor: D.monitorSettings(ev), organizations: ev.organizations.map((o) => ({ name: o.name, logoUrl: o.logoUrl })) },
+      event: { id: ev.id, name: ev.name, status: ev.status, acceptingOrders: ev.settings.acceptingOrders, hostLabel: ev.settings.hostLabel, pauseMessage: ev.settings.texts.pauseMessage, readyMinutes: ev.settings.monitorReadyMinutes, monitor: D.monitorSettings(ev), donation: D.monitorDonation(ev), organizations: ev.organizations.map((o) => ({ name: o.name, logoUrl: o.logoUrl })) },
       orders,
       serverTime: D.nowIso(),
     });
@@ -600,6 +670,7 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
         status: ev.status,
         acceptingOrders: ev.settings.acceptingOrders,
         mobileOrdering: ev.settings.mobileOrdering,
+        members: { enabled: !!D.memberSettings(ev).enabled, label: D.memberSettings(ev).label },
         drinks: ev.drinks.map((d) => ({ id: d.id, name: d.name, status: d.status, soldOut: d.soldOut, stock: d.stock, station: d.station, kind: d.kind, recipe: d.recipe, sponsors: D.resolveSponsors(ev, d).map((o) => o.name) })),
         categories: ev.categories,
       },
@@ -627,7 +698,16 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     const ev = store.getEvent(body.eventId) || store.activeEvent();
     if (!ev) throw new HttpError(404, 'Keine aktive Veranstaltung');
     const test = ev.status === 'draft';
-    const { order, replay } = createOrder(ev, body, { channel: 'counter', test, clientId: null, ip: clientIp(req) });
+    let member = null;
+    if (body.member) {
+      if (body.memberCode) {
+        member = D.findMemberByCode(db.members, body.memberCode);
+        if (!member) throw new HttpError(403, 'Unbekannter oder gesperrter Mitgliedscode.', { code: 'member_invalid' });
+      } else {
+        member = { id: null, name: '' }; // an der Theke als Mitglied erkannt, ohne Code
+      }
+    }
+    const { order, replay } = createOrder(ev, body, { channel: 'counter', test, member, clientId: null, ip: clientIp(req) });
     if (!replay) broadcast('orders', ev.id);
     send(res, replay ? 200 : 201, { order });
   });
@@ -844,7 +924,7 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
   route('GET', '/api/admin/events/:id/stats', async (req, res, { params }) => {
     requireStaff(req, 'admin');
     const ev = getEventOr404(params.id);
-    send(res, 200, { stats: D.computeStats(ev, store.ordersFor(ev.id), db.offerClicks[ev.id]) });
+    send(res, 200, { stats: D.computeStats(ev, store.ordersFor(ev.id), db.offerClicks[ev.id], db.donationClicks[ev.id]) });
   });
 
   route('GET', '/api/admin/events/:id/export.json', async (req, res, { params }) => {
@@ -857,10 +937,98 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
   route('GET', '/api/admin/events/:id/orders.csv', async (req, res, { params }) => {
     requireStaff(req, 'admin');
     const ev = getEventOr404(params.id);
-    const header = ['Nummer', 'Status', 'Test', 'Kanal', 'Rufname', 'Drink', 'Sponsoren', 'Sponsortext', 'Bestellt', 'Abholbereit', 'Ausgegeben', 'Storniert', 'Stornogrund'];
-    const rows = store.ordersFor(ev.id).map((o) => [o.number, o.status, o.test ? 'ja' : 'nein', o.channel, o.callName, o.lines.map((l) => l.name).join(' + '), o.lines.map((l) => l.sponsors.map((s) => s.name).join(' & ')).join(' | '), o.lines.map((l) => l.sponsorText).join(' | '), o.createdAt, o.readyAt, o.pickedUpAt, o.cancelledAt, o.cancelReason]);
+    const header = ['Nummer', 'Status', 'Test', 'Mitglied', 'Kanal', 'Rufname', 'Drink', 'Sponsoren', 'Sponsortext', 'Bestellt', 'Abholbereit', 'Ausgegeben', 'Storniert', 'Stornogrund'];
+    const rows = store.ordersFor(ev.id).map((o) => [o.number, o.status, o.test ? 'ja' : 'nein', o.member ? 'ja' : 'nein', o.channel, o.callName, o.lines.map((l) => l.name).join(' + '), o.lines.map((l) => l.sponsors.map((s) => s.name).join(' & ')).join(' | '), o.lines.map((l) => l.sponsorText).join(' | '), o.createdAt, o.readyAt, o.pickedUpAt, o.cancelledAt, o.cancelReason]);
     const csv = '﻿' + [header, ...rows].map((r) => r.map(csvEscape).join(';')).join('\r\n');
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="bestellungen-${ev.slug}.csv"` });
+    res.end(csv);
+  });
+
+  // -------------------------------------------------------------------------
+  // Mitglieder (veranstaltungsübergreifend, persönliche Codes)
+
+  function memberView(m) {
+    const orders = db.orders.filter((o) => o.memberId === m.id && !o.test && o.status !== 'cancelled');
+    return { ...m, orderCount: orders.length, lastOrderAt: orders.length ? orders[orders.length - 1].createdAt : null };
+  }
+  function uniqueMemberCode() {
+    for (;;) {
+      const c = D.generateMemberCode();
+      if (!db.members.some((m) => D.normalizeMemberCode(m.code) === D.normalizeMemberCode(c))) return c;
+    }
+  }
+  function getMemberOr404(id) {
+    const m = db.members.find((x) => x.id === id);
+    if (!m) throw new HttpError(404, 'Mitglied nicht gefunden.');
+    return m;
+  }
+
+  route('GET', '/api/admin/members', async (req, res) => {
+    requireStaff(req, 'admin');
+    send(res, 200, { members: db.members.map(memberView) });
+  });
+
+  // Ein oder mehrere Mitglieder anlegen: { name, note } oder { names: ["…", "…"] }
+  route('POST', '/api/admin/members', async (req, res) => {
+    requireStaff(req, 'admin');
+    const body = await readJson(req);
+    const raw = Array.isArray(body.names) ? body.names : [body.name];
+    const names = raw.map((n) => String(n || '').replace(/\s+/g, ' ').trim().slice(0, 80)).filter(Boolean);
+    if (!names.length) throw new HttpError(400, 'Bitte einen Namen eingeben.');
+    if (names.length > 2000) throw new HttpError(400, 'Bitte höchstens 2000 Mitglieder auf einmal anlegen.');
+    const created = names.map((name) => {
+      const m = { id: D.newId('mem'), name, note: Array.isArray(body.names) ? '' : String(body.note || '').slice(0, 200), code: uniqueMemberCode(), active: true, createdAt: D.nowIso() };
+      db.members.push(m);
+      return m;
+    });
+    store.save();
+    send(res, 201, { members: created.map(memberView) });
+  });
+
+  route('PATCH', '/api/admin/members/:id', async (req, res, { params }) => {
+    requireStaff(req, 'admin');
+    const m = getMemberOr404(params.id);
+    const body = await readJson(req);
+    if (body.name !== undefined) {
+      const name = String(body.name).replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (!name) throw new HttpError(400, 'Der Name darf nicht leer sein.');
+      m.name = name;
+    }
+    if (body.note !== undefined) m.note = String(body.note).slice(0, 200);
+    if (body.active !== undefined) m.active = !!body.active;
+    store.save();
+    send(res, 200, { member: memberView(m) });
+  });
+
+  // Neuer Code, z. B. wenn ein Link weitergegeben wurde. Der alte Code gilt sofort nicht mehr.
+  route('POST', '/api/admin/members/:id/new-code', async (req, res, { params }) => {
+    requireStaff(req, 'admin');
+    const m = getMemberOr404(params.id);
+    m.code = uniqueMemberCode();
+    m.codeChangedAt = D.nowIso();
+    store.save();
+    send(res, 200, { member: memberView(m) });
+  });
+
+  // Löschen entfernt Name und Code. Bisherige Bestellungen behalten nur die Markierung „Mitglied“.
+  route('DELETE', '/api/admin/members/:id', async (req, res, { params }) => {
+    requireStaff(req, 'admin');
+    const m = getMemberOr404(params.id);
+    db.members = db.members.filter((x) => x.id !== m.id);
+    for (const o of db.orders) if (o.memberId === m.id) { o.memberName = null; }
+    store.save();
+    send(res, 200, { ok: true });
+  });
+
+  // Liste mit persönlichen Links, z. B. für einen Serienbrief/Serienmail.
+  route('GET', '/api/admin/members.csv', async (req, res, { query }) => {
+    requireStaff(req, 'admin');
+    const base = String(query.get('base') || '').trim();
+    const link = (code) => (base ? `${base}${base.includes('?') ? '&' : '?'}mitglied=${encodeURIComponent(code)}` : '');
+    const header = ['Name', 'Notiz', 'Code', 'Aktiv', 'Persönlicher Link', 'Bestellungen'];
+    const rows = db.members.map(memberView).map((m) => [m.name, m.note, m.code, m.active ? 'ja' : 'nein', link(m.code), m.orderCount]);
+    const csv = '\ufeff' + [header, ...rows].map((r) => r.map(csvEscape).join(';')).join('\r\n');
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="mitglieder.csv"' });
     res.end(csv);
   });
 

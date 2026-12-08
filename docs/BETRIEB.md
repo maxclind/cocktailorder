@@ -52,7 +52,9 @@ Die **Stand-iPads bleiben immer der lokale Bestellweg**, auch wenn Internet oder
 
 * **Annahmepause**: Schalter „Annahme offen“ oben in der Bar. Gäste sehen den Pausentext, der Monitor zeigt ihn ebenfalls. Thekenbestellungen gehen weiter.
 * **Ausverkauft**: Bar → „Verfügbarkeit“. Wirkt sofort auf allen Gäste-Geräten, ohne neues Veröffentlichen. Optional einen Bestand eintragen; bei 0 ist der Drink automatisch ausverkauft.
-* **Thekenbestellung** (+ oben in der Bar): für Gäste ohne Gerät oder wenn ein Gäste-iPad ausfällt. Ergibt eine normale Nummer mit Sponsortext.
+* **Thekenbestellung** (+ oben in der Bar): für Gäste ohne Gerät oder wenn ein Gäste-iPad ausfällt. Ergibt eine normale Nummer mit Sponsortext. Ist die Mitgliederbestellung aktiv, lässt sie sich hier als ★ Mitglied markieren (eigene M-Nummer, oben in der Liste).
+* **Mitgliederbestellungen** (★, Nummern M-…) stehen in „Zubereitung“ immer oben. Bitte zuerst zubereiten. Missbrauchsverdacht (Code weitergegeben): Administration → ★ Mitglieder → „Sperren“ oder „Neuer Code“.
+* **Mitgliederlinks verschicken**: Für Links, die per E-Mail rausgehen, die öffentliche HTTPS-Adresse (Variante B) verwenden. Ein Link mit der WLAN-Adresse funktioniert nur am Stand.
 * **Storno** und **Rückgängig**: Jede Karte hat „Stornieren“ (mit Rückfrage). „Doch nicht ausgegeben“ und „Storno zurücknehmen“ stehen im Verlauf.
 * **Zwei Geräte gleichzeitig**: Wenn ein anderes Gerät die Bestellung inzwischen geändert hat, erscheint ein Hinweis und die Ansicht lädt neu. Nichts wird doppelt verbucht.
 

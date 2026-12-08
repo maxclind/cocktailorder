@@ -38,6 +38,152 @@ const DEFAULT_MONITOR = {
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
+// Bevorzugte Bestellung für Mitglieder. Die Mitglieder selbst (Name + persönlicher Code)
+// liegen veranstaltungsübergreifend in db.members; hier steht nur, ob und wie die
+// Veranstaltung Mitgliederbestellungen annimmt.
+const DEFAULT_MEMBERS = {
+  enabled: false,
+  numberPrefix: 'M',
+  label: 'Mitglied',
+  orgId: null, // Organisation, deren Mitglieder gemeint sind (nur Anzeige)
+  welcomeText: 'Schön, dass du da bist! Als Mitglied bestellst du bequem am Handy und wirst an der Bar bevorzugt.',
+  allowWhenPaused: false,
+};
+
+function generateMemberCode() {
+  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 8; i++) out += alphabet[crypto.randomInt(alphabet.length)];
+  return `${out.slice(0, 4)}-${out.slice(4)}`;
+}
+
+function normalizeMemberCode(c) {
+  return String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function memberSettings(event) {
+  return { ...DEFAULT_MEMBERS, ...((event.settings && event.settings.members) || {}) };
+}
+
+// Sucht das aktive Mitglied zu einem Code (Vergleich in konstanter Zeit je Eintrag).
+function findMemberByCode(members, code) {
+  const a = Buffer.from(normalizeMemberCode(code));
+  if (a.length < 6) return null;
+  let hit = null;
+  for (const m of members || []) {
+    const b = Buffer.from(normalizeMemberCode(m.code));
+    if (b.length === a.length && crypto.timingSafeEqual(a, b) && m.active !== false) hit = m;
+  }
+  return hit;
+}
+
+function firstName(name) {
+  return String(name || '').trim().split(/\s+/)[0] || '';
+}
+
+// Freiwillige Spende nach der Bestellung. Die App wickelt keine Zahlung ab: Sie zeigt nur
+// GiroCode (EPC-QR für eine SEPA-Überweisung), PayPal- oder SumUp-Links an.
+const DONATION_TYPES = ['girocode', 'paypal', 'sumup'];
+const DEFAULT_DONATION = {
+  enabled: false,
+  headline: 'Magst du die Vereinsarbeit unterstützen?',
+  text: 'Dein Drink ist und bleibt kostenlos. Wenn du magst, freuen wir uns über eine Spende, ganz freiwillig.',
+  options: [],
+  monitorOptionId: null,
+  monitorText: 'Unterstütze die Vereinsarbeit: QR-Code scannen und spenden. Ganz freiwillig, der Drink bleibt kostenlos.',
+};
+
+function donationSettings(event) {
+  const d = { ...DEFAULT_DONATION, ...((event.settings && event.settings.donation) || {}) };
+  d.options = Array.isArray(d.options) ? d.options : [];
+  return d;
+}
+
+function normalizeIban(s) {
+  return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function isValidIban(s) {
+  const iban = normalizeIban(s);
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(iban)) return false;
+  if (iban.startsWith('DE') && iban.length !== 22) return false;
+  const moved = iban.slice(4) + iban.slice(0, 4);
+  let rest = 0;
+  for (const ch of moved) {
+    const v = /\d/.test(ch) ? ch : String(ch.charCodeAt(0) - 55);
+    for (const digit of v) rest = (rest * 10 + Number(digit)) % 97;
+  }
+  return rest === 1;
+}
+
+function formatIban(s) {
+  return normalizeIban(s).replace(/(.{4})/g, '$1 ').trim();
+}
+
+const BIC_RE = /^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/;
+
+// EPC069-12 „Quick Response Code“, Version 002 (BIC optional), Zeichensatz UTF-8.
+function epcPayload(opt) {
+  const amount = Number(opt.amount);
+  const lines = [
+    'BCD', '002', '1', 'SCT',
+    String(opt.bic || '').toUpperCase().replace(/\s/g, ''),
+    String(opt.recipient || '').trim().slice(0, 70),
+    normalizeIban(opt.iban),
+    amount > 0 ? `EUR${amount.toFixed(2)}` : '',
+    '', // Purpose-Code
+    '', // strukturierte Referenz
+    String(opt.purpose || '').replace(/\s+/g, ' ').trim().slice(0, 140),
+  ];
+  return lines.join('\n');
+}
+
+function donationOptionIssues(o, i) {
+  const out = [];
+  const where = `Spende, Möglichkeit ${i + 1}${o.label ? ` „${o.label}“` : ''}`;
+  const p = `settings.donation.options.#${o.id}`;
+  if (!DONATION_TYPES.includes(o.type)) { out.push(issue(`${p}.type`, `${where}: unbekannte Art.`)); return out; }
+  if (!String(o.label || '').trim()) out.push(issue(`${p}.label`, `${where}: Bitte eine Beschriftung eingeben.`));
+  if (o.type === 'girocode') {
+    if (!String(o.recipient || '').trim()) out.push(issue(`${p}.recipient`, `${where}: Empfänger fehlt.`));
+    else if (String(o.recipient).trim().length > 70) out.push(issue(`${p}.recipient`, `${where}: Empfänger darf höchstens 70 Zeichen haben.`));
+    if (!isValidIban(o.iban)) out.push(issue(`${p}.iban`, `${where}: Die IBAN ist ungültig (Prüfziffer oder Länge).`));
+    if (o.bic && !BIC_RE.test(String(o.bic).toUpperCase().replace(/\s/g, ''))) out.push(issue(`${p}.bic`, `${where}: Die BIC ist ungültig. Sie kann auch leer bleiben.`));
+    if (String(o.purpose || '').length > 140) out.push(issue(`${p}.purpose`, `${where}: Verwendungszweck höchstens 140 Zeichen.`));
+    if (o.amount != null && o.amount !== '' && !(Number(o.amount) >= 0.01 && Number(o.amount) <= 999999999.99)) out.push(issue(`${p}.amount`, `${where}: Betrag muss leer oder größer als 0 sein.`));
+  } else {
+    let u = null;
+    try { u = new URL(o.url); } catch { /* unten */ }
+    if (!u || u.protocol !== 'https:') out.push(issue(`${p}.url`, `${where}: Bitte einen vollständigen https-Link eintragen.`));
+    else if (o.type === 'paypal' && !/(^|\.)paypal\.(com|me)$/i.test(u.hostname)) out.push(issue(`${p}.url`, `${where}: Der Link zeigt nicht auf paypal.com oder paypal.me. Bitte prüfen.`, 'warning'));
+    else if (o.type === 'sumup' && !/(^|\.)sumup\.[a-z.]+$/i.test(u.hostname)) out.push(issue(`${p}.url`, `${where}: Der Link zeigt nicht auf eine SumUp-Adresse. Bitte prüfen.`, 'warning'));
+  }
+  return out;
+}
+
+function usableDonationOptions(event) {
+  const d = donationSettings(event);
+  return d.options.filter((o, i) => o.active !== false && !donationOptionIssues(o, i).some((x) => x.severity === 'error'));
+}
+
+function publicDonation(event) {
+  const d = donationSettings(event);
+  if (!d.enabled) return { enabled: false, options: [] };
+  const orgName = (id) => ((event.organizations || []).find((o) => o.id === id) || {}).name || '';
+  const options = usableDonationOptions(event).map((o) => (o.type === 'girocode'
+    ? { id: o.id, type: o.type, label: o.label, orgName: orgName(o.orgId), qrData: epcPayload(o), recipient: String(o.recipient).trim(), iban: formatIban(o.iban), bic: String(o.bic || '').toUpperCase().replace(/\s/g, ''), purpose: o.purpose || '', amount: Number(o.amount) > 0 ? Number(o.amount) : null }
+    : { id: o.id, type: o.type, label: o.label, orgName: orgName(o.orgId), url: o.url, qrData: o.url }));
+  return { enabled: options.length > 0, headline: d.headline, text: d.text, options };
+}
+
+function monitorDonation(event) {
+  const pub = publicDonation(event);
+  const d = donationSettings(event);
+  if (!pub.enabled || !d.monitorOptionId) return null;
+  const o = pub.options.find((x) => x.id === d.monitorOptionId);
+  return o ? { label: o.label, qrData: o.qrData, text: d.monitorText } : null;
+}
+
 function luminance(hex) {
   const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
   return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
@@ -101,6 +247,8 @@ function emptyEvent(name) {
       monitorShowNames: false,
       monitorReadyMinutes: 10,
       monitor: { ...DEFAULT_MONITOR },
+      members: { ...DEFAULT_MEMBERS },
+      donation: { ...DEFAULT_DONATION, options: [] },
       hostLabel: '',
       texts: { ...DEFAULT_TEXTS },
       intro: { type: 'none', title: '', text: '', mediaUrl: '', posterUrl: '', captionsUrl: '', orgIds: [] },
@@ -184,7 +332,8 @@ function joinNames(names) {
 }
 
 function fillTemplate(template, vars) {
-  return String(template || '').replace(/\{(\w+)\}/g, (m, key) => (key in vars ? vars[key] : m));
+  // „e.V.“ am Satzende ergibt sonst „e.V..“
+  return String(template || '').replace(/\{(\w+)\}/g, (m, key) => (key in vars ? vars[key] : m)).replace(/([A-Za-zäöüÄÖÜ]\.)\.(?!\.)/g, '$1');
 }
 
 function sponsorLine(event, kind, drinkName, sponsorNames, callName) {
@@ -230,6 +379,12 @@ function organizationReferences(event, orgId) {
   for (const o of event.offers || []) {
     if (o.orgId === orgId) refs.push({ type: 'offer', id: o.id, label: `Angebot „${o.label || 'ohne Titel'}“`, active: true });
   }
+  for (const o of ((event.settings && event.settings.donation && event.settings.donation.options) || [])) {
+    if (o.orgId === orgId) refs.push({ type: 'donation', id: o.id, label: `Spende „${o.label || 'ohne Titel'}“`, active: o.active !== false });
+  }
+  if (event.settings && event.settings.members && event.settings.members.orgId === orgId) {
+    refs.push({ type: 'members', label: 'Mitgliederbestellung: zugehörige Organisation', active: !!event.settings.members.enabled });
+  }
   if (((event.settings && event.settings.intro && event.settings.intro.orgIds) || []).includes(orgId)) {
     refs.push({ type: 'intro', label: 'Einstieg: vorgestellte Organisation', active: true });
   }
@@ -255,6 +410,8 @@ function reassignOrganization(event, orgId, replacementId) {
   for (const d of event.drinks) d.sponsorOrgIds = swap(d.sponsorOrgIds);
   for (const o of event.offers) if (o.orgId === orgId) o.orgId = replacementId || null;
   if (event.settings.intro) event.settings.intro.orgIds = swap(event.settings.intro.orgIds);
+  if (event.settings.members && event.settings.members.orgId === orgId) event.settings.members.orgId = replacementId || null;
+  for (const o of ((event.settings.donation && event.settings.donation.options) || [])) if (o.orgId === orgId) o.orgId = replacementId || null;
   return event;
 }
 
@@ -346,6 +503,21 @@ function validateEvent(event) {
   if (intro.type === 'text' && !String(intro.title || intro.text || '').trim() && !(intro.orgIds || []).length) {
     issues.push(issue('settings.intro.text', 'Für den Text-Einstieg fehlt Titel, Text oder eine vorgestellte Organisation.'));
   }
+  const mem = { ...DEFAULT_MEMBERS, ...(s.members || {}) };
+  if (mem.enabled) {
+    if (!/^[A-Z]{1,2}$/.test(mem.numberPrefix || '')) issues.push(issue('settings.members.numberPrefix', 'Mitgliederbestellung: Das Nummernpräfix muss aus 1 bis 2 Großbuchstaben bestehen.'));
+    else if (mem.numberPrefix === (s.orderPrefix || '') || mem.numberPrefix === 'T') issues.push(issue('settings.members.numberPrefix', 'Mitgliederbestellung: Das Präfix muss sich von dem der normalen Bestellungen und von „T“ (Test) unterscheiden.'));
+    if (mem.orgId && !orgs.some((o) => o.id === mem.orgId)) issues.push(issue('settings.members.orgId', 'Mitgliederbestellung: Die gewählte Organisation gehört nicht mehr zur Veranstaltung.'));
+    if (!s.guestAccess || (!s.guestAccess.localUrl && !s.guestAccess.publicUrl)) issues.push(issue('settings.members', 'Mitgliederbestellung ist aktiv, aber es ist keine Adresse für die Handybestellung eingetragen (Gästezugang).', 'warning'));
+  }
+  const don = donationSettings(event);
+  don.options.forEach((o, i) => {
+    if (o.active === false) return;
+    for (const x of donationOptionIssues(o, i)) issues.push(x);
+    if (o.orgId && !orgs.some((g) => g.id === o.orgId)) issues.push(issue(`settings.donation.options.#${o.id}.orgId`, `Spende „${o.label || i + 1}“: Die Organisation gehört nicht mehr zur Veranstaltung.`));
+  });
+  if (don.enabled && !don.options.some((o) => o.active !== false)) issues.push(issue('settings.donation', 'Spenden sind eingeschaltet, aber es ist keine Spendenmöglichkeit aktiv.', 'warning'));
+  if (don.monitorOptionId && !don.options.some((o) => o.id === don.monitorOptionId && o.active !== false)) issues.push(issue('settings.donation.monitorOptionId', 'Spende auf dem Abholmonitor: Die gewählte Möglichkeit ist nicht (mehr) aktiv.', 'warning'));
   const mon = { ...DEFAULT_MONITOR, ...(s.monitor || {}) };
   for (const [k, label] of [['bgColor', 'Hintergrundfarbe'], ['textColor', 'Schriftfarbe'], ['readyColor', 'Farbe „Abholbereit“'], ['highlightColor', 'Hervorhebungsfarbe']]) {
     if (!HEX.test(mon[k] || '')) issues.push(issue(`settings.monitor.${k}`, `Abholmonitor: ${label} ist keine gültige Farbe (Format #rrggbb).`));
@@ -401,6 +573,11 @@ function publicEventView(event) {
     status: event.status,
     acceptingOrders: event.status !== 'closed' && s.acceptingOrders,
     mobileOrdering: s.mobileOrdering,
+    members: (() => {
+      const m = memberSettings(event);
+      const org = m.orgId ? (event.organizations || []).find((o) => o.id === m.orgId) : null;
+      return { enabled: !!m.enabled, label: m.label, welcomeText: m.welcomeText, allowWhenPaused: !!m.allowWhenPaused, orgName: org ? org.name : '' };
+    })(),
     kioskResetSeconds: s.kioskResetSeconds,
     idleResetSeconds: s.idleResetSeconds,
     hostLabel: s.hostLabel,
@@ -429,6 +606,7 @@ function publicEventView(event) {
           sponsorLine: sponsorLine(event, 'menuSponsorLine', d.name, sp.map((o) => o.name)),
         };
       }),
+    donation: publicDonation(event),
     offers: event.offers
       .filter((o) => o.active)
       .map((o) => ({ id: o.id, label: o.label, description: o.description, url: o.url, orgId: o.orgId })),
@@ -456,6 +634,8 @@ function duplicateEvent(event, newName) {
   copy.duplicatedFrom = event.id;
   copy.counters = { nextOrderSeq: 1 };
   copy.settings.acceptingOrders = true;
+  copy.settings.members = { ...DEFAULT_MEMBERS, ...(copy.settings.members || {}) };
+  copy.settings.donation = donationSettings(copy);
   copy.organizations.forEach((o) => { o.id = remap(o.id, 'org'); });
   copy.categories.forEach((c) => { c.id = remap(c.id, 'cat'); });
   const m = (id) => (id && map.has(id) ? map.get(id) : id);
@@ -469,6 +649,13 @@ function duplicateEvent(event, newName) {
   });
   copy.offers.forEach((o) => { o.id = newId('off'); o.orgId = m(o.orgId); });
   copy.settings.intro.orgIds = (copy.settings.intro.orgIds || []).map(m);
+  if (copy.settings.members.orgId) copy.settings.members.orgId = m(copy.settings.members.orgId);
+  copy.settings.donation.options.forEach((o) => {
+    const nid = newId('don');
+    if (copy.settings.donation.monitorOptionId === o.id) copy.settings.donation.monitorOptionId = nid;
+    o.id = nid;
+    o.orgId = m(o.orgId);
+  });
   return copy;
 }
 
@@ -482,7 +669,7 @@ function median(nums) {
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
 
-function computeStats(event, orders, offerClicks) {
+function computeStats(event, orders, offerClicks, donationClicks) {
   const real = orders.filter((o) => !o.test);
   const byStatus = Object.fromEntries(ORDER_STATUSES.map((s) => [s, 0]));
   const byDrink = new Map();
@@ -492,6 +679,9 @@ function computeStats(event, orders, offerClicks) {
   const waitToReady = [];
   const waitToPickup = [];
   const named = { withName: 0, withoutName: 0 };
+  let memberOrders = 0;
+  const memberWait = [];
+  const memberIds = new Set();
   for (const o of real) {
     byStatus[o.status] = (byStatus[o.status] || 0) + 1;
     if (o.status === 'cancelled') continue;
@@ -516,6 +706,11 @@ function computeStats(event, orders, offerClicks) {
     if (o.readyAt) waitToReady.push((Date.parse(o.readyAt) - Date.parse(o.createdAt)) / 1000);
     if (o.pickedUpAt && o.readyAt) waitToPickup.push((Date.parse(o.pickedUpAt) - Date.parse(o.readyAt)) / 1000);
     if (o.callName) named.withName++; else named.withoutName++;
+    if (o.member) {
+      memberOrders++;
+      if (o.memberId) memberIds.add(o.memberId);
+      if (o.readyAt) memberWait.push((Date.parse(o.readyAt) - Date.parse(o.createdAt)) / 1000);
+    }
   }
   return {
     totalOrders: real.length - byStatus.cancelled,
@@ -528,11 +723,29 @@ function computeStats(event, orders, offerClicks) {
     medianSecondsToReady: median(waitToReady),
     medianSecondsReadyToPickup: median(waitToPickup),
     named,
+    memberOrders,
+    distinctMembers: memberIds.size,
+    medianSecondsToReadyMembers: median(memberWait),
+    donationClicks: donationSettings(event).options.map((o) => ({ optionId: o.id, label: o.label, type: o.type, clicks: (donationClicks && donationClicks[o.id]) || 0 })),
     offerClicks: (event.offers || []).map((o) => ({ offerId: o.id, label: o.label, clicks: (offerClicks && offerClicks[o.id]) || 0 })),
   };
 }
 
 module.exports = {
+  DEFAULT_DONATION,
+  DONATION_TYPES,
+  donationSettings,
+  isValidIban,
+  formatIban,
+  epcPayload,
+  publicDonation,
+  monitorDonation,
+  DEFAULT_MEMBERS,
+  generateMemberCode,
+  normalizeMemberCode,
+  memberSettings,
+  findMemberByCode,
+  firstName,
   DEFAULT_MONITOR,
   monitorSettings,
   contrast,

@@ -19,6 +19,7 @@
     { id: 'sponsor', label: '2. Sponsorregel' },
     { id: 'drinks', label: 'Drinks & Kategorien' },
     { id: 'offers', label: 'Anschlussangebote' },
+    { id: 'donation', label: 'Freiwillige Spende' },
     { id: 'access', label: 'Gästezugang & QR-Codes' },
     { id: 'monitor', label: 'Abholmonitor gestalten' },
     { id: 'texts', label: 'Texte' },
@@ -40,6 +41,10 @@
     network: null,
     lastIssues: null,
     previewOrientation: 'landscape',
+    members: null,
+    memberFilter: '',
+    memberBase: localStorage.getItem('cb.admin.memberBase') || '',
+    memberQr: null,
   };
 
   const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -134,6 +139,8 @@
     nav.innerHTML = String(html`
       <button data-section="events" aria-current="${state.section === 'events'}">Veranstaltungen</button>
       ${d ? html`<div class="navsep">${d.name}</div>${SECTIONS.map((s) => html`<button data-section="${s.id}" aria-current="${state.section === s.id}">${s.label}</button>`)}` : ''}
+      <div class="navsep">Alle Veranstaltungen</div>
+      <button data-section="members" aria-current="${state.section === 'members'}">★ Mitglieder</button>
       <div class="navsep">System</div>
       <button data-section="system" aria-current="${state.section === 'system'}">Passwörter & Netzwerk</button>`);
     document.getElementById('evTitle').textContent = d ? `${d.name} · ${statusText(d.status)}${state.saved.isActive ? ' · aktiv' : ''}` : '';
@@ -144,6 +151,7 @@
     state.section = b.dataset.section;
     if (state.section === 'stats') await loadStats();
     if (state.section === 'access' || state.section === 'system') await loadNetwork();
+    if (state.section === 'members') await loadMembers();
     render();
     window.scrollTo(0, 0);
   });
@@ -307,6 +315,8 @@
     ev.drinks.forEach((dr) => { if ((dr.sponsorOrgIds || []).includes(orgId)) refs.push(`Drink „${dr.name || 'ohne Namen'}“${r.mode === 'perDrink' ? '' : ' (Zuordnung pro Drink, derzeit nicht aktiv)'}`); });
     ev.offers.forEach((of) => { if (of.orgId === orgId) refs.push(`Angebot „${of.label || 'ohne Titel'}“`); });
     if ((ev.settings.intro.orgIds || []).includes(orgId)) refs.push('Einstieg: vorgestellte Organisation');
+    if (ev.settings.members && ev.settings.members.orgId === orgId) refs.push('Mitgliederbestellung: „Mitglieder von“');
+    ((ev.settings.donation && ev.settings.donation.options) || []).forEach((o) => { if (o.orgId === orgId) refs.push(`Spende „${o.label || 'ohne Titel'}“`); });
     return refs;
   }
 
@@ -427,6 +437,61 @@
       <p style="margin-top:1rem"><button class="btn btn-primary" data-act="add-offer">+ Angebot hinzufügen</button></p>`;
   }
 
+  const DONATION_DEFAULTS = { enabled: false, headline: 'Magst du die Vereinsarbeit unterstützen?', text: 'Dein Drink ist und bleibt kostenlos. Wenn du magst, freuen wir uns über eine Spende, ganz freiwillig.', options: [], monitorOptionId: null, monitorText: 'Unterstütze die Vereinsarbeit: QR-Code scannen und spenden. Ganz freiwillig, der Drink bleibt kostenlos.' };
+  const DONATION_TYPES = {
+    girocode: { title: 'GiroCode (SEPA-Überweisung)', help: 'QR-Code für die Banking-App. Kostenlos, kein Anbieterkonto nötig. Das Geld kommt direkt aufs Vereinskonto.' },
+    paypal: { title: 'PayPal-Spendenlink', help: 'Link aus dem PayPal-Spenden-Button (paypal.com/donate/?hosted_button_id=…) oder ein paypal.me-Link.' },
+    sumup: { title: 'SumUp-Zahlungslink', help: 'Zahlungslink aus dem SumUp-Konto (Karte, Apple Pay, Google Pay). Am besten einen Link mit frei wählbarem Betrag anlegen.' },
+  };
+
+  function viewDonation() {
+    const d = state.draft;
+    d.settings.donation = { ...DONATION_DEFAULTS, ...(d.settings.donation || {}) };
+    const dn = d.settings.donation;
+    dn.options = dn.options || [];
+    const issues = (state.saved && state.saved.issues ? state.saved.issues : []).filter((i) => i.path.startsWith('settings.donation'));
+    return html`<h2>Freiwillige Spende</h2>
+      <p class="muted">Nach der Bestellung sehen Gäste unter der Bestätigung, wie sie die Vereinsarbeit unterstützen können: auf dem iPad als QR-Code, auf dem Handy als Link bzw. Bankdaten. Der Drink bleibt immer kostenlos, die App fragt nie nach Geld und erfährt nichts über Zahlungen. Bezahlt wird direkt bei der Bank, bei PayPal oder bei SumUp.</p>
+      <section class="card stack">
+        ${check('settings.donation.enabled', 'Spendenmöglichkeiten nach der Bestellung anzeigen', 'data-rerender')}
+        <div class="form-grid">
+          ${f('Überschrift', text('settings.donation.headline', 'maxlength="100"'), '', true)}
+          ${f('Text', area('settings.donation.text', 'rows="2" maxlength="300"'), 'Bitte deutlich machen, dass es freiwillig ist.', true)}
+        </div>
+      </section>
+      ${issues.length ? html`<ul class="issues">${issues.map((i) => html`<li class="${i.severity === 'warning' ? 'warning' : ''}">${i.message}</li>`)}</ul>` : ''}
+      ${dn.options.map((o) => {
+        const p = `settings.donation.options.#${o.id}`;
+        const t = DONATION_TYPES[o.type] || DONATION_TYPES.paypal;
+        return html`<div class="list-item">
+          <div class="list-head"><h3>${o.label || t.title}</h3><span class="pill pill-muted">${t.title}</span><span class="spacer"></span>${check(`${p}.active`, 'aktiv')}<button class="btn btn-sm btn-ghost" data-donationremove="${o.id}">Löschen</button></div>
+          <p class="small muted" style="margin:.4rem 0 0">${t.help}</p>
+          <div class="form-grid" style="margin-top:.75rem">
+            ${f('Beschriftung für Gäste', text(`${p}.label`, 'maxlength="80"'), ({ girocode: 'z. B. „Per Überweisung spenden“', paypal: 'z. B. „Mit PayPal spenden“', sumup: 'z. B. „Mit Karte spenden“' })[o.type])}
+            ${f('Für Organisation', select(`${p}.orgId`, orgOptions(), { empty: '– keine Angabe –' }))}
+            ${o.type === 'girocode' ? html`
+              ${f('Empfänger (Kontoinhaber)', text(`${p}.recipient`, 'maxlength="70"'))}
+              ${f('IBAN', text(`${p}.iban`, 'placeholder="DE.. .... .... .... .... .."'))}
+              ${f('BIC (freiwillig)', text(`${p}.bic`, 'maxlength="11"'))}
+              ${f('Verwendungszweck', text(`${p}.purpose`, 'maxlength="140" placeholder="Spende Vereinsarbeit"'), 'Für Zuwendungsbestätigungen ggf. „Spende“ und Hinweis auf Name/Adresse ergänzen.')}
+              ${f('Vorgeschlagener Betrag in € (freiwillig)', num(`${p}.amount`, 'min="0" step="0.5"'), 'Leer = Gast gibt den Betrag selbst ein. Ein Vorschlag bleibt in der Banking-App änderbar.')}
+            ` : f('Link', url(`${p}.url`), '', true)}
+          </div></div>`;
+      })}
+      <p class="row" style="margin-top:1rem">
+        <button class="btn btn-primary" data-act="add-donation" data-type="girocode">+ GiroCode</button>
+        <button class="btn btn-primary" data-act="add-donation" data-type="paypal">+ PayPal-Link</button>
+        <button class="btn btn-primary" data-act="add-donation" data-type="sumup">+ SumUp-Link</button>
+      </p>
+      <section class="card stack"><h3 style="margin:0">Auf dem Abholmonitor</h3>
+        <div class="form-grid">
+          ${f('Spenden-QR-Code in der Fußzeile', select('settings.donation.monitorOptionId', dn.options.filter((o) => o.active !== false).map((o) => ({ value: o.id, label: o.label || DONATION_TYPES[o.type].title })), { empty: '– nicht anzeigen –' }))}
+          ${f('Text daneben', text('settings.donation.monitorText', 'maxlength="160"'), '', true)}
+        </div>
+        <p class="small muted">Gezählt werden nur Aufrufe der PayPal-/SumUp-Links vom Gästehandy (Auswertung). Gescannte QR-Codes und Überweisungen sieht die App nicht.</p>
+      </section>`;
+  }
+
   function viewAccess() {
     const d = state.draft;
     const net = state.network;
@@ -438,6 +503,7 @@
           ${f('Offene Bestellungen pro Handy', num('settings.mobileMaxActiveOrders', 'min="1" max="5"'), 'Schutz gegen Mehrfachbestellungen. Neue Bestellung erst nach Abholung.')}
         </div>
       </section>
+      ${viewMemberSettings()}
       <section class="card stack"><h3 style="margin:0">Variante A: lokales Gäste-WLAN</h3>
         <p class="small muted">Gäste verbinden sich mit dem Stand-WLAN und öffnen die Bestellseite direkt auf diesem Rechner.</p>
         <div class="form-grid">
@@ -452,6 +518,103 @@
         <p class="small muted">Druckbare Seite mit WLAN-QR-Code und Bestell-QR-Codes (gespeicherter Stand).</p>
         <div><a class="btn" href="/poster?eventId=${d.id}" target="_blank">Poster öffnen</a></div></section>
       <p class="small muted">Gestaltung und Rufnamen des Abholmonitors: Bereich „Abholmonitor gestalten“.</p>`;
+  }
+
+  const MEMBER_DEFAULTS = { enabled: false, numberPrefix: 'M', label: 'Mitglied', orgId: null, welcomeText: 'Schön, dass du da bist! Als Mitglied bestellst du bequem am Handy und wirst an der Bar bevorzugt.', allowWhenPaused: false };
+
+  function viewMemberSettings() {
+    const d = state.draft;
+    d.settings.members = { ...MEMBER_DEFAULTS, ...(d.settings.members || {}) };
+    const m = d.settings.members;
+    return html`<section class="card stack" id="memberSettings"><h3 style="margin:0">★ Bevorzugte Bestellung für Mitglieder</h3>
+      <p class="small muted">Mitglieder bestellen mit ihrem persönlichen Link am Handy, ohne sich anzustellen. Ihre Bestellungen bekommen eigene Nummern (z. B. ${m.numberPrefix || 'M'}-001), stehen an der Bar ganz oben und sind markiert. Die Handybestellung muss dafür für andere Gäste nicht freigegeben sein. Die Mitglieder selbst pflegst du unter <button class="btn btn-sm btn-ghost" data-section-go="members">★ Mitglieder</button>, sie gelten für alle Veranstaltungen.</p>
+      ${check('settings.members.enabled', 'Mitgliederbestellung bei dieser Veranstaltung annehmen', 'data-rerender')}
+      ${m.enabled ? html`<div class="form-grid">
+        ${f('Bezeichnung', text('settings.members.label', 'maxlength="24"'), 'Erscheint als Markierung, z. B. „Mitglied“ oder „Genoss*in“.')}
+        ${f('Nummernpräfix', text('settings.members.numberPrefix', 'maxlength="2" style="width:5rem"'), `Normale Bestellungen: ${d.settings.orderPrefix || 'A'}-…`)}
+        ${f('Mitglieder von', select('settings.members.orgId', orgOptions(), { empty: '– keine Angabe –' }), 'Nur für die Anzeige („Mitglied bei …?“).')}
+        ${f('Begrüßung für Mitglieder', area('settings.members.welcomeText', 'rows="2" maxlength="300"'), '', true)}
+        <div class="f wide">${check('settings.members.allowWhenPaused', 'Mitglieder dürfen auch während einer Annahmepause bestellen')}</div>
+      </div>` : ''}
+    </section>`;
+  }
+
+  // -------------------------------------------------------------------------
+  // Mitglieder (veranstaltungsübergreifend)
+
+  async function loadMembers() {
+    const data = await api('/api/admin/members');
+    state.members = data.members;
+    if (!state.network) { try { await loadNetwork(); } catch { /* egal */ } }
+  }
+
+  function memberBaseOptions() {
+    const opts = [];
+    const add = (value, label) => { if (value && !opts.some((o) => o.value === value)) opts.push({ value, label }); };
+    const evs = [state.draft, ...(state.events || [])].filter(Boolean);
+    for (const e of evs) {
+      const ga = (e.settings && e.settings.guestAccess) || {};
+      add(ga.publicUrl, `${ga.publicUrl} (öffentlich, empfohlen für Einladungen)`);
+      add(ga.localUrl, `${ga.localUrl} (nur im Stand-WLAN)`);
+    }
+    if (state.network) for (const a of state.network.addresses) add(`${a.url}/m`, `${a.url}/m (dieser Rechner)`);
+    return opts;
+  }
+
+  function memberLink(code) {
+    const base = state.memberBase || (memberBaseOptions()[0] || {}).value || `${location.origin}/m`;
+    return `${base}${base.includes('?') ? '&' : '?'}mitglied=${encodeURIComponent(code)}`;
+  }
+
+  function viewMembers() {
+    const list = state.members || [];
+    const q = state.memberFilter.trim().toLowerCase();
+    const shown = q ? list.filter((m) => `${m.name} ${m.note || ''} ${m.code}`.toLowerCase().includes(q)) : list;
+    const bases = memberBaseOptions();
+    if (!state.memberBase && bases[0]) state.memberBase = bases[0].value;
+    const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString('de-DE') : '–');
+    return html`<h2>★ Mitglieder</h2>
+      <p class="muted">Jedes Mitglied bekommt einen persönlichen Code und Link. Wer den Link am Handy öffnet, bestellt als Mitglied: eigene Nummer, an der Bar oben und markiert. Gilt bei allen Veranstaltungen, bei denen die Mitgliederbestellung eingeschaltet ist (Gästezugang & QR-Codes). Ein gesperrter Code oder ein neuer Code wirkt sofort.</p>
+      <section class="card stack"><h3 style="margin:0">Mitglieder anlegen</h3>
+        <form id="memberAdd" class="stack">
+          <label class="f wide"><span>Namen, eine Zeile pro Mitglied</span><textarea name="names" rows="4" placeholder="Anna Beispiel&#10;Ben Muster"></textarea><small>Der Vorname wird als Rufname vorgeschlagen. Weitere Daten (E-Mail usw.) speichert die App bewusst nicht.</small></label>
+          <div><button class="btn btn-primary">Anlegen und Codes erzeugen</button></div>
+        </form></section>
+      <section class="card stack">
+        <div class="row" style="flex-wrap:wrap">
+          <h3 style="margin:0">${list.length} Mitglieder</h3><span class="spacer"></span>
+          <input type="search" id="memberFilter" placeholder="Suchen …" value="${state.memberFilter}" style="padding:.45rem .7rem;border:1px solid #cfd6cf;border-radius:10px">
+        </div>
+        <label class="f wide"><span>Adresse für die persönlichen Links</span>
+          <select id="memberBase">${bases.map((o) => html`<option value="${o.value}" ${o.value === state.memberBase ? 'selected' : ''}>${o.label}</option>`)}${bases.length ? '' : html`<option value="">${location.origin}/m</option>`}</select>
+          <small>Für Einladungen per E-Mail die öffentliche HTTPS-Adresse wählen (Gästezugang, Variante B). Die WLAN-Adresse funktioniert nur am Stand.</small></label>
+        <div class="row"><a class="btn btn-sm" href="/api/admin/members.csv?base=${encodeURIComponent(state.memberBase || '')}">Liste mit Links als CSV (für Serienmail)</a></div>
+        ${shown.length ? html`<table class="t members-table"><thead><tr><th>Name</th><th>Code</th><th>Status</th><th>Bestellungen</th><th></th></tr></thead><tbody>
+          ${shown.map((m) => html`<tr class="${m.active ? '' : 'muted'}">
+            <td><input type="text" value="${m.name}" data-membername="${m.id}" maxlength="80" style="min-width:10rem"><div class="small muted">seit ${fmtDate(m.createdAt)}</div></td>
+            <td><code>${m.code}</code></td>
+            <td>${m.active ? html`<span class="pill">aktiv</span>` : html`<span class="pill pill-danger">gesperrt</span>`}</td>
+            <td>${m.orderCount}${m.lastOrderAt ? html`<div class="small muted">zuletzt ${fmtDate(m.lastOrderAt)}</div>` : ''}</td>
+            <td class="row" style="flex-wrap:wrap;gap:.3rem">
+              <button class="btn btn-sm" data-memberqr="${m.id}">Link & QR</button>
+              <button class="btn btn-sm" data-memberactive="${m.id}" data-value="${m.active ? '0' : '1'}">${m.active ? 'Sperren' : 'Entsperren'}</button>
+              <button class="btn btn-sm btn-ghost" data-membercode="${m.id}">Neuer Code</button>
+              <button class="btn btn-sm btn-ghost" data-memberdelete="${m.id}">Löschen</button>
+            </td></tr>`)}
+        </tbody></table>` : html`<p class="empty">${list.length ? 'Keine Treffer.' : 'Noch keine Mitglieder angelegt.'}</p>`}
+      </section>
+      ${state.memberQr ? (() => {
+        const m = list.find((x) => x.id === state.memberQr);
+        if (!m) return '';
+        const link = memberLink(m.code);
+        return html`<div class="sheet-backdrop" data-act="member-qr-close"><div class="sheet stack member-card" role="dialog" aria-modal="true" style="text-align:center">
+          <h2 style="margin:0">★ ${m.name}</h2>
+          <img class="qr" src="${CB.qrUrl(link)}" alt="QR-Code mit persönlichem Mitgliederlink" style="width:240px;height:240px;margin:0 auto">
+          <p class="small" style="word-break:break-all"><code>${link}</code></p>
+          <p class="small muted">Code zum Eintippen: <strong>${m.code}</strong>. Bitte nur an dieses Mitglied weitergeben.</p>
+          <div class="sheet-actions"><button class="btn" data-act="member-qr-close">Schließen</button><button class="btn" data-copy="${link}">Link kopieren</button><button class="btn btn-primary" data-act="member-print">Drucken</button></div>
+        </div></div>`;
+      })() : ''}`;
   }
 
   const MONITOR_DEFAULTS = { title: '', headerImageUrl: '', headerImageHeight: 14, footerText: '', footerImageUrl: '', bgColor: '#0f1512', textColor: '#ffffff', readyColor: '#1b8a3c', highlightColor: '#f2b705', prepLabel: 'In Zubereitung', readyLabel: 'Abholbereit', showClock: true, showPrep: true };
@@ -551,6 +714,8 @@
         <div class="card kpi"><div class="v">${st.byStatus.cancelled}</div><div class="l">storniert</div></div>
         <div class="card kpi"><div class="v">${fmtDur(st.medianSecondsToReady)}</div><div class="l">Median Bestellung → abholbereit</div></div>
         <div class="card kpi"><div class="v">${fmtDur(st.medianSecondsReadyToPickup)}</div><div class="l">Median abholbereit → ausgegeben</div></div>
+        ${st.memberOrders ? html`<div class="card kpi"><div class="v">${st.memberOrders}</div><div class="l">★ Mitgliederbestellungen (${st.distinctMembers} Mitglieder)</div></div>
+        <div class="card kpi"><div class="v">${fmtDur(st.medianSecondsToReadyMembers)}</div><div class="l">★ Median Mitglieder → abholbereit</div></div>` : ''}
       </div>
       <section class="card stack"><h3 style="margin:0">Drinks je Sponsor</h3><p class="small muted">Gemeinsam gesponserte Drinks zählen bei jeder beteiligten Organisation.</p>
         ${bars(st.bySponsor, 'name', 'drinks')}
@@ -559,6 +724,8 @@
       <section class="card stack"><h3 style="margin:0">Bestellwege</h3>${bars(Object.entries(st.byChannel).map(([k, v]) => ({ label: CB.channelLabel(k), v })), 'label', 'v')}
         <p class="small muted">Mit Rufnamen: ${st.named.withName} · ohne: ${st.named.withoutName}</p></section>
       <section class="card stack"><h3 style="margin:0">Bestellungen pro Stunde</h3>${bars(st.byHour.map((h) => ({ label: new Date(h.hour).toLocaleString('de-DE', { weekday: 'short', hour: '2-digit', minute: '2-digit' }), v: h.count })), 'label', 'v')}</section>
+      ${(st.donationClicks || []).length ? html`<section class="card stack"><h3 style="margin:0">Spendenlinks</h3>${bars(st.donationClicks.filter((x) => x.type !== 'girocode'), 'label', 'clicks')}
+        <p class="small muted">Aufrufe der PayPal-/SumUp-Links vom Gästehandy. Ob und wie viel gespendet wurde, steht nur bei PayPal, SumUp bzw. auf dem Vereinskonto.</p></section>` : ''}
       <section class="card stack"><h3 style="margin:0">Anschlussangebote</h3>${bars(st.offerClicks, 'label', 'clicks')}
         <p class="small muted">Gezählt werden Link-Aufrufe vom Gästehandy. Scans der QR-Codes auf dem iPad führen direkt zum Ziel und sind hier nicht zählbar.</p></section>
       ${st.testOrders ? html`<p class="small muted">${st.testOrders} Testbestellungen sind nicht enthalten.</p>` : ''}`;
@@ -587,11 +754,12 @@
     renderNav();
     const d = state.draft;
     let out;
-    if (state.section === 'events' || !d) out = state.section === 'system' ? viewSystem() : viewEvents();
+    if (state.section === 'members') out = viewMembers();
+    else if (state.section === 'events' || !d) out = state.section === 'system' ? viewSystem() : viewEvents();
     else {
       out = {
         overview: viewOverview, basics: viewBasics, orgs: viewOrgs, sponsor: viewSponsor, drinks: viewDrinks,
-        offers: viewOffers, access: viewAccess, monitor: viewMonitor, texts: viewTexts, stats: viewStats, system: viewSystem,
+        offers: viewOffers, donation: viewDonation, access: viewAccess, monitor: viewMonitor, texts: viewTexts, stats: viewStats, system: viewSystem,
       }[state.section]();
     }
     main.innerHTML = String(out);
@@ -620,6 +788,13 @@
   // Eingaben in gebundene Felder
   main.addEventListener('input', (e) => {
     const el = e.target;
+    if (el.id === 'memberFilter') {
+      state.memberFilter = el.value;
+      render();
+      const i = document.getElementById('memberFilter');
+      if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+      return;
+    }
     if (!el.dataset.bind || el.type === 'checkbox' || el.tagName === 'SELECT') return;
     setPath(state.draft, el.dataset.bind, readInput(el));
     markDirty();
@@ -631,6 +806,12 @@
   });
   main.addEventListener('change', async (e) => {
     const el = e.target;
+    if (el.id === 'memberBase') { state.memberBase = el.value; localStorage.setItem('cb.admin.memberBase', el.value); render(); return; }
+    if (el.dataset.membername) {
+      try { await api(`/api/admin/members/${el.dataset.membername}`, { method: 'PATCH', body: { name: el.value } }); await loadMembers(); CB.toast('Name gespeichert.', 'ok'); } catch (err) { CB.toast(err.message, 'error'); }
+      render();
+      return;
+    }
     if (el.dataset.bind && (el.type === 'checkbox' || el.tagName === 'SELECT')) {
       setPath(state.draft, el.dataset.bind, readInput(el));
       changed({ rerender: el.hasAttribute('data-rerender') || el.dataset.bind.startsWith('sponsorRule'), sponsor: el.dataset.bind.startsWith('sponsorRule') });
@@ -693,6 +874,17 @@
       state.section = 'orgs';
       render();
     }
+    if (e.target.id === 'memberAdd') {
+      const names = String(new FormData(e.target).get('names') || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      if (!names.length) { CB.toast('Bitte mindestens einen Namen eingeben.', 'error'); return; }
+      try {
+        const { members } = await api('/api/admin/members', { method: 'POST', body: { names } });
+        await loadMembers();
+        render();
+        CB.toast(`${members.length} Mitglied${members.length === 1 ? '' : 'er'} angelegt.`, 'ok');
+      } catch (err) { CB.toast(err.message, 'error'); }
+      return;
+    }
     if (e.target.classList.contains('pwForm')) {
       const fd = new FormData(e.target);
       if (fd.get('password') !== fd.get('repeat')) { CB.toast('Die beiden neuen Passwörter stimmen nicht überein.', 'error'); return; }
@@ -705,11 +897,26 @@
   });
 
   main.addEventListener('click', async (e) => {
+    if (e.target.matches && e.target.matches('.sheet-backdrop[data-act="member-qr-close"]')) { state.memberQr = null; render(); return; }
     const b = e.target.closest('button, [data-suggest]');
     if (!b || b.tagName === 'LABEL') return;
     const d = state.draft;
     const ds = b.dataset;
     try {
+      if (ds.sectionGo) { if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return; } state.section = ds.sectionGo; if (ds.sectionGo === 'members') await loadMembers(); render(); window.scrollTo(0, 0); return; }
+      if (ds.memberqr) { state.memberQr = ds.memberqr; render(); return; }
+      if (ds.act === 'member-qr-close') { state.memberQr = null; render(); return; }
+      if (ds.act === 'member-print') { window.print(); return; }
+      if (ds.copy) { try { await navigator.clipboard.writeText(ds.copy); CB.toast('Link kopiert.', 'ok'); } catch { CB.toast('Kopieren nicht möglich. Bitte den Link markieren und kopieren.', 'error'); } return; }
+      if (ds.memberactive) { await api(`/api/admin/members/${ds.memberactive}`, { method: 'PATCH', body: { active: ds.value === '1' } }); await loadMembers(); render(); CB.toast(ds.value === '1' ? 'Code wieder aktiv.' : 'Code gesperrt. Er funktioniert ab sofort nicht mehr.', 'ok'); return; }
+      if (ds.membercode) {
+        if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Alter Code wird ungültig. Sicher?'; b.classList.add('btn-danger'); return; }
+        await api(`/api/admin/members/${ds.membercode}/new-code`, { method: 'POST' }); await loadMembers(); state.memberQr = ds.membercode; render(); CB.toast('Neuer Code erzeugt. Bitte den neuen Link weitergeben.', 'ok'); return;
+      }
+      if (ds.memberdelete) {
+        if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Wirklich löschen?'; b.classList.add('btn-danger'); return; }
+        await api(`/api/admin/members/${ds.memberdelete}`, { method: 'DELETE' }); await loadMembers(); render(); CB.toast('Mitglied gelöscht.', 'ok'); return;
+      }
       if (ds.select) {
         if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return; }
         state.selectedId = ds.select; await loadEvent(ds.select); state.section = 'overview'; render(); return;
@@ -768,6 +975,12 @@
         if (used.length) { CB.toast(`Kategorie wird noch von ${used.map((x) => x.name).join(', ')} verwendet.`, 'error', 6000); return; }
         d.categories = d.categories.filter((c) => c.id !== ds.catremove); changed({ rerender: true }); return;
       }
+      if (ds.donationremove) {
+        const dn = d.settings.donation;
+        dn.options = dn.options.filter((o) => o.id !== ds.donationremove);
+        if (dn.monitorOptionId === ds.donationremove) dn.monitorOptionId = null;
+        changed({ rerender: true }); return;
+      }
       if (ds.offerremove) { d.offers = d.offers.filter((o) => o.id !== ds.offerremove); changed({ rerender: true }); return; }
 
       switch (ds.act) {
@@ -778,6 +991,12 @@
           const id = `drk_${CB.uuid().replace(/-/g, '').slice(0, 12)}`;
           d.drinks.push({ id, name: '', categoryId: d.categories[0] ? d.categories[0].id : null, shortDescription: '', ingredients: [], allergens: '', alcoholFree: false, alcoholNote: '', imageUrl: '', story: '', recipe: { amounts: '', steps: '', garnish: '', glass: '' }, status: 'hidden', soldOut: false, sponsorOrgIds: [], kind: 'drink', station: 'bar', stock: null, price: null });
           state.openDrink = id; changed({ rerender: true }); break;
+        }
+        case 'add-donation': {
+          d.settings.donation = { ...DONATION_DEFAULTS, ...(d.settings.donation || {}) };
+          const labels = { girocode: 'Per Überweisung spenden', paypal: 'Mit PayPal spenden', sumup: 'Mit Karte spenden (SumUp)' };
+          d.settings.donation.options = [...(d.settings.donation.options || []), { id: `don_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, type: ds.type, active: true, label: labels[ds.type], orgId: d.organizations.length === 1 ? d.organizations[0].id : null, url: '', recipient: '', iban: '', bic: '', purpose: 'Spende Vereinsarbeit', amount: null }];
+          changed({ rerender: true }); break;
         }
         case 'add-offer': d.offers.push({ id: `off_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, orgId: null, label: '', description: '', url: '', active: true }); changed({ rerender: true }); break;
         case 'monitor-reset-colors':
@@ -813,6 +1032,8 @@
     ev.drinks.forEach((dr) => { dr.sponsorOrgIds = swap(dr.sponsorOrgIds); });
     ev.offers.forEach((o) => { if (o.orgId === orgId) o.orgId = replacementId || null; });
     ev.settings.intro.orgIds = swap(ev.settings.intro.orgIds);
+    if (ev.settings.members && ev.settings.members.orgId === orgId) ev.settings.members.orgId = replacementId || null;
+    ((ev.settings.donation && ev.settings.donation.options) || []).forEach((o) => { if (o.orgId === orgId) o.orgId = replacementId || null; });
   }
 
   // Live: Änderungen anderer Geräte (z. B. Ausverkauft an der Bar) übernehmen, wenn nichts ungespeichert ist.

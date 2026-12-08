@@ -35,6 +35,20 @@ Die Übergabe ließ einige Produktdetails offen bzw. endete nach Abschnitt 4.4. 
 | Abholmonitor | Pro Veranstaltung gestaltbar: Hintergrund-, Schrift-, Abholbereit- und Hervorhebungsfarbe, Headergrafik mit einstellbarer Höhe, Überschrift, Spaltentitel, Uhrzeit und „In Zubereitung“ ein/aus, Fußzeilentext und Fußzeilengrafik. Die Schrift auf den Abholbereit-Feldern wählt sich automatisch hell oder dunkel. Zu wenig Kontrast zwischen Schrift und Hintergrund ergibt einen Hinweis in der Prüfung. Die Gestaltung wird beim Duplizieren übernommen. |
 | Kategorien | Vorbelegt: Cocktail, Longdrink, Alkoholfrei ✏️. Zusätzlich gibt es pro Drink das Merkmal „alkoholfrei“ mit eigenem Hinweistext. |
 
+## Mitglieder und Spenden
+
+| Thema | Annahme / Entscheidung |
+|---|---|
+| Ausweis der Mitglieder | Auf Max' Wunsch **persönliche Codes pro Mitglied** (nicht ein gemeinsamer Code). Gespeichert werden nur Name, optionale Notiz und Code, keine E-Mail-Adressen. Die Liste gilt veranstaltungsübergreifend (`db.members`). |
+| Code-Format | 8 Zeichen aus einem Alphabet ohne verwechselbare Zeichen (kein 0/O, 1/I/L), angezeigt als `XXXX-XXXX`. Groß-/Kleinschreibung, Leerzeichen und Bindestrich sind bei der Eingabe egal. Codeprüfung ist pro IP begrenzt (15 Versuche / 10 Minuten). |
+| Was „bevorzugt“ bedeutet | Mitglieder dürfen am Handy bestellen, auch wenn die Handybestellung für alle aus ist, bekommen eigene Nummern (Präfix `M`) und stehen in der Zubereitung oben. Optional auch während der Annahmepause. Pro Mitglied gilt dasselbe Limit offener Bestellungen wie pro Handy. |
+| Kiosk | Am Gäste-iPad gibt es keine Mitgliedseingabe (Codes sollen nicht auf einem öffentlichen Gerät getippt werden). Stattdessen legt das Team an der Theke eine Mitgliederbestellung an. |
+| Code in der Adresszeile | Der Link-Parameter `mitglied=` wird nach dem Öffnen aus der Adresszeile entfernt und nur im Browser des Mitglieds gespeichert, damit er nicht versehentlich mitgeteilt wird. |
+| Löschen | Löscht Name und Code. Bisherige Bestellungen bleiben als Mitgliederbestellung gezählt, aber ohne Namen. |
+| Spende | Max wollte GiroCode, PayPal und SumUp. **betterplace/Twingle** ist bewusst nicht gebaut und für später notiert (Spendenformular mit Zuwendungsbestätigung, Einbindung per Link wäre mit der Art „Link“ leicht ergänzbar). |
+| GiroCode | Format EPC069-12 Version 002 (BIC optional), UTF-8. Ein Betragsvorschlag ist in der Banking-App änderbar. Am Handy kann man den eigenen Bildschirm nicht scannen, deshalb stehen dort zusätzlich Empfänger, IBAN und Verwendungszweck zum Kopieren. |
+| Spendenquittungen | Die App sammelt keine Adressen. Wer eine Zuwendungsbestätigung möchte, wendet sich an den Verein (ggf. im Text erwähnen). |
+
 ## Erweiterbarkeit (Snacks, Bezahlung)
 
 Nach der Prüfung im separaten Strang ist das Datenmodell schon vorbereitet, die Oberfläche bleibt bei einem Drink pro Bestellung und Bezahlung ist **nicht** umgesetzt:

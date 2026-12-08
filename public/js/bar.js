@@ -24,7 +24,9 @@
   stationInput.addEventListener('change', () => localStorage.setItem('cb.bar.station', stationInput.value.trim()));
 
   const byCreated = (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt);
-  const prepOrders = () => state.orders.filter((o) => o.status === 'new' || o.status === 'in_progress').sort(byCreated);
+  // Mitgliederbestellungen (priority) stehen vor allen anderen, untereinander nach Eingang.
+  const byPriority = (a, b) => (b.priority ? 1 : 0) - (a.priority ? 1 : 0) || byCreated(a, b);
+  const prepOrders = () => state.orders.filter((o) => o.status === 'new' || o.status === 'in_progress').sort(byPriority);
   const readyOrders = () => state.orders.filter((o) => o.status === 'ready').sort((a, b) => Date.parse(a.readyAt) - Date.parse(b.readyAt));
   const doneOrders = () => state.orders.filter((o) => o.status === 'picked_up' || o.status === 'cancelled').sort((a, b) => Date.parse(b.pickedUpAt || b.cancelledAt) - Date.parse(a.pickedUpAt || a.cancelledAt));
 
@@ -94,8 +96,9 @@
     }
     const recipe = line.recipe || {};
     const showRecipe = ['new', 'in_progress'].includes(o.status);
-    return html`<article class="order st-${o.status} ${late ? 'late' : ''}">
-      <div class="row"><span class="num">${o.number}</span><span class="spacer"></span><span class="pill ${o.status === 'ready' ? '' : 'pill-muted'}">${statusLabel(o.status)}</span></div>
+    const memberLabel = (state.event && state.event.members && state.event.members.label) || 'Mitglied';
+    return html`<article class="order st-${o.status} ${late ? 'late' : ''} ${o.member ? 'is-member' : ''}">
+      <div class="row"><span class="num">${o.number}</span>${o.member ? html`<span class="member-tag" title="Bevorzugt zubereiten">★ ${memberLabel}</span>` : ''}<span class="spacer"></span><span class="pill ${o.status === 'ready' ? '' : 'pill-muted'}">${statusLabel(o.status)}</span></div>
       ${o.callName ? html`<div class="callname">Rufname: <strong>${o.callName}</strong></div>` : html`<div class="callname muted">ohne Rufnamen · Nummer aufrufen</div>`}
       <div class="drinkname">${line.name} ${line.alcoholFree ? html`<span class="pill badge-af">alkoholfrei</span>` : ''}</div>
       <div class="handover"><div class="say">Bei der Übergabe sagen · so sah es der Gast</div><div class="text">${line.sponsorText}</div></div>
@@ -228,6 +231,8 @@
       <h2>Bestellung an der Theke erfassen</h2>
       <label class="f"><span>Drink</span><select name="itemId" required>${avail.map((d) => html`<option value="${d.id}">${d.name} · ${d.sponsors.join(' & ')}</option>`)}</select></label>
       <label class="f"><span>Rufname (freiwillig)</span><input type="text" name="callName" maxlength="30"></label>
+      ${e.members && e.members.enabled ? html`<label class="switch"><input type="checkbox" name="member"> ★ ${e.members.label} (wird bevorzugt zubereitet)</label>
+        <label class="f"><span>Mitgliedscode (freiwillig, sonst nur als Mitglied markiert)</span><input type="text" name="memberCode" maxlength="20" autocapitalize="characters" spellcheck="false"></label>` : ''}
       <div class="sheet-actions"><button type="button" class="btn" data-close>Abbrechen</button><button class="btn btn-primary">Anlegen</button></div>
     </form></div>`);
     const form = document.getElementById('manualForm');
@@ -237,7 +242,7 @@
       const fd = new FormData(form);
       form.querySelector('.btn-primary').disabled = true;
       try {
-        const { order } = await api('/api/bar/orders', { method: 'POST', body: { eventId: e.id, itemId: fd.get('itemId'), callName: fd.get('callName'), idempotencyKey: key } });
+        const { order } = await api('/api/bar/orders', { method: 'POST', body: { eventId: e.id, itemId: fd.get('itemId'), callName: fd.get('callName'), member: fd.get('member') === 'on' || !!fd.get('memberCode'), memberCode: fd.get('memberCode') || undefined, idempotencyKey: key } });
         modal.innerHTML = String(html`<div class="sheet-backdrop"><div class="sheet" style="text-align:center"><p>Bestellnummer für den Gast:</p><div class="num" style="font-size:5rem;font-weight:900">${order.number}</div><p class="handover text">${order.lines[0].sponsorText}</p><button class="btn btn-primary btn-lg" data-close>OK</button></div></div>`);
         load();
       } catch (err) {

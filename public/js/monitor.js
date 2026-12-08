@@ -53,7 +53,8 @@
     $('prepCol').classList.toggle('hidden', m.showPrep === false);
     $('cols').classList.toggle('no-prep', m.showPrep === false);
     const footText = m.footerText || (e && e.hostLabel ? `Gastgeber: ${e.hostLabel} · Deine Nummer steht auf deiner Bestellbestätigung.` : 'Deine Nummer steht auf deiner Bestellbestätigung.');
-    $('foot').innerHTML = String(html`<span class="mon-foot-text">${footText}</span>${m.footerImageUrl ? html`<img src="${m.footerImageUrl}" alt="">` : ''}`);
+    const dn = e && e.donation;
+    $('foot').innerHTML = String(html`<span class="mon-foot-text">${footText}</span>${m.footerImageUrl ? html`<img src="${m.footerImageUrl}" alt="">` : ''}${dn ? html`<span class="mon-donation"><span class="mon-donation-text">${dn.text}<br><strong>${dn.label}</strong></span><img class="mon-donation-qr" src="${CB.qrUrl(dn.qrData)}" alt="Spenden-QR-Code"></span>` : ''}`);
   }
 
   function render(data) {

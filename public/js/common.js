@@ -120,7 +120,7 @@ const CB = (() => {
   }
 
   function fill(template, vars) {
-    return String(template || '').replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m));
+    return String(template || '').replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m)).replace(/([A-Za-zäöüÄÖÜ]\.)\.(?!\.)/g, '$1');
   }
 
   function toast(message, kind = 'info', ms = 3500) {

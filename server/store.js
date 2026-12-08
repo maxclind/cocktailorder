@@ -22,15 +22,17 @@ class Store {
 
   load() {
     if (!fs.existsSync(this.file)) {
-      return { schemaVersion: SCHEMA_VERSION, activeEventId: null, events: [], orders: [], offerClicks: {}, sessions: {}, config: {} };
+      return { schemaVersion: SCHEMA_VERSION, activeEventId: null, events: [], orders: [], offerClicks: {}, donationClicks: {}, sessions: {}, config: {}, members: [] };
     }
     const raw = fs.readFileSync(this.file, 'utf8');
     const data = JSON.parse(raw);
     data.offerClicks = data.offerClicks || {};
+    data.donationClicks = data.donationClicks || {};
     data.sessions = data.sessions || {};
     data.config = data.config || {};
     data.orders = data.orders || [];
     data.events = data.events || [];
+    data.members = data.members || [];
     return data;
   }
 

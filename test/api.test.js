@@ -288,3 +288,168 @@ test('Öffentlicher Host zeigt nur Gästeseiten', async (t) => {
   r = await pub('GET', '/m', undefined, h);
   assert.equal(r.status, 200);
 });
+
+test('Mitglieder bestellen mit persönlichem Code bevorzugt', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
+  const app = createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
+  require('../server/seed').seedDemoEvent(app.store);
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const staff = client(base);
+  const phone = client(base);
+  const other = client(base);
+  await staff('POST', '/api/login', { password: 'admin-geheim-1' });
+  let { data: { event: ev } } = await staff('GET', `/api/admin/events/${app.store.data.activeEventId}`);
+  assert.equal(ev.settings.members.enabled, false);
+  // Mitglieder nur für Admin
+  assert.equal((await phone('GET', '/api/admin/members')).status, 401);
+  let r = await staff('POST', '/api/admin/members', { names: ['Anna Beispiel', ' Ben  Muster ', ''] });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.members.length, 2);
+  const [anna, ben] = r.data.members;
+  assert.equal(ben.name, 'Ben Muster');
+  assert.match(anna.code, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  assert.notEqual(anna.code, ben.code);
+
+  // Veranstaltung: Mitgliederbestellung aus → Code wird nicht angenommen
+  r = await phone('POST', '/api/guest/member-check', { code: anna.code });
+  assert.equal(r.status, 409);
+  // Einschalten, Handybestellung für alle bleibt aus, Veranstaltung öffnen
+  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { mobileOrdering: false, members: { enabled: true, numberPrefix: 'm' } } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.event.settings.members.numberPrefix, 'M');
+  assert.equal((await staff('POST', `/api/admin/events/${ev.id}/open`, {})).status, 200);
+  const pub = (await phone('GET', '/api/guest/event')).data.event;
+  assert.equal(pub.members.enabled, true);
+  assert.ok(!JSON.stringify(pub).includes(anna.code), 'Codes nie öffentlich');
+
+  r = await phone('POST', '/api/guest/member-check', { code: 'falsch-123' });
+  assert.equal(r.status, 403);
+  r = await phone('POST', '/api/guest/member-check', { code: anna.code.toLowerCase().replace('-', ' ') });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.member.firstName, 'Anna');
+  assert.ok(!('name' in r.data.member), 'nur Vorname');
+
+  const drink = pub.drinks[0];
+  // Normaler Gast am Handy: Handybestellung ist aus
+  r = await other('POST', '/api/guest/orders', { eventId: pub.id, itemId: drink.id, idempotencyKey: 'g1', channel: 'mobile', clientId: 'c-other' });
+  assert.equal(r.data.code, 'mobile_off', JSON.stringify(r.data));
+  // Kiosk-Bestellung eines normalen Gastes zuerst
+  r = await other('POST', '/api/guest/orders', { eventId: pub.id, itemId: drink.id, idempotencyKey: 'k1', channel: 'kiosk' });
+  assert.equal(r.data.order.number, 'A-001');
+  // Ungültiger Code wird abgelehnt
+  r = await phone('POST', '/api/guest/orders', { eventId: pub.id, itemId: drink.id, idempotencyKey: 'm0', channel: 'mobile', clientId: 'c-anna', memberCode: 'XXXX-XXXX' });
+  assert.equal(r.data.code, 'member_invalid');
+  // Mitglied bestellt am Handy, Rufname = Vorname
+  r = await phone('POST', '/api/guest/orders', { eventId: pub.id, itemId: drink.id, idempotencyKey: 'm1', channel: 'mobile', clientId: 'c-anna', memberCode: anna.code });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(r.data.order.number, 'M-001');
+  assert.equal(r.data.order.member, true);
+  assert.equal(r.data.order.callName, 'Anna');
+  // Zweite offene Bestellung desselben Mitglieds (anderes Gerät) wird begrenzt
+  r = await other('POST', '/api/guest/orders', { eventId: pub.id, itemId: drink.id, idempotencyKey: 'm2', channel: 'mobile', clientId: 'c-x', memberCode: anna.code });
+  assert.equal(r.data.code, 'limit');
+  // Bar sieht Markierung; Thekenbestellung als Mitglied ohne Code
+  let bar = (await staff('GET', '/api/bar/state')).data;
+  const mo = bar.orders.find((o) => o.number === 'M-001');
+  assert.equal(mo.priority, true);
+  assert.equal(mo.memberName, 'Anna Beispiel');
+  assert.equal(bar.event.members.enabled, true);
+  r = await staff('POST', '/api/bar/orders', { eventId: pub.id, itemId: drink.id, idempotencyKey: 'b1', member: true });
+  assert.equal(r.data.order.number, 'M-002');
+  // Pause: Mitglieder nur, wenn erlaubt
+  await staff('POST', '/api/bar/accepting', { acceptingOrders: false });
+  r = await phone('POST', '/api/guest/orders', { eventId: pub.id, itemId: drink.id, idempotencyKey: 'm3', channel: 'mobile', clientId: 'c-ben', memberCode: ben.code });
+  assert.equal(r.data.code, 'paused');
+  ev = (await staff('GET', `/api/admin/events/${ev.id}`)).data.event;
+  await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { members: { allowWhenPaused: true } } });
+  r = await phone('POST', '/api/guest/orders', { eventId: pub.id, itemId: drink.id, idempotencyKey: 'm3', channel: 'mobile', clientId: 'c-ben', memberCode: ben.code });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(r.data.order.number, 'M-003');
+  await staff('POST', '/api/bar/accepting', { acceptingOrders: true });
+
+  // Sperren wirkt sofort, neuer Code macht alten ungültig
+  await staff('PATCH', `/api/admin/members/${ben.id}`, { active: false });
+  assert.equal((await phone('POST', '/api/guest/member-check', { code: ben.code })).status, 403);
+  await staff('PATCH', `/api/admin/members/${ben.id}`, { active: true });
+  r = await staff('POST', `/api/admin/members/${ben.id}/new-code`, {});
+  assert.notEqual(r.data.member.code, ben.code);
+  assert.equal((await phone('POST', '/api/guest/member-check', { code: ben.code })).status, 403);
+  assert.equal((await phone('POST', '/api/guest/member-check', { code: r.data.member.code })).status, 200);
+
+  // Auswertung, CSV
+  const st = (await staff('GET', `/api/admin/events/${ev.id}/stats`)).data;
+  const stats = st.stats || st;
+  assert.equal(stats.memberOrders, 3);
+  assert.equal(stats.distinctMembers, 2);
+  const csv = (await staff('GET', '/api/admin/members.csv?base=' + encodeURIComponent('https://drinks.example.org/m'))).data;
+  assert.ok(csv.includes(`https://drinks.example.org/m?mitglied=${anna.code}`));
+  const list = (await staff('GET', '/api/admin/members')).data.members;
+  assert.equal(list.find((m) => m.id === anna.id).orderCount, 1);
+  // Löschen: Bestellungen bleiben als Mitgliederbestellung, ohne Namen
+  assert.equal((await staff('DELETE', `/api/admin/members/${anna.id}`)).status, 200);
+  bar = (await staff('GET', '/api/bar/state')).data;
+  const after = bar.orders.find((o) => o.number === 'M-001');
+  assert.equal(after.member, true);
+  assert.equal(after.memberName, null);
+});
+
+test('Freiwillige Spende: GiroCode, PayPal, SumUp', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
+  const app = createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
+  require('../server/seed').seedDemoEvent(app.store);
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const staff = client(base);
+  const guest = client(base);
+  await staff('POST', '/api/login', { password: 'admin-geheim-1' });
+  let ev = (await staff('GET', `/api/admin/events/${app.store.data.activeEventId}`)).data.event;
+  assert.equal((await guest('GET', '/api/guest/event')).data.event.donation.enabled, false);
+  const orgId = ev.organizations[1].id;
+  const options = [
+    { id: 'don_giro01', type: 'girocode', label: 'Per Überweisung spenden', orgId, recipient: 'netzbegrünung e.V.', iban: 'de89 3704 0044 0532 0130 00', purpose: 'Spende Vereinsarbeit', amount: 5 },
+    { id: 'don_payp01', type: 'paypal', label: 'Mit PayPal spenden', url: 'https://www.paypal.com/donate/?hosted_button_id=ABC123' },
+    { id: 'don_sumu01', type: 'sumup', label: 'Mit Karte spenden', url: 'https://pay.sumup.com/b2c/QABCDEF' },
+    { id: 'don_bad001', type: 'girocode', label: 'Kaputt', recipient: 'X', iban: 'DE00123', active: true },
+  ];
+  let r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { donation: { enabled: true, options, monitorOptionId: 'don_giro01' } } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  ev = r.data.event;
+  assert.equal(ev.settings.donation.options[0].iban, 'DE89 3704 0044 0532 0130 00');
+  assert.ok(ev.issues.some((i) => i.path === 'settings.donation.options.#don_bad001.iban'), 'ungültige IBAN gemeldet');
+  // Ungültige Möglichkeit erscheint nicht bei Gästen
+  let pub = (await guest('GET', '/api/guest/event')).data.event;
+  assert.deepEqual(pub.donation.options.map((o) => o.id), ['don_giro01', 'don_payp01', 'don_sumu01']);
+  const giro = pub.donation.options[0];
+  assert.equal(giro.qrData, 'BCD\n002\n1\nSCT\n\nnetzbegrünung e.V.\nDE89370400440532013000\nEUR5.00\n\n\nSpende Vereinsarbeit');
+  assert.equal(giro.orgName, ev.organizations[1].name);
+  const svg = await guest('GET', `/api/qr.svg?data=${encodeURIComponent(giro.qrData)}`);
+  assert.equal(svg.status, 200);
+  // Monitor zeigt den GiroCode
+  const mon = (await guest('GET', '/api/monitor')).data.event;
+  assert.equal(mon.donation.qrData, giro.qrData);
+  // Link-Zählung
+  r = await guest('GET', '/go/spende/don_payp01');
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get('location'), options[1].url);
+  assert.equal((await guest('GET', '/go/spende/don_giro01')).status, 404);
+  const st = (await staff('GET', `/api/admin/events/${ev.id}/stats`)).data.stats;
+  assert.equal(st.donationClicks.find((x) => x.optionId === 'don_payp01').clicks, 1);
+  // Organisation entfernen ohne Umstellen wird blockiert (Spende verweist darauf)
+  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, organizations: ev.organizations.filter((o) => o.id !== orgId) });
+  assert.equal(r.status, 409);
+  // Duplizieren: neue IDs, Monitor-Verweis mitgezogen
+  r = await staff('POST', `/api/admin/events/${ev.id}/duplicate`, { name: 'Kopie' });
+  const dn = r.data.event.settings.donation;
+  assert.ok(dn.options.every((o) => !options.some((x) => x.id === o.id)));
+  assert.equal(dn.monitorOptionId, dn.options[0].id);
+  assert.notEqual(dn.options[0].orgId, orgId);
+  // Ausschalten: nichts mehr sichtbar
+  ev = (await staff('GET', `/api/admin/events/${ev.id}`)).data.event;
+  await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { donation: { enabled: false } } });
+  pub = (await guest('GET', '/api/guest/event')).data.event;
+  assert.equal(pub.donation.enabled, false);
+  assert.equal((await guest('GET', '/api/monitor')).data.event.donation, null);
+});

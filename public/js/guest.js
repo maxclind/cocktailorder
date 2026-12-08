@@ -9,6 +9,7 @@
   const PENDING_KEY = `cb.pending.${MODE}`;
   const MY_ORDERS_KEY = 'cb.myOrders';
   const CLIENT_KEY = 'cb.clientId';
+  const MEMBER_KEY = 'cb.member';
   const app = document.getElementById('app');
 
   const state = {
@@ -24,6 +25,8 @@
     online: true,
     error: '',
     countdown: 0,
+    member: MODE === 'mobile' ? loadJson(MEMBER_KEY) : null, // { code, firstName }
+    memberError: '',
   };
 
   let countdownTimer = null;
@@ -44,12 +47,51 @@
 
   const ev = () => state.event;
   const drinkById = (id) => (ev() ? ev().drinks.find((d) => d.id === id) : null);
+  const isMember = () => !!(state.member && ev() && ev().members && ev().members.enabled);
   const canOrder = () => {
     const e = ev();
     if (!e) return false;
-    if (MODE === 'mobile' && !e.mobileOrdering) return false;
-    return e.acceptingOrders && (e.status === 'open' || e.preview);
+    if (MODE === 'mobile' && !e.mobileOrdering && !isMember()) return false;
+    const accepting = e.acceptingOrders || (isMember() && e.members.allowWhenPaused && e.status !== 'closed');
+    return accepting && (e.status === 'open' || e.preview);
   };
+
+  // -------------------------------------------------------------------------
+  // Mitglieder: persönlicher Link /m?mitglied=CODE
+
+  function takeMemberCodeFromUrl() {
+    if (MODE !== 'mobile') return null;
+    const code = params.get('mitglied');
+    if (!code) return null;
+    // Code aus der Adresszeile entfernen, damit er nicht versehentlich mit geteilt wird.
+    params.delete('mitglied');
+    const q = params.toString();
+    history.replaceState(null, '', location.pathname + (q ? `?${q}` : ''));
+    return code;
+  }
+
+  async function checkMember(code, { silent = false } = {}) {
+    try {
+      const r = await api('/api/guest/member-check', { method: 'POST', body: { code, eventId: PREVIEW_EVENT || undefined } });
+      state.member = { code, firstName: r.member.firstName };
+      saveJson(MEMBER_KEY, state.member);
+      state.memberError = '';
+      if (!state.callName) state.callName = r.member.firstName || '';
+      return true;
+    } catch (err) {
+      if (err.network || err.status >= 500) return !!state.member; // später erneut prüfen
+      if (err.data && err.data.code === 'member_off') {
+        // Mitgliederbestellung bei dieser Veranstaltung aus: Code behalten, nur nicht nutzen.
+        if (!silent) CB.toast(err.message, 'info', 6000);
+        return false;
+      }
+      state.member = null;
+      saveJson(MEMBER_KEY, null);
+      state.memberError = err.message;
+      if (!silent) CB.toast(err.message, 'error', 6000);
+      return false;
+    }
+  }
 
   // -------------------------------------------------------------------------
   // Laden
@@ -71,6 +113,14 @@
       document.title = event ? `${event.name} · Drink bestellen` : 'Drink bestellen';
       render();
       if (state.screen === 'pending') resolvePending();
+      if (first && MODE === 'mobile' && event && event.members && event.members.enabled) {
+        const fromUrl = takeMemberCodeFromUrl();
+        const code = fromUrl || (state.member && state.member.code);
+        if (code && await checkMember(code, { silent: !fromUrl })) {
+          if (fromUrl) CB.toast(`Willkommen${state.member.firstName ? `, ${state.member.firstName}` : ''}! Du bestellst als Mitglied.`, 'success', 5000);
+          render();
+        }
+      } else if (first) takeMemberCodeFromUrl();
     } catch (err) {
       state.online = false;
       if (state.screen === 'loading') {
@@ -103,6 +153,7 @@
       <header class="guest-top">
         <h1>${e ? e.name : 'Drinks'}</h1>
         <span class="spacer"></span>
+        ${isMember() ? html`<span class="member-badge" title="Bevorzugte Bestellung">★ ${e.members.label}${state.member.firstName ? html` · ${state.member.firstName}` : ''}</span>` : ''}
         ${!state.online ? html`<span class="conn conn-bad">Keine Verbindung</span>` : ''}
         ${state.screen === 'menu' && MODE === 'kiosk' && e && e.intro.type !== 'none' ? html`<button class="btn btn-sm btn-ghost" data-act="intro">Zurück zum Start</button>` : ''}
       </header>`;
@@ -140,10 +191,17 @@
     const drinks = e.drinks.filter((d) => state.category === 'all' || (state.category === 'af' ? d.alcoholFree : d.categoryId === state.category));
     const hasAf = e.drinks.some((d) => d.alcoholFree);
     let notice = '';
-    if (!e.acceptingOrders) notice = html`<p class="banner banner-warn">${e.texts.pauseMessage}</p>`;
-    else if (MODE === 'mobile' && !e.mobileOrdering) notice = html`<p class="banner banner-warn">Die Handybestellung ist gerade nicht aktiv. Bitte bestell am iPad am Stand.</p>`;
+    if (!canOrder() && !e.acceptingOrders) notice = html`<p class="banner banner-warn">${e.texts.pauseMessage}</p>`;
+    else if (!canOrder() && MODE === 'mobile' && !e.mobileOrdering) notice = html`<p class="banner banner-warn">Die Handybestellung ist gerade nicht aktiv. Bitte bestell am iPad am Stand.</p>`;
+    const memberInfo = isMember()
+      ? html`<div class="banner member-banner"><strong>★ Hallo${state.member.firstName ? html` ${state.member.firstName}` : ''}!</strong> ${e.members.welcomeText}
+          <button class="btn btn-sm btn-ghost" data-act="member-logout">Nicht ich?</button></div>`
+      : MODE === 'mobile' && e.members && e.members.enabled
+        ? html`<p class="member-entry"><button class="btn btn-sm btn-ghost" data-act="member-enter">★ Mitglied${e.members.orgName ? html` bei ${e.members.orgName}` : ''}? Code eingeben</button></p>`
+        : '';
     return html`${topBar()}<main class="guest-main">
       ${notice}
+      ${memberInfo}
       <nav class="cats" aria-label="Kategorien">
         <button aria-pressed="${state.category === 'all'}" data-cat="all">Alle</button>
         ${cats.map((c) => html`<button aria-pressed="${state.category === c.id}" data-cat="${c.id}">${c.name}</button>`)}
@@ -164,8 +222,28 @@
     </main>${renderModal()}`;
   }
 
+  function renderMemberModal() {
+    const e = ev();
+    return html`<div class="sheet-backdrop" data-act="close-modal"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+      <h2 id="dlgTitle">★ Als ${e.members.label} bestellen</h2>
+      <p>Gib deinen persönlichen Mitgliedscode ein. Du findest ihn in der Einladung${e.members.orgName ? html` von ${e.members.orgName}` : ''}. Am einfachsten öffnest du direkt deinen persönlichen Link oder scannst den QR-Code daraus.</p>
+      <form id="memberForm" class="stack" autocomplete="off">
+        <div class="field">
+          <label for="memberCode">Mitgliedscode</label>
+          <input id="memberCode" name="memberCode" maxlength="20" placeholder="z. B. ABCD-2345" autocapitalize="characters" spellcheck="false" enterkeyhint="go" required>
+        </div>
+        ${state.memberError ? html`<p class="banner banner-danger">${state.memberError}</p>` : ''}
+        <div class="sheet-actions">
+          <button type="button" class="btn btn-lg" data-act="close-modal">Abbrechen</button>
+          <button type="submit" class="btn btn-primary btn-lg">Code prüfen</button>
+        </div>
+      </form>
+    </div></div>`;
+  }
+
   function renderModal() {
     if (!state.modal) return '';
+    if (state.modal.type === 'member') return renderMemberModal();
     const d = drinkById(state.modal.drinkId);
     if (!d) return '';
     const orderBlocked = !canOrder() || d.soldOut;
@@ -191,6 +269,7 @@
       <h2 id="dlgTitle">Deine Bestellung</h2>
       <p style="font-size:1.6rem;font-weight:800;margin:.25rem 0">${d.name}</p>
       ${sponsorBlock(d, { big: true })}
+      ${isMember() ? html`<p class="member-note">★ Mitgliederbestellung: Wir bereiten sie bevorzugt zu.</p>` : ''}
       <form id="orderForm" class="stack" style="margin-top:1.25rem" autocomplete="off">
         <div class="field">
           <label for="callName">Wie dürfen wir dich bei der Abholung rufen?</label>
@@ -246,7 +325,9 @@
       </div>
       ${MODE === 'mobile' ? html`<p class="status-line ${o.status === 'ready' ? 'status-ready' : ''}">${statusText}</p>` : ''}
       <p class="muted" style="font-size:1.1rem">${e.texts.pickupHint}</p>
+      ${o.member ? html`<p class="member-note">★ Mitgliederbestellung: Du bist an der Bar vorgezogen. Danke, dass du dabei bist!</p>` : ''}
       ${o.test ? html`<p class="pill pill-warn">Testbestellung</p>` : ''}
+      ${o.status !== 'cancelled' ? renderDonation() : ''}
       ${offers.length ? html`<h3 style="margin-top:2rem">Magst du noch mehr erfahren? Ganz freiwillig:</h3>
         <div class="offers">${offers.map((of) => {
           const org = e.organizations.find((x) => x.id === of.orgId);
@@ -261,6 +342,41 @@
       </div>
       ${MODE === 'kiosk' ? html`<p class="countdown">Diese Ansicht schließt sich in <span id="cd">${state.countdown}</span> Sekunden.</p>` : ''}
     </div></main>`;
+  }
+
+  // Freiwillige Spende (nur Anzeige; bezahlt wird beim jeweiligen Anbieter)
+  const DONATION_ICON = { girocode: '🏦', paypal: '💙', sumup: '💳' };
+  function renderDonation() {
+    const dn = ev().donation;
+    if (!dn || !dn.enabled || !dn.options.length) return '';
+    const euro = (n) => n.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+    const card = (o) => {
+      if (MODE === 'kiosk') {
+        return html`<div class="card offer donation-opt"><img class="qr" src="${qrUrl(o.qrData)}" alt="QR-Code: ${o.label}"><div>
+          <strong>${DONATION_ICON[o.type]} ${o.label}</strong>
+          <p class="small muted" style="margin:.3rem 0 0">${o.type === 'girocode' ? 'Mit der Banking-App scannen (Foto-/QR-Überweisung).' : 'Mit der Handykamera scannen.'}</p>
+          ${o.orgName ? html`<p class="small muted" style="margin:.3rem 0 0">${o.orgName}</p>` : ''}</div></div>`;
+      }
+      if (o.type === 'girocode') {
+        return html`<details class="card donation-opt"><summary><strong>${DONATION_ICON.girocode} ${o.label}</strong>${o.orgName ? html` <span class="small muted">· ${o.orgName}</span>` : ''}</summary>
+          <dl class="bank">
+            <dt>Empfänger</dt><dd>${o.recipient}</dd>
+            <dt>IBAN</dt><dd><code>${o.iban}</code> <button class="btn btn-sm btn-ghost" data-copy="${o.iban.replace(/\s/g, '')}">Kopieren</button></dd>
+            ${o.bic ? html`<dt>BIC</dt><dd><code>${o.bic}</code></dd>` : ''}
+            ${o.purpose ? html`<dt>Verwendungszweck</dt><dd>${o.purpose} <button class="btn btn-sm btn-ghost" data-copy="${o.purpose}">Kopieren</button></dd>` : ''}
+            ${o.amount ? html`<dt>Vorschlag</dt><dd>${euro(o.amount)} (frei änderbar)</dd>` : ''}
+          </dl>
+          <img class="qr" src="${qrUrl(o.qrData)}" alt="GiroCode für die Überweisung">
+          <p class="small muted">Viele Banking-Apps können diesen GiroCode auch aus einem Screenshot übernehmen.</p>
+        </details>`;
+      }
+      return html`<a class="card offer donation-opt" href="/go/spende/${o.id}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit"><div><strong>${DONATION_ICON[o.type]} ${o.label} →</strong>${o.orgName ? html`<p class="small muted" style="margin:.3rem 0 0">${o.orgName}</p>` : ''}</div></a>`;
+    };
+    return html`<section class="donation">
+      <h3>${dn.headline}</h3>
+      ${dn.text ? html`<p class="muted">${dn.text}</p>` : ''}
+      <div class="offers">${dn.options.map(card)}</div>
+    </section>`;
   }
 
   function renderClosed() {
@@ -316,6 +432,7 @@
       itemId: d.id,
       itemName: d.name,
       callName: state.callName.trim(),
+      memberCode: isMember() ? state.member.code : undefined,
       startedAt: Date.now(),
     };
     state.pending = attempt;
@@ -329,7 +446,7 @@
       const { order } = await api('/api/guest/orders', {
         method: 'POST',
         timeout: 10000,
-        body: { eventId: attempt.eventId, itemId: attempt.itemId, callName: attempt.callName, idempotencyKey: attempt.key, channel: MODE, clientId: MODE === 'mobile' ? clientId() : undefined },
+        body: { eventId: attempt.eventId, itemId: attempt.itemId, callName: attempt.callName, memberCode: attempt.memberCode, idempotencyKey: attempt.key, channel: MODE, clientId: MODE === 'mobile' ? clientId() : undefined },
       });
       onOrderConfirmed(order);
     } catch (err) {
@@ -345,6 +462,10 @@
       }
       // Eindeutige Ablehnung durch den Server: nichts wurde angelegt.
       clearPending();
+      if (err.data && err.data.code === 'member_invalid') {
+        state.member = null;
+        saveJson(MEMBER_KEY, null);
+      }
       if (err.data && err.data.code === 'limit' && err.data.order) {
         onOrderConfirmed(err.data.order);
         CB.toast(err.message, 'info', 6000);
@@ -446,7 +567,7 @@
     clearInterval(countdownTimer);
     state.order = null;
     state.modal = null;
-    state.callName = '';
+    state.callName = MODE === 'mobile' && isMember() ? state.member.firstName || '' : '';
     state.error = '';
     state.category = 'all';
     state.submitting = false;
@@ -470,7 +591,7 @@
   // Eingaben
 
   app.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-act],[data-drink],[data-cat]');
+    const t = e.target.closest('[data-act],[data-drink],[data-cat],[data-copy]');
     if (!t) return;
     if (t.dataset.cat) { state.category = t.dataset.cat; render(); return; }
     if (t.dataset.drink) { state.modal = { type: 'detail', drinkId: t.dataset.drink }; state.error = ''; render(); return; }
@@ -481,6 +602,9 @@
       state.modal = null; state.error = ''; render(); return;
     }
     if (act === 'menu') { state.screen = 'menu'; render(); bumpIdle(); return; }
+    if (t.dataset.copy) { navigator.clipboard.writeText(t.dataset.copy).then(() => CB.toast('Kopiert.', 'success', 2000), () => CB.toast('Kopieren nicht möglich. Bitte markieren und kopieren.', 'error')); return; }
+    if (act === 'member-enter') { state.modal = { type: 'member' }; state.memberError = ''; render(); setTimeout(() => { const i = document.getElementById('memberCode'); if (i) i.focus(); }, 50); return; }
+    if (act === 'member-logout') { state.member = null; saveJson(MEMBER_KEY, null); state.callName = ''; render(); return; }
     if (act === 'intro') { resetKiosk(); return; }
     if (act === 'play') { const v = document.getElementById('introVideo'); if (v) { v.play().catch(() => {}); t.parentElement.classList.add('hidden'); } return; }
     if (act === 'choose') { state.modal = { type: 'summary', drinkId: state.modal.drinkId }; render(); setTimeout(() => { const i = document.getElementById('callName'); if (i && MODE === 'kiosk') i.focus(); }, 50); return; }
@@ -502,6 +626,15 @@
 
   app.addEventListener('submit', (e) => {
     if (e.target.id === 'orderForm') { e.preventDefault(); submitOrder(); }
+    if (e.target.id === 'memberForm') {
+      e.preventDefault();
+      const code = document.getElementById('memberCode').value;
+      checkMember(code, { silent: true }).then((ok) => {
+        if (ok) { state.modal = null; CB.toast(`Willkommen${state.member.firstName ? `, ${state.member.firstName}` : ''}! Du bestellst als Mitglied.`, 'success', 5000); }
+        else if (!state.memberError) state.memberError = 'Die Mitgliederbestellung ist gerade nicht aktiv.';
+        render();
+      });
+    }
   });
 
   ['pointerdown', 'keydown', 'scroll'].forEach((t) => window.addEventListener(t, bumpIdle, { passive: true }));

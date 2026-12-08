@@ -295,3 +295,46 @@ table.t th { background: #f6f7f4; font-size: .85rem; }
 .staff-corner.pressing { background: radial-gradient(circle at 0 0, rgba(242,183,5,.55), transparent 70%); }
 .staff-overlay { position: fixed; inset: 0; z-index: 2100; background: rgba(0,0,0,.5); display: grid; place-items: center; }
 .staff-panel { position: static; min-width: 300px; font-size: 1rem; }
+
+/* Mitglieder */
+.member-badge { white-space: nowrap; flex-shrink: 0; display: inline-flex; align-items: center; gap: .3rem; padding: .25rem .7rem; border-radius: 999px; background: #f5c518; color: #1d1d1d; font-weight: 700; font-size: .95rem; }
+.member-banner { background: #fff8db; border: 1px solid #f5c518; color: #3d3000; display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.member-banner .btn { margin-left: auto; }
+.member-entry { margin: 0 0 .75rem; text-align: right; }
+.member-note { display: inline-block; background: #fff8db; border: 1px solid #f5c518; color: #3d3000; padding: .5rem .9rem; border-radius: 10px; font-weight: 600; }
+.order.is-member { border-left: 6px solid #f5c518; box-shadow: 0 0 0 2px #f5c51855; }
+.order .member-tag { margin-left: .5rem; }
+.member-tag { display: inline-block; background: #f5c518; color: #1d1d1d; font-weight: 800; border-radius: 6px; padding: .05rem .45rem; font-size: .85rem; }
+
+.members-table input[type=text] { padding: .4rem .55rem; border: 1px solid #cfd6cf; border-radius: 8px; }
+.members-table td { vertical-align: top; }
+.members-table code { white-space: nowrap; }
+@media (max-width: 480px) { .member-badge { font-size: .8rem; padding: .2rem .55rem; } }
+@media print {
+  body:has(.member-card) * { visibility: hidden; }
+  .member-card, .member-card * { visibility: visible; }
+  .member-card { position: fixed; inset: 0; box-shadow: none; }
+  .member-card .sheet-actions { display: none !important; }
+}
+
+/* Freiwillige Spende */
+.donation { margin-top: 2rem; padding: 1.25rem; border: 2px dashed #9cc7a8; border-radius: 16px; background: #f4faf5; }
+.donation h3 { margin: 0 0 .25rem; }
+.donation .offers { margin-top: .75rem; }
+.donation-opt summary { cursor: pointer; list-style-position: inside; }
+.donation-opt .bank { display: grid; grid-template-columns: max-content 1fr; gap: .3rem .8rem; text-align: left; margin: .75rem 0; }
+.donation-opt .bank dt { font-weight: 600; color: #555; }
+.donation-opt .bank dd { margin: 0; word-break: break-word; }
+.donation-opt img.qr { width: 180px; height: 180px; }
+.mon-donation { display: flex; align-items: center; gap: 1.2vw; background: #fff; color: #111; border-radius: 1.2vh; padding: .8vh 1vw; }
+.mon-donation-text { font-size: 2.2vh; max-width: 24vw; }
+.mon-donation-qr { height: 17vh !important; width: 17vh; max-width: none !important; }
+
+.donation .offers { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.donation .offer.donation-opt { flex-direction: column; text-align: center; align-items: center; }
+.donation .offer.donation-opt img.qr { width: 170px; height: 170px; }
+@media (max-width: 520px) {
+  .donation { padding: 1rem .75rem; }
+  .donation-opt .bank { grid-template-columns: 1fr; gap: .1rem; }
+  .donation-opt .bank dd { margin-bottom: .5rem; }
+}
