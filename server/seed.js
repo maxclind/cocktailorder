@@ -63,7 +63,7 @@ function buildDemoEvent() {
     },
   ];
   ev.offers = [
-    { ...D.emptyOffer(), orgId: netzbegruenung.id, label: 'Mitglied bei netzbegrünung e.V. werden', description: 'Scanne den Code und werde Teil des Vereins.', url: 'https://netzbegruenung.de/', active: true },
+    { ...D.emptyOffer(), orgId: netzbegruenung.id, label: 'Mitglied bei netzbegrünung e.V. werden', description: 'Scanne den Code und werde Teil des Vereins.', url: 'https://netzbegruenung.de/verein/mitgliedsantrag/', active: true },
     { ...D.emptyOffer(), orgId: verdigado.id, label: 'Produktinfos von verdigado eG erhalten', description: 'Melde dich für Neuigkeiten zu unseren Produkten an.', url: 'https://verdigado.com/', active: true },
   ];
   ev.rev = 1;
