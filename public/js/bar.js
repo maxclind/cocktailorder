@@ -75,7 +75,6 @@
   }
 
   function orderCard(o) {
-    const line = o.lines[0];
     const mins = minutesSince(o.createdAt);
     const late = (o.status === 'new' || o.status === 'in_progress') && mins >= 10;
     const busy = state.busy.has(o.id);
@@ -94,16 +93,23 @@
     } else if (o.status === 'cancelled') {
       actions = html`<div class="row small"><button class="btn btn-sm" data-do="new" data-id="${o.id}" ${dis}>Storno zurücknehmen</button></div>`;
     }
-    const recipe = line.recipe || {};
     const showRecipe = ['new', 'in_progress'].includes(o.status);
+    const lineBlock = (l, i) => {
+      const recipe = l.recipe || {};
+      return html`<div class="order-line ${o.lines.length > 1 ? 'multi' : ''}">
+      ${o.lines.length > 1 ? html`<div class="line-no">Drink ${i + 1} von ${o.lines.length}</div>` : ''}
+      <div class="drinkname">${l.name} ${l.alcoholFree ? html`<span class="pill badge-af">alkoholfrei</span>` : ''}</div>
+      <div class="handover"><div class="say">Bei der Übergabe sagen · so sah es der Gast</div><div class="text">${l.sponsorText}</div></div>
+      ${showRecipe && (recipe.amounts || recipe.steps || recipe.garnish || recipe.glass) ? html`<details ${o.status === 'in_progress' ? 'open' : ''}><summary>Rezept</summary><div class="recipe">${recipe.glass ? html`<div><strong>Glas:</strong> ${recipe.glass}</div>` : ''}${recipe.amounts ? html`<div><strong>Mengen:</strong> ${recipe.amounts}</div>` : ''}${recipe.steps ? html`<div><strong>Zubereitung:</strong> ${recipe.steps}</div>` : ''}${recipe.garnish ? html`<div><strong>Garnitur:</strong> ${recipe.garnish}</div>` : ''}</div></details>` : ''}
+      ${showRecipe ? html`<div class="small muted">Zutaten: ${l.ingredients.join(', ')}</div>` : ''}
+      </div>`;
+    };
     const memberLabel = (state.event && state.event.members && state.event.members.label) || 'Mitglied';
     return html`<article class="order st-${o.status} ${late ? 'late' : ''} ${o.member ? 'is-member' : ''}">
       <div class="row"><span class="num">${o.number}</span>${o.member ? html`<span class="member-tag" title="Bevorzugt zubereiten">★ ${memberLabel}</span>` : ''}<span class="spacer"></span><span class="pill ${o.status === 'ready' ? '' : 'pill-muted'}">${statusLabel(o.status)}</span></div>
       ${o.callName ? html`<div class="callname">Rufname: <strong>${o.callName}</strong></div>` : html`<div class="callname muted">ohne Rufnamen · Nummer aufrufen</div>`}
-      <div class="drinkname">${line.name} ${line.alcoholFree ? html`<span class="pill badge-af">alkoholfrei</span>` : ''}</div>
-      <div class="handover"><div class="say">Bei der Übergabe sagen · so sah es der Gast</div><div class="text">${line.sponsorText}</div></div>
-      ${showRecipe && (recipe.amounts || recipe.steps || recipe.garnish || recipe.glass) ? html`<details ${o.status === 'in_progress' ? 'open' : ''}><summary>Rezept</summary><div class="recipe">${recipe.glass ? html`<div><strong>Glas:</strong> ${recipe.glass}</div>` : ''}${recipe.amounts ? html`<div><strong>Mengen:</strong> ${recipe.amounts}</div>` : ''}${recipe.steps ? html`<div><strong>Zubereitung:</strong> ${recipe.steps}</div>` : ''}${recipe.garnish ? html`<div><strong>Garnitur:</strong> ${recipe.garnish}</div>` : ''}</div></details>` : ''}
-      ${showRecipe ? html`<div class="small muted">Zutaten: ${line.ingredients.join(', ')}</div>` : ''}
+      ${o.lines.length > 1 ? html`<div class="pill pill-warn" style="margin:.3rem 0">${o.lines.length} Drinks</div>` : ''}
+      ${o.lines.map(lineBlock)}
       <div class="meta">${channelLabel(o.channel)} · bestellt ${fmtTime(o.createdAt)} (vor ${mins} min)${o.claimedBy ? html` · übernommen von ${o.claimedBy}` : ''}${o.test ? ' · TEST' : ''}${o.cancelReason ? html` · ${o.cancelReason}` : ''}</div>
       ${actions}
       ${['new', 'in_progress', 'ready'].includes(o.status) && state.confirmCancel !== o.id ? html`<div class="row small"><span class="spacer"></span><button class="btn btn-sm btn-ghost" data-do="cancel-ask" data-id="${o.id}">Stornieren</button></div>` : ''}

@@ -45,6 +45,8 @@
     memberFilter: '',
     memberBase: localStorage.getItem('cb.admin.memberBase') || '',
     memberQr: null,
+    memberEventId: null,
+    memberImport: null, // { csv, fileName, preview }
   };
 
   const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -520,7 +522,7 @@
       <p class="small muted">Gestaltung und Rufnamen des Abholmonitors: Bereich „Abholmonitor gestalten“.</p>`;
   }
 
-  const MEMBER_DEFAULTS = { enabled: false, numberPrefix: 'M', label: 'Mitglied', orgId: null, welcomeText: 'Schön, dass du da bist! Als Mitglied bestellst du bequem am Handy und wirst an der Bar bevorzugt.', allowWhenPaused: false };
+  const MEMBER_DEFAULTS = { enabled: false, numberPrefix: 'M', label: 'Mitglied', orgId: null, welcomeText: 'Schön, dass du da bist! Als Mitglied bestellst du bequem am Handy und wirst an der Bar bevorzugt.', allowWhenPaused: false, confirmedOnly: false, drinksPerOrder: 1, maxDrinksPerEvent: null };
 
   function viewMemberSettings() {
     const d = state.draft;
@@ -534,7 +536,10 @@
         ${f('Nummernpräfix', text('settings.members.numberPrefix', 'maxlength="2" style="width:5rem"'), `Normale Bestellungen: ${d.settings.orderPrefix || 'A'}-…`)}
         ${f('Mitglieder von', select('settings.members.orgId', orgOptions(), { empty: '– keine Angabe –' }), 'Nur für die Anzeige („Mitglied bei …?“).')}
         ${f('Begrüßung für Mitglieder', area('settings.members.welcomeText', 'rows="2" maxlength="300"'), '', true)}
+        ${f('Drinks pro Mitgliederbestellung', num('settings.members.drinksPerOrder', 'min="1" max="4"'), '2 = das Mitglied kann einen Gast zum Gespräch auf einen Drink einladen.')}
+        ${f('Drinks pro Mitglied für die ganze Veranstaltung', num('settings.members.maxDrinksPerEvent', 'min="1" placeholder="unbegrenzt"'), 'Leer = unbegrenzt. Stornierte Bestellungen zählen nicht.')}
         <div class="f wide">${check('settings.members.allowWhenPaused', 'Mitglieder dürfen auch während einer Annahmepause bestellen')}</div>
+        <div class="f wide">${check('settings.members.confirmedOnly', 'Nur Mitglieder mit Zusage zu dieser Veranstaltung dürfen als Mitglied bestellen')}<small>Zusagen trägst du unter „★ Mitglieder“ ein oder importierst sie als CSV.</small></div>
       </div>` : ''}
     </section>`;
   }
@@ -543,7 +548,8 @@
   // Mitglieder (veranstaltungsübergreifend)
 
   async function loadMembers() {
-    const data = await api('/api/admin/members');
+    if (!state.memberEventId) state.memberEventId = state.selectedId || state.activeEventId || null;
+    const data = await api(`/api/admin/members${state.memberEventId ? `?eventId=${encodeURIComponent(state.memberEventId)}` : ''}`);
     state.members = data.members;
     if (!state.network) { try { await loadNetwork(); } catch { /* egal */ } }
   }
@@ -564,6 +570,63 @@
   function memberLink(code) {
     const base = state.memberBase || (memberBaseOptions()[0] || {}).value || `${location.origin}/m`;
     return `${base}${base.includes('?') ? '&' : '?'}mitglied=${encodeURIComponent(code)}`;
+  }
+
+  function memberCsvUrl(onlyConfirmed) {
+    const q = new URLSearchParams({ base: state.memberBase || '' });
+    if (state.memberEventId) q.set('eventId', state.memberEventId);
+    if (onlyConfirmed) q.set('only', 'confirmed');
+    return `/api/admin/members.csv?${q}`;
+  }
+
+  function viewMemberImport() {
+    const imp = state.memberImport;
+    const p = imp.preview;
+    if (!p) return html`<p class="muted">Prüfe ${imp.fileName} …</p>`;
+    return html`<div class="banner banner-info stack" id="memberImportBox">
+      <strong>Import „${imp.fileName}“: Vorschau</strong>
+      <div>${p.created} neu · ${p.updated} geändert · ${p.unchanged} unverändert${p.rsvpSet ? ` · ${p.rsvpSet} Zusagen gesetzt` : ''}</div>
+      ${p.problems.length ? html`<ul style="margin:0;padding-left:1.2rem;font-weight:400">${p.problems.slice(0, 20).map((x) => html`<li>Zeile ${x.line}: ${x.message}</li>`)}${p.problems.length > 20 ? html`<li>… und ${p.problems.length - 20} weitere</li>` : ''}</ul>` : ''}
+      <div class="row"><button class="btn btn-primary btn-sm" data-act="member-import-apply" ${p.created + p.updated === 0 ? 'disabled' : ''}>Übernehmen</button><button class="btn btn-sm" data-act="member-import-cancel">Abbrechen</button></div>
+      <p class="small" style="margin:0;font-weight:400">Abgleich zuerst über den Code, dann über die Mitgliedsnummer, sonst wird ein neues Mitglied angelegt. Spalten: Name (oder Vorname + Nachname), Mitgliedsnummer, Notiz, Code, Aktiv, Zusage (ja/nein/eingeladen). Die Zusage gilt für die oben gewählte Veranstaltung.</p>
+    </div>`;
+  }
+
+  function viewMemberMailHelp() {
+    const evName = ((state.events || []).find((e) => e.id === state.memberEventId) || {}).name || 'unserer Veranstaltung';
+    const invite = `Betreff: Einladung: Drinks am Stand bei ${evName}
+
+Hallo {Vorname},
+
+wir sind bei ${evName} mit einem Stand dabei und laden dich herzlich ein! Als Mitglied bekommst du dort einen besonderen Service: Du bestellst deinen Drink bequem am Handy und musst dich nicht anstellen.
+
+Kommst du vorbei? Sag uns bitte bis [Datum] Bescheid: [Link zu eurem Zusage-Formular]
+
+Viele Grüße`;
+    const link = `Betreff: Dein persönlicher Bestelllink für ${evName}
+
+Hallo {Vorname},
+
+schön, dass du dabei bist! Mit deinem persönlichen Link bestellst du am Stand deinen Drink am Handy und wir bereiten ihn bevorzugt zu:
+
+{Persönlicher Link}
+
+Falls der Link nicht direkt öffnet: Am Stand die Bestellseite aufrufen, „Mitglied? Code eingeben“ antippen und deinen Code {Code} eingeben.
+
+Bitte beachte: Der Link ist persönlich und nicht übertragbar. Gib ihn bitte nicht weiter. Bei Missbrauch können wir ihn sperren. Wenn du jemanden zum Gespräch mitbringst, kannst du für deinen Gast einen Drink mitbestellen.
+
+Bis bald am Stand!`;
+    return html`<section class="card stack"><h3 style="margin:0">Einladung und Link-Mail</h3>
+      <ol class="small" style="margin:0;padding-left:1.2rem">
+        <li>Mitglieder importieren (CSV aus eurer Mitgliederverwaltung, mit Mitgliedsnummer).</li>
+        <li>Einladung mit eurem Mail-Tool verschicken, Zusagen dort sammeln.</li>
+        <li>Zusagen als CSV mit Spalte „Zusage“ importieren (oder hier in der Liste setzen).</li>
+        <li>„Nur Zusagen mit Links“ exportieren und als Serienmail mit der Vorlage unten verschicken. Platzhalter = Spaltennamen der CSV.</li>
+      </ol>
+      <p class="small muted" style="margin:0">Für Links, die per E-Mail rausgehen, oben die öffentliche HTTPS-Adresse wählen. Die App speichert keine E-Mail-Adressen; der Abgleich mit eurem Mail-Tool läuft über die Mitgliedsnummer.</p>
+      <details><summary>Vorlage Einladung</summary><textarea readonly rows="11" style="width:100%">${invite}</textarea><button class="btn btn-sm" data-copy="${invite}">Kopieren</button></details>
+      <details><summary>Vorlage Link-Mail (mit Hinweis „nicht übertragbar“)</summary><textarea readonly rows="14" style="width:100%">${link}</textarea><button class="btn btn-sm" data-copy="${link}">Kopieren</button></details>
+    </section>`;
   }
 
   function viewMembers() {
@@ -588,13 +651,22 @@
         <label class="f wide"><span>Adresse für die persönlichen Links</span>
           <select id="memberBase">${bases.map((o) => html`<option value="${o.value}" ${o.value === state.memberBase ? 'selected' : ''}>${o.label}</option>`)}${bases.length ? '' : html`<option value="">${location.origin}/m</option>`}</select>
           <small>Für Einladungen per E-Mail die öffentliche HTTPS-Adresse wählen (Gästezugang, Variante B). Die WLAN-Adresse funktioniert nur am Stand.</small></label>
-        <div class="row"><a class="btn btn-sm" href="/api/admin/members.csv?base=${encodeURIComponent(state.memberBase || '')}">Liste mit Links als CSV (für Serienmail)</a></div>
-        ${shown.length ? html`<table class="t members-table"><thead><tr><th>Name</th><th>Code</th><th>Status</th><th>Bestellungen</th><th></th></tr></thead><tbody>
+        <label class="f wide"><span>Zusagen gelten für die Veranstaltung</span>
+          <select id="memberEvent">${(state.events || []).map((e) => html`<option value="${e.id}" ${e.id === state.memberEventId ? 'selected' : ''}>${e.name}</option>`)}</select></label>
+        <div class="row" style="flex-wrap:wrap">
+          <a class="btn btn-sm" href="${memberCsvUrl(false)}">Alle Mitglieder als CSV</a>
+          <a class="btn btn-sm btn-primary" href="${memberCsvUrl(true)}">Nur Zusagen mit Links (für die Link-Mail)</a>
+          <label class="btn btn-sm">CSV importieren …<input type="file" accept=".csv,text/csv,text/plain" id="memberImportFile" class="hidden"></label>
+          <span class="small muted">${list.filter((m) => m.eventRsvp === 'confirmed').length} Zusagen</span>
+        </div>
+        ${state.memberImport ? viewMemberImport() : ''}
+        ${shown.length ? html`<table class="t members-table"><thead><tr><th>Name</th><th>Code</th><th>Zusage</th><th>Status</th><th>Drinks</th><th></th></tr></thead><tbody>
           ${shown.map((m) => html`<tr class="${m.active ? '' : 'muted'}">
-            <td><input type="text" value="${m.name}" data-membername="${m.id}" maxlength="80" style="min-width:10rem"><div class="small muted">seit ${fmtDate(m.createdAt)}</div></td>
+            <td><input type="text" value="${m.name}" data-membername="${m.id}" maxlength="80" style="min-width:10rem"><div class="small muted">${m.externalId ? `Nr. ${m.externalId} · ` : ''}seit ${fmtDate(m.createdAt)}</div></td>
             <td><code>${m.code}</code></td>
+            <td><select data-memberrsvp="${m.id}" class="${m.eventRsvp ? `rsvp-${m.eventRsvp}` : ''}">${[['', '–'], ['invited', 'eingeladen'], ['confirmed', 'zugesagt'], ['declined', 'abgesagt']].map(([v, l]) => html`<option value="${v}" ${m.eventRsvp === v ? 'selected' : ''}>${l}</option>`)}</select></td>
             <td>${m.active ? html`<span class="pill">aktiv</span>` : html`<span class="pill pill-danger">gesperrt</span>`}</td>
-            <td>${m.orderCount}${m.lastOrderAt ? html`<div class="small muted">zuletzt ${fmtDate(m.lastOrderAt)}</div>` : ''}</td>
+            <td>${m.drinkCount}${m.lastOrderAt ? html`<div class="small muted">zuletzt ${fmtDate(m.lastOrderAt)}</div>` : ''}</td>
             <td class="row" style="flex-wrap:wrap;gap:.3rem">
               <button class="btn btn-sm" data-memberqr="${m.id}">Link & QR</button>
               <button class="btn btn-sm" data-memberactive="${m.id}" data-value="${m.active ? '0' : '1'}">${m.active ? 'Sperren' : 'Entsperren'}</button>
@@ -603,6 +675,7 @@
             </td></tr>`)}
         </tbody></table>` : html`<p class="empty">${list.length ? 'Keine Treffer.' : 'Noch keine Mitglieder angelegt.'}</p>`}
       </section>
+      ${viewMemberMailHelp()}
       ${state.memberQr ? (() => {
         const m = list.find((x) => x.id === state.memberQr);
         if (!m) return '';
@@ -806,6 +879,24 @@
   });
   main.addEventListener('change', async (e) => {
     const el = e.target;
+    if (el.id === 'memberEvent') { state.memberEventId = el.value; await loadMembers(); render(); return; }
+    if (el.dataset.memberrsvp) {
+      try { await api(`/api/admin/members/${el.dataset.memberrsvp}/rsvp`, { method: 'POST', body: { eventId: state.memberEventId, rsvp: el.value } }); await loadMembers(); } catch (err) { CB.toast(err.message, 'error'); }
+      render();
+      return;
+    }
+    if (el.id === 'memberImportFile') {
+      const file = el.files[0];
+      if (!file) return;
+      const csv = await file.text();
+      state.memberImport = { csv, fileName: file.name, preview: null };
+      render();
+      try {
+        state.memberImport.preview = await api('/api/admin/members/import', { method: 'POST', body: { csv, eventId: state.memberEventId, dryRun: true } });
+      } catch (err) { state.memberImport = null; CB.toast(err.message, 'error', 7000); }
+      render();
+      return;
+    }
     if (el.id === 'memberBase') { state.memberBase = el.value; localStorage.setItem('cb.admin.memberBase', el.value); render(); return; }
     if (el.dataset.membername) {
       try { await api(`/api/admin/members/${el.dataset.membername}`, { method: 'PATCH', body: { name: el.value } }); await loadMembers(); CB.toast('Name gespeichert.', 'ok'); } catch (err) { CB.toast(err.message, 'error'); }
@@ -905,6 +996,13 @@
     try {
       if (ds.sectionGo) { if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return; } state.section = ds.sectionGo; if (ds.sectionGo === 'members') await loadMembers(); render(); window.scrollTo(0, 0); return; }
       if (ds.memberqr) { state.memberQr = ds.memberqr; render(); return; }
+      if (ds.act === 'member-import-cancel') { state.memberImport = null; render(); return; }
+      if (ds.act === 'member-import-apply') {
+        const r = await api('/api/admin/members/import', { method: 'POST', body: { csv: state.memberImport.csv, eventId: state.memberEventId } });
+        state.memberImport = null; await loadMembers(); render();
+        CB.toast(`Import: ${r.created} neu, ${r.updated} geändert${r.rsvpSet ? `, ${r.rsvpSet} Zusagen` : ''}.`, 'ok', 6000);
+        return;
+      }
       if (ds.act === 'member-qr-close') { state.memberQr = null; render(); return; }
       if (ds.act === 'member-print') { window.print(); return; }
       if (ds.copy) { try { await navigator.clipboard.writeText(ds.copy); CB.toast('Link kopiert.', 'ok'); } catch { CB.toast('Kopieren nicht möglich. Bitte den Link markieren und kopieren.', 'error'); } return; }

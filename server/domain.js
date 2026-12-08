@@ -48,7 +48,40 @@ const DEFAULT_MEMBERS = {
   orgId: null, // Organisation, deren Mitglieder gemeint sind (nur Anzeige)
   welcomeText: 'Schön, dass du da bist! Als Mitglied bestellst du bequem am Handy und wirst an der Bar bevorzugt.',
   allowWhenPaused: false,
+  confirmedOnly: false, // nur Mitglieder mit Zusage zu dieser Veranstaltung
+  drinksPerOrder: 1, // z. B. 2: ein Drink für einen Gast am Stand
+  maxDrinksPerEvent: null, // Kontingent pro Mitglied und Veranstaltung, null = unbegrenzt
 };
+
+function memberMayOrder(event, member) {
+  if (!member || !member.id) return true; // an der Theke ohne Code markiert
+  if (!memberSettings(event).confirmedOnly) return true;
+  return !!(member.rsvp && member.rsvp[event.id] === 'confirmed');
+}
+
+// Einfacher CSV-Leser (RFC 4180, Trennzeichen ; oder , automatisch, BOM wird ignoriert).
+function parseCsv(text) {
+  const src = String(text || '').replace(/^\ufeff/, '');
+  const firstLine = src.split(/\r?\n/)[0] || '';
+  const sep = (firstLine.match(/;/g) || []).length >= (firstLine.match(/,/g) || []).length ? ';' : ',';
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let quoted = false;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (quoted) {
+      if (c === '"' && src[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') quoted = false; else cell += c;
+    } else if (c === '"' && cell === '') quoted = true;
+    else if (c === sep) { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && src[i + 1] === '\n') i++;
+      row.push(cell); rows.push(row); row = []; cell = '';
+    } else cell += c;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
 
 function generateMemberCode() {
   const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -507,6 +540,8 @@ function validateEvent(event) {
   if (mem.enabled) {
     if (!/^[A-Z]{1,2}$/.test(mem.numberPrefix || '')) issues.push(issue('settings.members.numberPrefix', 'Mitgliederbestellung: Das Nummernpräfix muss aus 1 bis 2 Großbuchstaben bestehen.'));
     else if (mem.numberPrefix === (s.orderPrefix || '') || mem.numberPrefix === 'T') issues.push(issue('settings.members.numberPrefix', 'Mitgliederbestellung: Das Präfix muss sich von dem der normalen Bestellungen und von „T“ (Test) unterscheiden.'));
+    if (mem.drinksPerOrder != null && !(Number(mem.drinksPerOrder) >= 1 && Number(mem.drinksPerOrder) <= 4)) issues.push(issue('settings.members.drinksPerOrder', 'Mitgliederbestellung: Drinks pro Bestellung muss zwischen 1 und 4 liegen.'));
+    if (mem.maxDrinksPerEvent != null && mem.maxDrinksPerEvent !== '' && !(Number(mem.maxDrinksPerEvent) >= 1)) issues.push(issue('settings.members.maxDrinksPerEvent', 'Mitgliederbestellung: Das Kontingent pro Veranstaltung muss leer (unbegrenzt) oder mindestens 1 sein.'));
     if (mem.orgId && !orgs.some((o) => o.id === mem.orgId)) issues.push(issue('settings.members.orgId', 'Mitgliederbestellung: Die gewählte Organisation gehört nicht mehr zur Veranstaltung.'));
     if (!s.guestAccess || (!s.guestAccess.localUrl && !s.guestAccess.publicUrl)) issues.push(issue('settings.members', 'Mitgliederbestellung ist aktiv, aber es ist keine Adresse für die Handybestellung eingetragen (Gästezugang).', 'warning'));
   }
@@ -576,7 +611,7 @@ function publicEventView(event) {
     members: (() => {
       const m = memberSettings(event);
       const org = m.orgId ? (event.organizations || []).find((o) => o.id === m.orgId) : null;
-      return { enabled: !!m.enabled, label: m.label, welcomeText: m.welcomeText, allowWhenPaused: !!m.allowWhenPaused, orgName: org ? org.name : '' };
+      return { enabled: !!m.enabled, label: m.label, welcomeText: m.welcomeText, allowWhenPaused: !!m.allowWhenPaused, orgName: org ? org.name : '', drinksPerOrder: Math.max(1, Math.min(4, Number(m.drinksPerOrder) || 1)) };
     })(),
     kioskResetSeconds: s.kioskResetSeconds,
     idleResetSeconds: s.idleResetSeconds,
@@ -745,6 +780,8 @@ module.exports = {
   normalizeMemberCode,
   memberSettings,
   findMemberByCode,
+  memberMayOrder,
+  parseCsv,
   firstName,
   DEFAULT_MONITOR,
   monitorSettings,

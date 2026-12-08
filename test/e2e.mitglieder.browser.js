@@ -28,6 +28,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await admin.check('input[data-bind="settings.members.enabled"]');
     await admin.waitForSelector('text=Begrüßung für Mitglieder');
     await admin.selectOption('select[data-bind="settings.members.orgId"]', { label: 'netzbegrünung e.V.' });
+    await admin.fill('input[data-bind="settings.members.drinksPerOrder"]', '2');
     await admin.click('#save'); await admin.waitForSelector('text=Gespeichert');
     await admin.waitForTimeout(800);
     await admin.locator('#memberSettings').screenshot({ path: path.join(shots, '40-admin-mitglieder-einstellung.png') });
@@ -35,6 +36,15 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await admin.fill('textarea[name=names]', 'Anna Beispiel\nBen Muster\nCem Probe');
     await admin.click('text=Anlegen und Codes erzeugen');
     await admin.waitForSelector('text=3 Mitglieder');
+    // CSV-Import mit Zusage
+    const csvPath = path.join(dir, 'import.csv');
+    fs.writeFileSync(csvPath, 'Vorname;Nachname;Mitgliedsnummer;Zusage\nDora;Import;2001;ja\nAnna;Beispiel;;ja\n');
+    await admin.setInputFiles('#memberImportFile', csvPath);
+    await admin.waitForSelector('#memberImportBox >> text=1 neu · 1 geändert');
+    await admin.screenshot({ path: path.join(shots, '47-admin-import-vorschau.png') });
+    await admin.click('[data-act=member-import-apply]');
+    await admin.waitForSelector('text=4 Mitglieder');
+    console.log('✓ Admin: CSV-Import mit Vorschau');
     await shot(admin, '41-admin-mitgliederliste');
     await admin.click('[data-memberqr] >> nth=0');
     await admin.waitForSelector('.member-card img.qr');
@@ -54,9 +64,13 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await shot(phone, '43-handy-mitglied-karte');
     await phone.click('.drink >> nth=0'); await phone.click('text=Diesen Drink wählen');
     assert.equal(await phone.inputValue('#callName'), 'Anna');
+    await phone.waitForSelector('select[data-extra="0"]');
+    await phone.selectOption('select[data-extra="0"]', { index: 2 });
+    await phone.screenshot({ path: path.join(shots, '48-handy-gast-einladen.png') });
     await phone.click('button:has-text("Drink bestellen")');
     await phone.waitForSelector('.confirm .number');
     assert.equal((await phone.textContent('.confirm .number')).trim(), 'M-001');
+    assert.equal(await phone.locator('.confirm .sponsor-box').count(), 2, 'zwei Drinks bestätigt');
     await shot(phone, '44-handy-mitglied-bestaetigung');
     console.log('✓ Handy: Mitgliederbestellung M-001 trotz abgeschalteter Handybestellung');
 
@@ -89,6 +103,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     const nums = await bar.$$eval('.order .num', (els) => els.map((e) => e.textContent.trim()));
     assert.deepEqual(nums, ['M-001', 'M-002', 'A-001']);
     await shot(bar, '45-bar-mitglieder-oben');
+    assert.equal(await bar.locator('.order.is-member >> nth=0 >> .order-line').count(), 2);
     console.log('✓ Bar: Reihenfolge', nums.join(', '));
     await bar.click('#manualBtn'); await bar.waitForSelector('#manualForm input[name=member]');
     await bar.locator('#manualForm').screenshot({ path: path.join(shots, '46-bar-theke-mitglied.png') });

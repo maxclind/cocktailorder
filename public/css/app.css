@@ -338,3 +338,12 @@ table.t th { background: #f6f7f4; font-size: .85rem; }
   .donation-opt .bank { grid-template-columns: 1fr; gap: .1rem; }
   .donation-opt .bank dd { margin-bottom: .5rem; }
 }
+
+/* Mehrere Drinks pro Bestellung */
+.extra-drinks { border-top: 1px dashed #d9c98a; margin-top: .75rem; padding-top: .25rem; }
+.extra-row { display: flex; flex-direction: column; gap: .25rem; margin: .5rem 0; font-weight: 600; }
+.extra-row select { padding: .7rem; border-radius: 10px; border: 1px solid #cfd6cf; font-size: 1.05rem; }
+.order-line.multi { border-top: 1px dashed var(--line, #ddd); padding-top: .4rem; margin-top: .4rem; }
+.order-line .line-no { font-size: .8rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: #6b6b6b; }
+.rsvp-confirmed { background: #e3f4e8; color: #1b6b35; }
+.rsvp-declined { background: #fbe4e4; color: #8a1f1f; }

@@ -25,7 +25,8 @@
     online: true,
     error: '',
     countdown: 0,
-    member: MODE === 'mobile' ? loadJson(MEMBER_KEY) : null, // { code, firstName }
+    member: MODE === 'mobile' ? loadJson(MEMBER_KEY) : null, // { code, firstName, drinksPerOrder, left }
+    extraItems: [], // weitere Drinks einer Mitgliederbestellung (für Gäste)
     memberError: '',
   };
 
@@ -73,7 +74,7 @@
   async function checkMember(code, { silent = false } = {}) {
     try {
       const r = await api('/api/guest/member-check', { method: 'POST', body: { code, eventId: PREVIEW_EVENT || undefined } });
-      state.member = { code, firstName: r.member.firstName };
+      state.member = { code, firstName: r.member.firstName, drinksPerOrder: r.member.drinksPerOrder || 1, left: r.member.left };
       saveJson(MEMBER_KEY, state.member);
       state.memberError = '';
       if (!state.callName) state.callName = r.member.firstName || '';
@@ -222,6 +223,24 @@
     </main>${renderModal()}`;
   }
 
+  // Mitglieder dürfen je nach Einstellung weitere Drinks für Gäste dazu bestellen.
+  function extraSlots() {
+    if (!isMember()) return 0;
+    const per = Math.max(1, ev().members.drinksPerOrder || state.member.drinksPerOrder || 1);
+    const left = state.member.left == null ? Infinity : state.member.left;
+    return Math.max(0, Math.min(per, left) - 1);
+  }
+  function renderExtraDrinks(main) {
+    const slots = extraSlots();
+    if (!slots) return '';
+    const avail = ev().drinks.filter((x) => !x.soldOut);
+    return html`<div class="extra-drinks">
+      <p style="margin:.75rem 0 .25rem"><strong>Jemanden auf einen Drink einladen?</strong> Als Mitglied kannst du ${slots === 1 ? 'einen weiteren Drink' : `bis zu ${slots} weitere Drinks`} für einen Gast am Stand dazu bestellen.</p>
+      ${Array.from({ length: slots }, (_, i) => html`<label class="extra-row"><span>Drink für Gast${slots > 1 ? ` ${i + 1}` : ''}</span>
+        <select data-extra="${i}"><option value="">– kein weiterer Drink –</option>${avail.map((x) => html`<option value="${x.id}" ${state.extraItems[i] === x.id ? 'selected' : ''}>${x.name}${x.id === main.id ? ' (gleicher Drink)' : ''}</option>`)}</select></label>`)}
+    </div>`;
+  }
+
   function renderMemberModal() {
     const e = ev();
     return html`<div class="sheet-backdrop" data-act="close-modal"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
@@ -269,7 +288,7 @@
       <h2 id="dlgTitle">Deine Bestellung</h2>
       <p style="font-size:1.6rem;font-weight:800;margin:.25rem 0">${d.name}</p>
       ${sponsorBlock(d, { big: true })}
-      ${isMember() ? html`<p class="member-note">★ Mitgliederbestellung: Wir bereiten sie bevorzugt zu.</p>` : ''}
+      ${isMember() ? html`<p class="member-note">★ Mitgliederbestellung: Wir bereiten sie bevorzugt zu.</p>${renderExtraDrinks(d)}` : ''}
       <form id="orderForm" class="stack" style="margin-top:1.25rem" autocomplete="off">
         <div class="field">
           <label for="callName">Wie dürfen wir dich bei der Abholung rufen?</label>
@@ -305,7 +324,6 @@
   function renderConfirm() {
     const e = ev();
     const o = state.order;
-    const line = o.lines[0];
     const greeting = o.callName ? fill(e.texts.confirmGreeting, { name: o.callName }) : 'Danke!';
     const statusText = {
       new: 'Bestellung ist eingegangen.',
@@ -318,11 +336,11 @@
     return html`${topBar()}<main class="guest-main"><div class="confirm">
       <p style="font-size:1.4rem;margin:0">${greeting} Deine Bestellnummer:</p>
       <div class="number" aria-label="Bestellnummer ${o.number}">${o.number}</div>
-      <p style="font-size:1.6rem;font-weight:800;margin:.25rem 0">${line.name}</p>
-      <div class="sponsor sponsor-box" style="justify-content:center;max-width:640px;margin:1rem auto">
-        ${line.sponsors.some((s) => s.logoUrl) ? html`<span class="sponsor-logos">${line.sponsors.filter((s) => s.logoUrl).map((s) => html`<img src="${s.logoUrl}" alt="">`)}</span>` : ''}
-        <span class="sponsor-text">${line.sponsorText}</span>
-      </div>
+      ${o.lines.map((l) => html`<p style="font-size:1.6rem;font-weight:800;margin:.25rem 0">${l.name}</p>
+      <div class="sponsor sponsor-box" style="justify-content:center;max-width:640px;margin:.5rem auto 1rem">
+        ${l.sponsors.some((s) => s.logoUrl) ? html`<span class="sponsor-logos">${l.sponsors.filter((s) => s.logoUrl).map((s) => html`<img src="${s.logoUrl}" alt="">`)}</span>` : ''}
+        <span class="sponsor-text">${l.sponsorText}</span>
+      </div>`)}
       ${MODE === 'mobile' ? html`<p class="status-line ${o.status === 'ready' ? 'status-ready' : ''}">${statusText}</p>` : ''}
       <p class="muted" style="font-size:1.1rem">${e.texts.pickupHint}</p>
       ${o.member ? html`<p class="member-note">★ Mitgliederbestellung: Du bist an der Bar vorgezogen. Danke, dass du dabei bist!</p>` : ''}
@@ -430,7 +448,8 @@
       key: uuid(),
       eventId: ev().id,
       itemId: d.id,
-      itemName: d.name,
+      itemName: [d.name, ...state.extraItems.slice(0, extraSlots()).filter(Boolean).map((id) => (drinkById(id) || {}).name)].join(' + '),
+      itemIds: [d.id, ...state.extraItems.slice(0, extraSlots()).filter(Boolean)],
       callName: state.callName.trim(),
       memberCode: isMember() ? state.member.code : undefined,
       startedAt: Date.now(),
@@ -446,7 +465,7 @@
       const { order } = await api('/api/guest/orders', {
         method: 'POST',
         timeout: 10000,
-        body: { eventId: attempt.eventId, itemId: attempt.itemId, callName: attempt.callName, memberCode: attempt.memberCode, idempotencyKey: attempt.key, channel: MODE, clientId: MODE === 'mobile' ? clientId() : undefined },
+        body: { eventId: attempt.eventId, itemId: attempt.itemId, itemIds: attempt.itemIds, callName: attempt.callName, memberCode: attempt.memberCode, idempotencyKey: attempt.key, channel: MODE, clientId: MODE === 'mobile' ? clientId() : undefined },
       });
       onOrderConfirmed(order);
     } catch (err) {
@@ -517,6 +536,8 @@
     state.screen = 'confirm';
     state.error = '';
     if (MODE === 'mobile') rememberMobileOrder(order);
+    if (state.member && state.member.left != null && order.member) { state.member.left = Math.max(0, state.member.left - order.lines.length); saveJson(MEMBER_KEY, state.member); }
+    state.extraItems = [];
     startCountdown();
     render();
   }
@@ -594,7 +615,7 @@
     const t = e.target.closest('[data-act],[data-drink],[data-cat],[data-copy]');
     if (!t) return;
     if (t.dataset.cat) { state.category = t.dataset.cat; render(); return; }
-    if (t.dataset.drink) { state.modal = { type: 'detail', drinkId: t.dataset.drink }; state.error = ''; render(); return; }
+    if (t.dataset.drink) { state.modal = { type: 'detail', drinkId: t.dataset.drink }; state.error = ''; state.extraItems = []; render(); return; }
     const act = t.dataset.act;
     if (act === 'close-modal') {
       if (e.target !== t) return; // nur Klick direkt auf Hintergrund bzw. Knopf
@@ -622,6 +643,9 @@
 
   app.addEventListener('input', (e) => {
     if (e.target.id === 'callName') state.callName = e.target.value;
+  });
+  app.addEventListener('change', (e) => {
+    if (e.target.dataset.extra !== undefined) state.extraItems[Number(e.target.dataset.extra)] = e.target.value;
   });
 
   app.addEventListener('submit', (e) => {

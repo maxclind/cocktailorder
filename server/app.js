@@ -153,8 +153,8 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     });
   }
 
-  async function readJson(req) {
-    const buf = await readBody(req);
+  async function readJson(req, limit) {
+    const buf = await readBody(req, limit);
     if (!buf.length) return {};
     try {
       return JSON.parse(buf.toString('utf8'));
@@ -302,15 +302,41 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
         }
       }
     }
-    const drink = ev.drinks.find((d) => d.id === input.itemId);
-    if (!drink || drink.status !== 'published') throw new HttpError(409, 'Dieser Drink ist gerade nicht auf der Karte.', { code: 'unavailable' });
-    if (drink.soldOut || drink.stock === 0) throw new HttpError(409, `${drink.name} ist leider gerade ausverkauft.`, { code: 'sold_out' });
-
-    const sponsors = D.sponsorSnapshot(ev, drink);
-    if (!sponsors.length) throw new HttpError(409, 'Für diesen Drink ist kein Sponsor zugeordnet. Bitte an der Theke melden.', { code: 'no_sponsor' });
+    // Positionen: normal genau ein Drink. Mitglieder dürfen je nach Einstellung mehrere
+    // Drinks in einer Bestellung aufgeben (z. B. einen für einen Gast am Stand).
+    const itemIds = (Array.isArray(input.itemIds) && input.itemIds.length ? input.itemIds : [input.itemId]).map(String).slice(0, 10);
+    const perOrder = member ? Math.max(1, Math.min(4, Number(mem.drinksPerOrder) || 1)) : 1;
+    if (itemIds.length > perOrder) {
+      throw new HttpError(409, perOrder === 1 ? 'Pro Bestellung gibt es einen Drink.' : `Pro Bestellung gibt es höchstens ${perOrder} Drinks.`, { code: 'too_many' });
+    }
+    if (member && member.id && !test) {
+      const maxEvent = Number(mem.maxDrinksPerEvent) || 0;
+      if (maxEvent > 0) {
+        const used = db.orders.filter((o) => o.eventId === ev.id && o.memberId === member.id && !o.test && o.status !== 'cancelled')
+          .reduce((n, o) => n + o.lines.reduce((m, l) => m + (l.quantity || 1), 0), 0);
+        if (used + itemIds.length > maxEvent) {
+          const left = Math.max(0, maxEvent - used);
+          throw new HttpError(409, left ? `Als Mitglied kannst du bei dieser Veranstaltung noch ${left} Drink${left === 1 ? '' : 's'} bestellen.` : 'Dein Kontingent für diese Veranstaltung ist aufgebraucht. Du kannst gern ganz normal am iPad am Stand bestellen.', { code: 'member_quota', left });
+        }
+      }
+    }
+    const drinks = itemIds.map((id) => {
+      const drink = ev.drinks.find((d) => d.id === id);
+      if (!drink || drink.status !== 'published') throw new HttpError(409, 'Dieser Drink ist gerade nicht auf der Karte.', { code: 'unavailable' });
+      if (drink.soldOut || drink.stock === 0) throw new HttpError(409, `${drink.name} ist leider gerade ausverkauft.`, { code: 'sold_out' });
+      return drink;
+    });
+    for (const drink of new Set(drinks)) {
+      const want = drinks.filter((d) => d === drink).length;
+      if (typeof drink.stock === 'number' && drink.stock < want) throw new HttpError(409, `Von ${drink.name} sind nur noch ${drink.stock} da.`, { code: 'sold_out' });
+    }
+    const snapshots = drinks.map((drink) => {
+      const sponsors = D.sponsorSnapshot(ev, drink);
+      if (!sponsors.length) throw new HttpError(409, 'Für diesen Drink ist kein Sponsor zugeordnet. Bitte an der Theke melden.', { code: 'no_sponsor' });
+      return sponsors;
+    });
     let callName = String(input.callName || '').replace(/\s+/g, ' ').trim().slice(0, 30);
     if (!callName && member) callName = D.firstName(member.name).slice(0, 30);
-    const names = sponsors.map((s) => s.name);
     const seqKey = test ? 'nextTestSeq' : member ? 'nextMemberSeq' : 'nextOrderSeq';
     const seq = ev.counters[seqKey] || 1;
     ev.counters[seqKey] = seq + 1;
@@ -340,25 +366,23 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
       claimedBy: '',
       history: [{ status: 'new', at: now, by: channel }],
       payment: { status: 'free' },
-      lines: [
-        {
-          lineId: D.newId('lin'),
-          itemId: drink.id,
-          kind: drink.kind || 'drink',
-          station: drink.station || 'bar',
-          name: drink.name,
-          quantity: 1,
-          categoryId: drink.categoryId,
-          alcoholFree: !!drink.alcoholFree,
-          recipe: { ...drink.recipe },
-          ingredients: [...drink.ingredients],
-          sponsors,
-          sponsorText: D.sponsorLine(ev, 'confirmSponsorLine', drink.name, names, callName),
-          price: drink.price,
-        },
-      ],
+      lines: drinks.map((drink, i) => ({
+        lineId: D.newId('lin'),
+        itemId: drink.id,
+        kind: drink.kind || 'drink',
+        station: drink.station || 'bar',
+        name: drink.name,
+        quantity: 1,
+        categoryId: drink.categoryId,
+        alcoholFree: !!drink.alcoholFree,
+        recipe: { ...drink.recipe },
+        ingredients: [...drink.ingredients],
+        sponsors: snapshots[i],
+        sponsorText: D.sponsorLine(ev, 'confirmSponsorLine', drink.name, snapshots[i].map((s) => s.name), callName),
+        price: drink.price,
+      })),
     };
-    if (typeof drink.stock === 'number' && drink.stock > 0 && !test) drink.stock -= 1;
+    if (!test) for (const drink of drinks) if (typeof drink.stock === 'number' && drink.stock > 0) drink.stock -= 1;
     db.orders.push(order);
     store.save();
     return { order, replay: false };
@@ -420,6 +444,9 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
         amount: o.amount === '' || o.amount == null ? null : Number(o.amount),
       }));
       next.settings.members.numberPrefix = String(next.settings.members.numberPrefix || '').toUpperCase().trim();
+      next.settings.members.drinksPerOrder = Math.max(1, Math.min(4, Math.floor(Number(next.settings.members.drinksPerOrder) || 1)));
+      next.settings.members.maxDrinksPerEvent = Number(next.settings.members.maxDrinksPerEvent) > 0 ? Math.floor(Number(next.settings.members.maxDrinksPerEvent)) : null;
+      next.settings.members.confirmedOnly = !!next.settings.members.confirmedOnly;
       next.settings.kioskResetSeconds = Number(next.settings.kioskResetSeconds);
       next.settings.idleResetSeconds = Number(next.settings.idleResetSeconds) || 120;
       next.settings.mobileMaxActiveOrders = Math.max(1, Number(next.settings.mobileMaxActiveOrders) || 1);
@@ -562,6 +589,7 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
       if (!rateLimit(`member:${clientIp(req)}`, 30, 10 * 60 * 1000)) throw new HttpError(429, 'Zu viele Versuche. Bitte kurz warten.');
       member = D.findMemberByCode(db.members, body.memberCode);
       if (!member) throw new HttpError(403, 'Dein Mitgliedscode ist nicht (mehr) gültig. Du kannst ganz normal bestellen oder an der Theke fragen.', { code: 'member_invalid' });
+      if (!D.memberMayOrder(ev, member)) throw new HttpError(403, 'Für diese Veranstaltung liegt von dir keine Zusage vor. Du kannst ganz normal bestellen oder an der Theke fragen.', { code: 'member_not_confirmed' });
     }
     const { order, replay } = createOrder(ev, body, { channel, test, member, clientId: String(body.clientId || '').slice(0, 64) || null, ip: clientIp(req) });
     if (!replay) broadcast('orders', ev.id);
@@ -577,9 +605,13 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     if (!D.memberSettings(ev).enabled) throw new HttpError(409, 'Die Mitgliederbestellung ist bei dieser Veranstaltung nicht aktiv. Du kannst ganz normal bestellen.', { code: 'member_off' });
     const member = D.findMemberByCode(db.members, body.code);
     if (!member) throw new HttpError(403, 'Dieser Mitgliedscode ist nicht (mehr) gültig.', { code: 'member_invalid' });
+    if (!D.memberMayOrder(ev, member)) throw new HttpError(403, 'Für diese Veranstaltung liegt von dir keine Zusage vor. Du kannst ganz normal bestellen.', { code: 'member_not_confirmed' });
     member.lastSeenAt = D.nowIso();
     store.save();
-    send(res, 200, { ok: true, member: { firstName: D.firstName(member.name) } });
+    const ms = D.memberSettings(ev);
+    const maxEvent = Number(ms.maxDrinksPerEvent) || 0;
+    const used = db.orders.filter((o) => o.eventId === ev.id && o.memberId === member.id && !o.test && o.status !== 'cancelled').reduce((n, o) => n + o.lines.reduce((m, l) => m + (l.quantity || 1), 0), 0);
+    send(res, 200, { ok: true, member: { firstName: D.firstName(member.name), drinksPerOrder: Math.max(1, Math.min(4, Number(ms.drinksPerOrder) || 1)), left: maxEvent > 0 ? Math.max(0, maxEvent - used) : null } });
   });
 
   route('GET', '/api/guest/orders/by-key/:key', async (req, res, { params, query }) => {
@@ -703,6 +735,7 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
       if (body.memberCode) {
         member = D.findMemberByCode(db.members, body.memberCode);
         if (!member) throw new HttpError(403, 'Unbekannter oder gesperrter Mitgliedscode.', { code: 'member_invalid' });
+        if (!D.memberMayOrder(ev, member)) throw new HttpError(403, `Für ${member.name} ist keine Zusage zu dieser Veranstaltung eingetragen.`, { code: 'member_not_confirmed' });
       } else {
         member = { id: null, name: '' }; // an der Theke als Mitglied erkannt, ohne Code
       }
@@ -947,9 +980,26 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
   // -------------------------------------------------------------------------
   // Mitglieder (veranstaltungsübergreifend, persönliche Codes)
 
-  function memberView(m) {
+  function memberView(m, eventId) {
     const orders = db.orders.filter((o) => o.memberId === m.id && !o.test && o.status !== 'cancelled');
-    return { ...m, orderCount: orders.length, lastOrderAt: orders.length ? orders[orders.length - 1].createdAt : null };
+    const rsvp = (m.rsvp && eventId && m.rsvp[eventId]) || '';
+    return { ...m, rsvp: undefined, eventRsvp: rsvp, orderCount: orders.length, drinkCount: orders.reduce((n, o) => n + o.lines.length, 0), lastOrderAt: orders.length ? orders[orders.length - 1].createdAt : null };
+  }
+  const RSVP_LABEL = { confirmed: 'zugesagt', declined: 'abgesagt', invited: 'eingeladen' };
+  function parseRsvp(v) {
+    const s = String(v || '').trim().toLowerCase();
+    if (!s) return undefined;
+    if (/^(ja|j|yes|y|x|1|zugesagt|zusage|true|wahr)$/.test(s)) return 'confirmed';
+    if (/^(nein|n|no|0|abgesagt|absage|false|falsch)$/.test(s)) return 'declined';
+    if (/^(eingeladen|offen|invited)$/.test(s)) return 'invited';
+    return null;
+  }
+  function parseBool(v, def) {
+    const s = String(v == null ? '' : v).trim().toLowerCase();
+    if (!s) return def;
+    if (/^(ja|j|yes|y|x|1|aktiv|true|wahr)$/.test(s)) return true;
+    if (/^(nein|n|no|0|gesperrt|inaktiv|false|falsch)$/.test(s)) return false;
+    return def;
   }
   function uniqueMemberCode() {
     for (;;) {
@@ -963,9 +1013,94 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     return m;
   }
 
-  route('GET', '/api/admin/members', async (req, res) => {
+  route('GET', '/api/admin/members', async (req, res, { query }) => {
     requireStaff(req, 'admin');
-    send(res, 200, { members: db.members.map(memberView) });
+    const eventId = query.get('eventId') || db.activeEventId;
+    send(res, 200, { members: db.members.map((m) => memberView(m, eventId)), eventId });
+  });
+
+  // Zusage zu einer Veranstaltung setzen: { eventId, rsvp: 'confirmed'|'declined'|'invited'|'' }
+  route('POST', '/api/admin/members/:id/rsvp', async (req, res, { params }) => {
+    requireStaff(req, 'admin');
+    const m = getMemberOr404(params.id);
+    const body = await readJson(req);
+    const ev = getEventOr404(body.eventId);
+    m.rsvp = m.rsvp || {};
+    if (body.rsvp && RSVP_LABEL[body.rsvp]) m.rsvp[ev.id] = body.rsvp; else delete m.rsvp[ev.id];
+    store.save();
+    send(res, 200, { member: memberView(m, ev.id) });
+  });
+
+  // CSV-Import. Spalten (Kopfzeile, Reihenfolge egal, ; oder ,): Name, Mitgliedsnummer, Notiz, Code, Aktiv, Zusage.
+  // Abgleich: zuerst über den Code, dann über die Mitgliedsnummer, sonst wird das Mitglied neu angelegt.
+  // dryRun: true zeigt nur, was passieren würde.
+  route('POST', '/api/admin/members/import', async (req, res) => {
+    requireStaff(req, 'admin');
+    const body = await readJson(req, 5 * 1024 * 1024);
+    const ev = body.eventId ? getEventOr404(body.eventId) : null;
+    const rows = D.parseCsv(String(body.csv || ''));
+    if (rows.length < 2) throw new HttpError(400, 'Die Datei enthält keine Mitglieder (erste Zeile muss die Spaltenüberschriften enthalten).');
+    const head = rows[0].map((h) => h.trim().toLowerCase().replace(/[^a-zäöüß]/g, ''));
+    const col = (...names) => head.findIndex((h) => names.includes(h));
+    const ci = {
+      name: col('name', 'vollername', 'mitglied'),
+      vorname: col('vorname', 'firstname'),
+      nachname: col('nachname', 'familienname', 'lastname'),
+      ext: col('mitgliedsnummer', 'mitgliednr', 'nummer', 'nr', 'id', 'externeid', 'externalid'),
+      note: col('notiz', 'bemerkung', 'note'),
+      code: col('code', 'mitgliedscode'),
+      active: col('aktiv', 'status', 'active'),
+      rsvp: col('zusage', 'rsvp', 'teilnahme', 'anmeldung'),
+    };
+    if (ci.name < 0 && ci.vorname < 0) throw new HttpError(400, 'Es fehlt eine Spalte „Name“ (oder „Vorname“ und „Nachname“).');
+    if (ci.rsvp >= 0 && !ev) throw new HttpError(400, 'Für die Spalte „Zusage“ bitte eine Veranstaltung auswählen.');
+    const get = (r, i) => (i >= 0 ? String(r[i] == null ? '' : r[i]).trim() : '');
+    const result = { created: 0, updated: 0, unchanged: 0, rsvpSet: 0, problems: [] };
+    const work = body.dryRun ? JSON.parse(JSON.stringify(db.members)) : db.members;
+    const usedCodes = new Set(work.map((m) => D.normalizeMemberCode(m.code)));
+    rows.slice(1).forEach((r, idx) => {
+      const line = idx + 2;
+      if (r.every((c) => !String(c || '').trim())) return;
+      const name = (get(r, ci.name) || `${get(r, ci.vorname)} ${get(r, ci.nachname)}`).replace(/\s+/g, ' ').trim().slice(0, 80);
+      const ext = get(r, ci.ext).slice(0, 40);
+      const code = get(r, ci.code);
+      const rsvp = parseRsvp(get(r, ci.rsvp));
+      if (rsvp === null) result.problems.push({ line, message: `Zusage „${get(r, ci.rsvp)}“ nicht erkannt (ja/nein/eingeladen). Zeile übernommen, Zusage nicht.` });
+      let m = code ? work.find((x) => D.normalizeMemberCode(x.code) === D.normalizeMemberCode(code)) : null;
+      if (!m && ext) m = work.find((x) => x.externalId && x.externalId === ext);
+      if (!m && name) {
+        // Ohne Code/Nummer: nur bei eindeutig gleichem Namen und ohne abweichende Mitgliedsnummer zuordnen.
+        const same = work.filter((x) => x.name.toLowerCase() === name.toLowerCase() && (!x.externalId || !ext));
+        if (same.length === 1) m = same[0];
+        else if (same.length > 1) result.problems.push({ line, message: `„${name}“ gibt es mehrfach. Bitte Code oder Mitgliedsnummer angeben. Zeile übersprungen.` });
+        if (same.length > 1) return;
+      }
+      if (!m && !name) { result.problems.push({ line, message: 'Kein Name und kein bekannter Code/Mitgliedsnummer. Zeile übersprungen.' }); return; }
+      if (m) {
+        const before = JSON.stringify(m);
+        if (name) m.name = name;
+        if (ext) m.externalId = ext;
+        if (ci.note >= 0) m.note = get(r, ci.note).slice(0, 200);
+        if (ci.active >= 0) m.active = parseBool(get(r, ci.active), m.active !== false);
+        if (rsvp && ev) { m.rsvp = m.rsvp || {}; if (m.rsvp[ev.id] !== rsvp) result.rsvpSet++; m.rsvp[ev.id] = rsvp; }
+        if (JSON.stringify(m) === before) result.unchanged++; else result.updated++;
+        return;
+      }
+      let newCode = '';
+      const norm = D.normalizeMemberCode(code);
+      if (code && norm.length >= 6 && norm.length <= 16 && !usedCodes.has(norm)) newCode = code.toUpperCase().trim();
+      else {
+        if (code) result.problems.push({ line, message: `Code „${code}“ ist zu kurz oder schon vergeben. Es wurde ein neuer Code erzeugt.` });
+        do { newCode = D.generateMemberCode(); } while (usedCodes.has(D.normalizeMemberCode(newCode)));
+      }
+      usedCodes.add(D.normalizeMemberCode(newCode));
+      const nm = { id: D.newId('mem'), name, externalId: ext || '', note: get(r, ci.note).slice(0, 200), code: newCode, active: parseBool(get(r, ci.active), true), createdAt: D.nowIso() };
+      if (rsvp && ev) { nm.rsvp = { [ev.id]: rsvp }; result.rsvpSet++; }
+      work.push(nm);
+      result.created++;
+    });
+    if (!body.dryRun) store.save();
+    send(res, 200, { ...result, dryRun: !!body.dryRun });
   });
 
   // Ein oder mehrere Mitglieder anlegen: { name, note } oder { names: ["…", "…"] }
@@ -995,6 +1130,7 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
       m.name = name;
     }
     if (body.note !== undefined) m.note = String(body.note).slice(0, 200);
+    if (body.externalId !== undefined) m.externalId = String(body.externalId).trim().slice(0, 40);
     if (body.active !== undefined) m.active = !!body.active;
     store.save();
     send(res, 200, { member: memberView(m) });
@@ -1025,10 +1161,14 @@ function createApp({ dataDir, port = 8080, barPassword, adminPassword, log = con
     requireStaff(req, 'admin');
     const base = String(query.get('base') || '').trim();
     const link = (code) => (base ? `${base}${base.includes('?') ? '&' : '?'}mitglied=${encodeURIComponent(code)}` : '');
-    const header = ['Name', 'Notiz', 'Code', 'Aktiv', 'Persönlicher Link', 'Bestellungen'];
-    const rows = db.members.map(memberView).map((m) => [m.name, m.note, m.code, m.active ? 'ja' : 'nein', link(m.code), m.orderCount]);
+    const ev = query.get('eventId') ? getEventOr404(query.get('eventId')) : store.activeEvent();
+    const only = query.get('only'); // 'confirmed' = nur Zusagen
+    const header = ['Name', 'Vorname', 'Mitgliedsnummer', 'Notiz', 'Code', 'Aktiv', 'Zusage', 'Persönlicher Link', 'Bestellungen', 'Drinks'];
+    const rows = db.members.map((m) => memberView(m, ev && ev.id))
+      .filter((m) => only !== 'confirmed' || m.eventRsvp === 'confirmed')
+      .map((m) => [m.name, D.firstName(m.name), m.externalId || '', m.note, m.code, m.active ? 'ja' : 'nein', RSVP_LABEL[m.eventRsvp] || '', link(m.code), m.orderCount, m.drinkCount]);
     const csv = '\ufeff' + [header, ...rows].map((r) => r.map(csvEscape).join(';')).join('\r\n');
-    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="mitglieder.csv"' });
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="mitglieder${only === 'confirmed' ? '-zusagen' : ''}${ev ? `-${ev.slug}` : ''}.csv"` });
     res.end(csv);
   });
 

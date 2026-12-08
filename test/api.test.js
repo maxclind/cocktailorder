@@ -453,3 +453,85 @@ test('Freiwillige Spende: GiroCode, PayPal, SumUp', async (t) => {
   assert.equal(pub.donation.enabled, false);
   assert.equal((await guest('GET', '/api/monitor')).data.event.donation, null);
 });
+
+test('Mitglieder: CSV-Import/Export, Zusagen, mehrere Drinks', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
+  const app = createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
+  require('../server/seed').seedDemoEvent(app.store);
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const staff = client(base);
+  const phone = client(base);
+  await staff('POST', '/api/login', { password: 'admin-geheim-1' });
+  let ev = (await staff('GET', `/api/admin/events/${app.store.data.activeEventId}`)).data.event;
+  const csv = '﻿Vorname;Nachname;Mitgliedsnummer;Zusage\r\nAnna;Beispiel;1001;ja\r\nBen;"Muster; jr.";1002;nein\r\nCem;Probe;1003;\r\n;;;\r\nDora;X;1004;vielleicht\r\n';
+  // Vorschau ändert nichts
+  let r = await staff('POST', '/api/admin/members/import', { csv, eventId: ev.id, dryRun: true });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.created, 4);
+  assert.equal(r.data.rsvpSet, 2);
+  assert.equal(r.data.problems.length, 1, 'vielleicht nicht erkannt');
+  assert.equal((await staff('GET', '/api/admin/members')).data.members.length, 0);
+  r = await staff('POST', '/api/admin/members/import', { csv, eventId: ev.id });
+  let list = (await staff('GET', `/api/admin/members?eventId=${ev.id}`)).data.members;
+  assert.equal(list.length, 4);
+  const anna = list.find((m) => m.externalId === '1001');
+  assert.equal(anna.name, 'Anna Beispiel');
+  assert.equal(anna.eventRsvp, 'confirmed');
+  assert.equal(list.find((m) => m.externalId === '1002').name, 'Ben Muster; jr.');
+  // Zweiter Import über Mitgliedsnummer aktualisiert statt zu verdoppeln
+  r = await staff('POST', '/api/admin/members/import', { csv: 'Name,Mitgliedsnummer,Zusage\nCem Probe-Neu,1003,ja\nEva Neu,1005,ja\n', eventId: ev.id });
+  assert.equal(r.data.created, 1);
+  assert.equal(r.data.updated, 1);
+  list = (await staff('GET', `/api/admin/members?eventId=${ev.id}`)).data.members;
+  assert.equal(list.length, 5);
+  const cem = list.find((m) => m.externalId === '1003');
+  assert.equal(cem.name, 'Cem Probe-Neu');
+  // Export nur Zusagen mit Links, wieder importierbar (Abgleich über Code)
+  const exp = (await staff('GET', `/api/admin/members.csv?eventId=${ev.id}&only=confirmed&base=${encodeURIComponent('https://drinks.example.org/m')}`)).data;
+  const lines = exp.trim().split('\r\n');
+  assert.equal(lines.length, 1 + 3, exp);
+  assert.ok(lines[0].includes('Persönlicher Link'));
+  assert.ok(exp.includes(`https://drinks.example.org/m?mitglied=${anna.code}`));
+  r = await staff('POST', '/api/admin/members/import', { csv: exp, eventId: ev.id, dryRun: true });
+  assert.equal(r.data.created, 0);
+  // Einstellungen: nur Zusagen, 2 Drinks pro Bestellung, 3 pro Veranstaltung
+  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { members: { enabled: true, confirmedOnly: true, drinksPerOrder: '2', maxDrinksPerEvent: '3' } } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.event.settings.members.drinksPerOrder, 2);
+  await staff('POST', `/api/admin/events/${ev.id}/open`, {});
+  const pub = (await phone('GET', '/api/guest/event')).data.event;
+  assert.equal(pub.members.drinksPerOrder, 2);
+  const ben = list.find((m) => m.externalId === '1002');
+  r = await phone('POST', '/api/guest/member-check', { eventId: ev.id, code: ben.code });
+  assert.equal(r.data.code, 'member_not_confirmed');
+  r = await phone('POST', '/api/guest/member-check', { eventId: ev.id, code: anna.code });
+  assert.equal(r.data.member.drinksPerOrder, 2);
+  assert.equal(r.data.member.left, 3);
+  const [d1, d2] = pub.drinks;
+  r = await phone('POST', '/api/guest/orders', { eventId: ev.id, itemIds: [d1.id, d2.id, d1.id], idempotencyKey: 'x1', channel: 'mobile', clientId: 'a', memberCode: anna.code });
+  assert.equal(r.data.code, 'too_many');
+  r = await phone('POST', '/api/guest/orders', { eventId: ev.id, itemIds: [d1.id, d2.id], idempotencyKey: 'x2', channel: 'mobile', clientId: 'a', memberCode: anna.code });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.deepEqual(r.data.order.lines.map((l) => l.name), [d1.name, d2.name]);
+  assert.ok(r.data.order.lines.every((l) => l.sponsorText));
+  // Nicht-Mitglied: nur ein Drink
+  r = await phone('POST', '/api/guest/orders', { eventId: ev.id, itemIds: [d1.id, d2.id], idempotencyKey: 'x3', channel: 'kiosk' });
+  assert.equal(r.data.code, 'too_many');
+  // Kontingent: Bestellung abschließen, dann noch 1 übrig
+  const oid = app.store.data.orders.find((o) => o.idempotencyKey === 'x2').id;
+  await staff('POST', `/api/bar/orders/${oid}/status`, { status: 'ready' });
+  await staff('POST', `/api/bar/orders/${oid}/status`, { status: 'picked_up' });
+  r = await phone('POST', '/api/guest/orders', { eventId: ev.id, itemIds: [d1.id, d1.id], idempotencyKey: 'x4', channel: 'mobile', clientId: 'a', memberCode: anna.code });
+  assert.equal(r.data.code, 'member_quota');
+  assert.equal(r.data.left, 1);
+  r = await phone('POST', '/api/guest/orders', { eventId: ev.id, itemIds: [d1.id], idempotencyKey: 'x5', channel: 'mobile', clientId: 'a', memberCode: anna.code });
+  assert.equal(r.status, 201);
+  // Zusage per Admin setzen
+  r = await staff('POST', `/api/admin/members/${ben.id}/rsvp`, { eventId: ev.id, rsvp: 'confirmed' });
+  assert.equal(r.data.member.eventRsvp, 'confirmed');
+  assert.equal((await phone('POST', '/api/guest/member-check', { eventId: ev.id, code: ben.code })).status, 200);
+  const st = (await staff('GET', `/api/admin/events/${ev.id}/stats`)).data.stats;
+  assert.equal(st.memberOrders, 2);
+});

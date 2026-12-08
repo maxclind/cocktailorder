@@ -57,6 +57,9 @@ Optionen: `--port 8080`, `--host 0.0.0.0`, `--data ./data`, `--admin-password �
 * Mitglieder öffnen ihren Link am Handy, werden mit Vornamen begrüßt und bestellen, ohne sich anzustellen, auch wenn die Handybestellung für andere Gäste aus ist. Ihre Bestellungen haben eigene Nummern (M-001 …), stehen in der Bar **ganz oben** und sind mit ★ markiert. Wer den Link nicht dabei hat, tippt den Code über „Mitglied? Code eingeben“ ein.
 * An der Theke kann das Team eine Bestellung als Mitglied anlegen (mit oder ohne Code).
 * **Sperren** oder **Neuer Code** wirkt sofort, z. B. wenn ein Link weitergegeben wurde. Pro Mitglied gilt dasselbe Limit offener Bestellungen wie pro Handy.
+* **Gast einladen**: Unter „Drinks pro Mitgliederbestellung“ z. B. 2 einstellen. Dann kann das Mitglied einen zweiten Drink für einen Gesprächsgast mitbestellen (beide mit eigenem Sponsortext). Optional ein Kontingent pro Mitglied und Veranstaltung.
+* **Import/Export**: „CSV importieren …“ zeigt erst eine Vorschau. Erkannte Spalten: Name (oder Vorname + Nachname), Mitgliedsnummer, Notiz, Code, Aktiv, Zusage (ja/nein/eingeladen). Abgleich über Code, dann Mitgliedsnummer, dann eindeutigen Namen. Der Export ist wieder importierbar.
+* **Einladen und zusagen** (über euer Mail-Tool): Mitglieder mit Mitgliedsnummer importieren, Einladung aus eurem Tool verschicken, Zusagen als CSV mit Spalte „Zusage“ zurückspielen (oder in der Liste setzen), „Nur Zusagen mit Links“ exportieren und als Serienmail verschicken. Vorlagen für beide Mails mit Hinweis „nicht übertragbar“ stehen unter „★ Mitglieder“. Optional dürfen nur Mitglieder mit Zusage als Mitglied bestellen.
 
 ## Freiwillige Spende
 
