@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.7.0',
+    version: '1.8.0',
     topics: [
       {
         id: 'start',
@@ -46,6 +46,7 @@ Ganz oben unter „Grunddaten & Einstieg“ legst du fest, welche Möglichkeiten
 - **★ Bevorzugte Gruppen** (Mitglieder, Ehrengäste, Zeitfenster)
 - **Freiwillige Spende**
 - **Mehrere Ausgabestationen** (z. B. Bar und Snacktheke)
+- **Rezepte mit CocktailBerry austauschen** (Zutaten mit Mengen in ml, Import und Export)
 
 Was aus ist, verschwindet aus Navigation, Formularen, Bar und Auswertung. Eingetragene Daten bleiben erhalten und sind beim Wiedereinschalten wieder da. Neue Veranstaltungen starten mit allem aus; ältere bekommen die Schalter passend zu dem, was schon eingerichtet war.
 
@@ -56,6 +57,13 @@ Was aus ist, verschwindet aus Navigation, Formularen, Bar und Auswertung. Einget
 - **Drinks & Kategorien:** Name, Kurzbeschreibung, Zutaten (Pflicht), Rezept für die Bar, veröffentlichen.
 - **Anschlussangebote:** Links nach der Bestellung, z. B. Mitgliedsantrag.
 - **Texte:** alle Texte für Gäste, mit Platzhaltern wie {drink}, {sponsoren}, {name}.
+
+## Rezepte mit CocktailBerry austauschen
+[CocktailBerry](https://github.com/AndreWohnsland/CocktailBerry) ist eine freie Software für Cocktailmaschinen. Ist der Schalter an, hat jeder Drink unter „Für das Barteam“ eine Tabelle **Zutaten mit Mengen**: Zutat, Menge in ml (4 cl = 40 ml), Alkohol in Vol.-% und „von Hand“ (z. B. Eis, Minze). Daraus entsteht der Mengentext für die Bar automatisch.
+
+Unter „Drinks & Kategorien“ unten:
+- **Rezepte exportieren** lädt eine Datei im Format der CocktailBerry-Schnittstelle herunter (gespeicherter Stand).
+- **Rezepte importieren** liest eine solche Datei oder die Antwort der CocktailBerry-Schnittstelle (/api/cocktails). Drinks mit gleichem Namen bekommen Zutaten, Mengen und „alkoholfrei“; neue Drinks kommen ausgeblendet dazu. Beschreibung, Sponsor, Bild, Garnitur und Arbeitsschritte bleiben. Danach prüfen und speichern.
 
 ## Prüfen und öffnen
 „Übersicht & Öffnen“ listet, was noch fehlt. Jede Meldung hat den Link **Zur Stelle →**, der direkt zum Feld springt. Erst ohne Fehler lässt sich die Veranstaltung öffnen. Vorher kannst du am iPad testen: Bestellungen in Entwürfen bekommen T-Nummern und lassen sich wieder löschen.`,

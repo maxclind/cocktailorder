@@ -124,11 +124,11 @@ function purgeOrderPersonalData(order) {
 // Grundentscheidungen pro Veranstaltung (Admin → Grunddaten, ganz oben). Ausgeschaltete Bereiche
 // behalten ihre Daten, wirken aber nicht und sind in der Oberfläche ausgeblendet.
 // donation nutzt den vorhandenen Schalter settings.donation.enabled.
-const FEATURE_KEYS = ['paid', 'groups', 'stations'];
+const FEATURE_KEYS = ['paid', 'groups', 'stations', 'cocktailberry'];
 function features(event) {
   const s = (event && event.settings) || {};
   const f = s.features || {};
-  return { paid: !!f.paid, groups: !!f.groups, stations: !!f.stations, donation: !!(s.donation && s.donation.enabled) };
+  return { paid: !!f.paid, groups: !!f.groups, stations: !!f.stations, cocktailberry: !!f.cocktailberry, donation: !!(s.donation && s.donation.enabled) };
 }
 
 // Ältere Veranstaltungen ohne settings.features: aus dem bisherigen Stand ableiten, damit nichts verschwindet.
@@ -140,6 +140,7 @@ function migrateFeatures(event) {
     paid: items.some((d) => Number.isInteger(d.priceCents) && d.priceCents > 0) || !!(s.payment && s.payment.mode && s.payment.mode !== 'none'),
     groups: Array.isArray(s.priorityGroups) && s.priorityGroups.length > 0,
     stations: Array.isArray(s.stations) && s.stations.length > 1,
+    cocktailberry: (event.drinks || []).some((d) => d.recipe && Array.isArray(d.recipe.items) && d.recipe.items.length > 0),
   };
   return true;
 }
@@ -631,7 +632,7 @@ function emptyEvent(name) {
       monitorReadyMinutes: 10,
       monitor: { ...DEFAULT_MONITOR },
       priorityGroups: [],
-      features: { paid: false, groups: false, stations: false }, // Grundentscheidungen, siehe features()
+      features: { paid: false, groups: false, stations: false, cocktailberry: false }, // Grundentscheidungen, siehe features()
       stations: DEFAULT_STATIONS.map((x) => ({ ...x })),
       currency: 'EUR',
       maxItemsPerOrder: 1, // Artikel je normaler Bestellung (Gruppen: drinksPerOrder)
@@ -669,7 +670,7 @@ function emptyDrink() {
     alcoholNote: '',
     imageUrl: '',
     story: '',
-    recipe: { amounts: '', steps: '', garnish: '', glass: '' },
+    recipe: { amounts: '', steps: '', garnish: '', glass: '', items: [] }, // items: [{ name, amountMl, alcohol, hand }] (CocktailBerry)
     status: 'hidden',
     soldOut: false,
     sponsorOrgIds: [],

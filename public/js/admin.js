@@ -12,12 +12,18 @@
     { id: 'joint', title: 'Alle Drinks gemeinsam gesponsert', help: 'Mindestens zwei Organisationen, in der gewünschten Anzeigereihenfolge.' },
     { id: 'perDrink', title: 'Sponsoren pro Drink festlegen', help: 'Jeder Drink bekommt eine oder mehrere Organisationen.' },
   ];
+  // Leerer Drink (gleiche Felder wie emptyDrink im Server)
+  const newDrink = () => ({ id: `drk_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: '', categoryId: state.draft && state.draft.categories[0] ? state.draft.categories[0].id : null, shortDescription: '', ingredients: [], allergens: '', alcoholFree: false, alcoholNote: '', imageUrl: '', story: '', recipe: { amounts: '', steps: '', garnish: '', glass: '', items: [] }, status: 'hidden', soldOut: false, sponsorOrgIds: [], kind: 'drink', stationId: 'bar', stock: null, initialStock: null, priceCents: null, vatRate: null, sellerOrgId: null, maxPerOrder: null, allergenCodes: [] });
+  const CBY = window.CB_COCKTAILBERRY;
+  // Rezeptzeilen geändert → Mengentext für die Bar neu erzeugen
+  const syncRecipeText = (dr) => { if (dr.recipe && (dr.recipe.items || []).length) dr.recipe.amounts = CBY.amountsText(dr.recipe.items); };
+
   // 14 Hauptallergene nach LMIV (gleiche Liste wie server/domain.js)
   const ALLERGENS = [['gluten', 'Gluten'], ['crustaceans', 'Krebstiere'], ['eggs', 'Eier'], ['fish', 'Fisch'], ['peanuts', 'Erdnüsse'], ['soy', 'Soja'], ['milk', 'Milch'], ['nuts', 'Schalenfrüchte'], ['celery', 'Sellerie'], ['mustard', 'Senf'], ['sesame', 'Sesam'], ['sulphites', 'Sulfite'], ['lupin', 'Lupinen'], ['molluscs', 'Weichtiere']].map(([id, name]) => ({ id, name }));
   // Grundentscheidungen der Veranstaltung (Grunddaten, ganz oben). Spende nutzt settings.donation.enabled.
   const feat = (d = state.draft) => {
     const f0 = (d && d.settings && d.settings.features) || {};
-    return { paid: !!f0.paid, groups: !!f0.groups, stations: !!f0.stations, donation: !!(d && d.settings && d.settings.donation && d.settings.donation.enabled) };
+    return { paid: !!f0.paid, groups: !!f0.groups, stations: !!f0.stations, cocktailberry: !!f0.cocktailberry, donation: !!(d && d.settings && d.settings.donation && d.settings.donation.enabled) };
   };
   // Bereiche, die nur bei eingeschalteter Grundentscheidung in der Navigation stehen
   const SECTION_FEATURE = { groups: 'groups', donation: 'donation' };
@@ -318,7 +324,7 @@
     const w = state.previewOrientation === 'landscape' ? 1024 : 768;
     const h = state.previewOrientation === 'landscape' ? 768 : 1024;
     const scale = 0.55;
-    d.settings.features = { paid: false, groups: false, stations: false, ...(d.settings.features || {}) };
+    d.settings.features = { paid: false, groups: false, stations: false, cocktailberry: false, ...(d.settings.features || {}) };
     if (!d.settings.donation) d.settings.donation = { enabled: false, options: [] };
     if (d.settings.features.paid && d.settings.payment && d.settings.payment.mode === 'none') d.settings.payment.mode = 'manual';
     return html`<h2>Grunddaten & Einstieg</h2>
@@ -328,6 +334,7 @@
           <label class="check"><input type="checkbox" data-bind="settings.features.paid" data-rerender ${d.settings.features.paid ? 'checked' : ''}> <span><strong>Auch kostenpflichtige Artikel</strong> (z. B. Snacks) <small class="muted">Aus: alles ist kostenlos und gesponsert, keine Preis- und Bezahlfelder.</small></span></label>
           <label class="check"><input type="checkbox" data-bind="settings.features.groups" data-rerender ${d.settings.features.groups ? 'checked' : ''}> <span><strong>★ Bevorzugte Gruppen</strong> <small class="muted">Mitglieder mit persönlichem Code, Ehrengäste mit Gruppenlink, Zeitfenster.</small></span></label>
           <label class="check"><input type="checkbox" data-bind="settings.donation.enabled" data-rerender ${d.settings.donation.enabled ? 'checked' : ''}> <span><strong>Freiwillige Spende</strong> <small class="muted">Spendenmöglichkeiten nach der Bestellung.</small></span></label>
+          <label class="check"><input type="checkbox" data-bind="settings.features.cocktailberry" data-rerender ${d.settings.features.cocktailberry ? 'checked' : ''}> <span><strong>Rezepte mit CocktailBerry austauschen</strong> <small class="muted">Zutaten mit Mengen in ml, Import und Export für Cocktailmaschinen mit CocktailBerry.</small></span></label>
           <label class="check"><input type="checkbox" data-bind="settings.features.stations" data-rerender ${d.settings.features.stations ? 'checked' : ''}> <span><strong>Mehrere Ausgabestationen</strong> <small class="muted">z. B. Bar und Snacktheke, mit Stationsfilter an der Bar.</small></span></label>
         </div>
       </section>
@@ -457,6 +464,21 @@
       ${ids.length === 0 ? (feat().paid && dr.priceCents > 0 ? html`<span class="pill pill-muted">kostenpflichtig, ohne Sponsor</span>` : html`<span class="pill pill-danger">kein Sponsor</span>`) : ''}</div>`;
   }
 
+  // Zutaten mit Mengen (CocktailBerry): Name, ml, Vol.-%, von Hand
+  function recipeItemsEditor(dr) {
+    const items = (dr.recipe && dr.recipe.items) || [];
+    return html`<div class="f wide"><span>Zutaten mit Mengen (für CocktailBerry)</span>
+      <table class="ritems"><thead><tr><th>Zutat</th><th>ml</th><th>Vol.-%</th><th>von Hand</th><th></th></tr></thead><tbody>
+      ${items.map((x, i) => html`<tr>
+        <td><input type="text" data-ritem="${dr.id}" data-index="${i}" data-field="name" value="${x.name}" maxlength="60" placeholder="z. B. Gin"></td>
+        <td><input type="number" data-ritem="${dr.id}" data-index="${i}" data-field="amountMl" value="${x.amountMl || ''}" min="0" max="2000" style="width:5rem"></td>
+        <td><input type="number" data-ritem="${dr.id}" data-index="${i}" data-field="alcohol" value="${x.alcohol || 0}" min="0" max="100" style="width:4.5rem"></td>
+        <td><input type="checkbox" data-ritem="${dr.id}" data-index="${i}" data-field="hand" ${x.hand ? 'checked' : ''} title="Wird von Hand zugegeben (z. B. Eis, Minze)"></td>
+        <td><button class="btn btn-sm btn-ghost" data-act="remove-ritem" data-drink="${dr.id}" data-index="${i}" aria-label="Zutat entfernen">✕</button></td></tr>`)}
+      </tbody></table>
+      <div class="row"><button class="btn btn-sm" data-act="add-ritem" data-drink="${dr.id}">+ Zutat</button><small class="muted">Mengen in ml (4 cl = 40 ml). Ändert den Mengentext für die Bar automatisch.</small></div></div>`;
+  }
+
   function viewDrinks() {
     const d = state.draft;
     const catOpts = d.categories.map((c) => ({ value: c.id, label: c.name }));
@@ -499,7 +521,8 @@
             <div class="f wide"><span>Für das Barteam (nicht für Gäste sichtbar)</span></div>
             ${f('Glas', text(`drinks.#${dr.id}.recipe.glass`))}
             ${f('Garnitur', text(`drinks.#${dr.id}.recipe.garnish`))}
-            ${f('Rezeptmengen', area(`drinks.#${dr.id}.recipe.amounts`, 'rows="2"'), '', true)}
+            ${fe.cocktailberry ? recipeItemsEditor(dr) : ''}
+            ${f('Rezeptmengen', area(`drinks.#${dr.id}.recipe.amounts`, 'rows="2"'), fe.cocktailberry && ((dr.recipe && dr.recipe.items) || []).length ? 'Wird aus den Zutaten oben erzeugt.' : '', true)}
             ${f('Arbeitsschritte', area(`drinks.#${dr.id}.recipe.steps`, 'rows="3"'), '', true)}
             <div class="f wide"><span>${fe.paid ? 'Verkauf, Menge und Bestand' : 'Menge und Bestand'}</span>${fe.paid ? html`<small>Ohne Preis ist der Artikel kostenlos und braucht einen Sponsor. Mit Preis ist er kostenpflichtig; Sponsor nur, wenn im Modus „pro Drink“ ausdrücklich zugeordnet.</small>` : ''}</div>
             ${fe.paid ? f('Preis in € (leer = kostenlos)', html`<input type="text" inputmode="decimal" data-priceeuro="${dr.id}" value="${euro(dr.priceCents)}" placeholder="z. B. 3,50">`) : ''}
@@ -514,6 +537,12 @@
         </div>`;
       })}
       <p style="margin-top:1rem"><button class="btn btn-primary" data-act="add-drink">+ Drink hinzufügen</button></p></section>
+      ${fe.cocktailberry ? html`<section class="card stack" style="margin-top:1.5rem"><h3 style="margin:0">CocktailBerry</h3>
+        <p class="small muted" style="margin:0">Rezepte im Format der <a href="https://github.com/AndreWohnsland/CocktailBerry" target="_blank" rel="noopener">CocktailBerry</a>-API austauschen. Der Export enthält alle Drinks mit Zutaten in ml. Beim Import werden Drinks mit gleichem Namen ergänzt (Zutaten, Mengen, alkoholfrei), neue kommen ausgeblendet dazu. Beschreibung, Sponsor, Bild, Garnitur und Arbeitsschritte bleiben unverändert. Danach wie gewohnt speichern.</p>
+        <div class="row"><a class="btn btn-sm" href="/api/admin/events/${d.id}/cocktailberry.json">Rezepte exportieren (CocktailBerry-JSON)</a>
+          <label class="btn btn-sm">Rezepte importieren …<input type="file" id="cbyImport" accept=".json,application/json" hidden></label>
+          ${state.dirty ? html`<span class="small muted">Der Export enthält den gespeicherten Stand.</span>` : ''}</div>
+      </section>` : ''}
       <section class="card stack" style="margin-top:1.5rem"><h3 style="margin:0">${[fe.stations ? 'Stationen' : '', 'Mengen', fe.paid ? 'Bezahlung' : ''].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' und $1')}</h3>
         <p class="small muted" style="margin:0">${fe.paid ? 'Die Anbindung an SumUp-Kartenterminals ist vorbereitet, aber noch nicht gebaut. ' : ''}Weitere Möglichkeiten (kostenpflichtige Artikel, mehrere Stationen) schaltest du unter <a href="#" data-section-jump="basics">Grunddaten</a> ein.</p>
         ${fe.stations ? html`<div class="f wide"><span>Stationen</span><div class="row">${d.settings.stations.map((st) => html`<span class="org-chip"><input type="text" data-bind="settings.stations.#${st.id}.name" value="${st.name}" style="border:0;width:9rem;font-weight:600">${d.settings.stations.length > 1 ? html`<button class="btn btn-sm btn-ghost" data-stationremove="${st.id}" aria-label="Station entfernen">✕</button>` : ''}</span>`)}
@@ -1120,6 +1149,31 @@ Bis bald am Stand!`;
       }
       return;
     }
+    if (el.dataset.ritem) {
+      const dr = state.draft.drinks.find((x) => x.id === el.dataset.ritem);
+      const it = dr && dr.recipe && dr.recipe.items[Number(el.dataset.index)];
+      if (it) {
+        const fld = el.dataset.field;
+        it[fld] = fld === 'hand' ? el.checked : fld === 'name' ? el.value.trim() : Math.max(0, Math.round(Number(el.value) || 0));
+        syncRecipeText(dr);
+        changed();
+        // Mengentext direkt aktualisieren, ohne neu zu zeichnen (Fokus bleibt im Feld)
+        const ta = main.querySelector(`[data-bind="drinks.#${dr.id}.recipe.amounts"]`);
+        if (ta) ta.value = dr.recipe.amounts;
+      }
+      return;
+    }
+    if (el.id === 'cbyImport' && el.files && el.files[0]) {
+      try {
+        const imported = CBY.parseImport(await el.files[0].text());
+        const d = state.draft;
+        const r = CBY.applyImport(d.drinks, imported, { newDrink, categoryId: d.categories[0] ? d.categories[0].id : null });
+        changed({ rerender: true });
+        CB.toast(`CocktailBerry: ${r.updated.length} Drinks ergänzt, ${r.added.length} neu (ausgeblendet). Bitte prüfen und speichern.`, 'ok', 7000);
+      } catch (err) { CB.toast(`Import nicht möglich: ${err.message}`, 'error', 7000); }
+      el.value = '';
+      return;
+    }
     if (el.dataset.allergen) {
       const dr = state.draft.drinks.find((x) => x.id === el.dataset.allergen);
       if (dr) {
@@ -1362,8 +1416,18 @@ Bis bald am Stand!`;
         case 'add-cat': d.categories.push({ id: `cat_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: 'Neue Kategorie' }); changed({ rerender: true }); break;
         case 'add-drink': {
           const id = `drk_${CB.uuid().replace(/-/g, '').slice(0, 12)}`;
-          d.drinks.push({ id, name: '', categoryId: d.categories[0] ? d.categories[0].id : null, shortDescription: '', ingredients: [], allergens: '', alcoholFree: false, alcoholNote: '', imageUrl: '', story: '', recipe: { amounts: '', steps: '', garnish: '', glass: '' }, status: 'hidden', soldOut: false, sponsorOrgIds: [], kind: 'drink', stationId: 'bar', stock: null, initialStock: null, priceCents: null, vatRate: null, sellerOrgId: null, maxPerOrder: null, allergenCodes: [] });
+          d.drinks.push({ ...newDrink(), id });
           state.openDrink = id; changed({ rerender: true }); break;
+        }
+        case 'add-ritem': {
+          const dr = d.drinks.find((x) => x.id === b.dataset.drink);
+          if (dr) { dr.recipe = { ...(dr.recipe || {}), items: [...((dr.recipe && dr.recipe.items) || []), { name: '', amountMl: 0, alcohol: 0, hand: false }] }; changed({ rerender: true }); }
+          break;
+        }
+        case 'remove-ritem': {
+          const dr = d.drinks.find((x) => x.id === b.dataset.drink);
+          if (dr) { dr.recipe.items.splice(Number(b.dataset.index), 1); syncRecipeText(dr); changed({ rerender: true }); }
+          break;
         }
         case 'add-donation': {
           d.settings.donation = { ...DONATION_DEFAULTS, ...(d.settings.donation || {}) };

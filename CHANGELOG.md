@@ -2,6 +2,9 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.8.0 – 2026-12-09
+- **Rezepte mit CocktailBerry austauschen** (Schalter in den Grunddaten): Zutaten mit Mengen in ml, Alkohol und „von Hand“ pro Drink, Mengentext für die Bar wird daraus erzeugt. Export und Import im Format der CocktailBerry-Schnittstelle; beim Import werden Drinks nach Namen ergänzt, neue kommen ausgeblendet dazu.
+
 ## 1.7.0 – 2026-12-09
 - **Datenschutz & Löschfrist** (neuer Bereich): Frist pro Veranstaltung, Standard 30 Tage nach dem Beenden. Danach löscht der Server Rufnamen, Browser-Kennungen und Mitgliederbezug automatisch, die Auswertung bleibt. Knopf „Personenbezogene Daten jetzt löschen“. Datenschutzhinweis mit eigenem Text, auf iPad und Handy unter „Datenschutz“.
 - Vorbereitung Onlinebetrieb: Mandanten-ID an Veranstaltungen, Sitzungen, Mitgliedern und Medien (lokal ein Mandant „local“), Speicherformat mit Versionsnummer und automatischer Umstellung beim Start (mit Sicherungskopie).

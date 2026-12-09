@@ -11,6 +11,7 @@ const { createRepository } = require('./repository');
 const { createRateLimiter } = require('./ratelimit');
 const { loadConfig, peerIsTrustedProxy, normalizeIp } = require('./config');
 const D = require('./domain');
+const CBY = require('../public/js/cocktailberry');
 const qrcode = require('./vendor/qrcode-generator');
 
 qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
@@ -694,6 +695,8 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       base.ingredients = (base.ingredients || []).map((x) => String(x).trim()).filter(Boolean);
       base.sponsorOrgIds = [...new Set(base.sponsorOrgIds || [])];
       base.recipe = { amounts: '', steps: '', garnish: '', glass: '', ...(base.recipe || {}) };
+      base.recipe.items = CBY.normalizeItems(base.recipe.items).slice(0, 30);
+      if (!base.ingredients.length && base.recipe.items.length) base.ingredients = base.recipe.items.map((x) => x.name);
       return base;
     });
     next.organizations = (next.organizations || []).map((o) => ({ ...D.emptyOrganization(), ...o, name: String(o.name || '').trim() }));
@@ -1332,6 +1335,14 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const ev = await getEventOr404(params.id);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="veranstaltung-${ev.slug}.json"` });
     res.end(JSON.stringify({ exportedAt: D.nowIso(), event: ev }, null, 2));
+  });
+
+  // Rezepte im Format der CocktailBerry-API (Austausch mit Cocktailmaschinen)
+  route('GET', '/api/admin/events/:id/cocktailberry.json', async (req, res, { params }) => {
+    requireStaff(req, 'admin');
+    const ev = await getEventOr404(params.id);
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="cocktailberry-${ev.slug}.json"` });
+    res.end(JSON.stringify(CBY.exportData(ev.drinks, { source: `Cocktailbestellung: ${ev.name}` }), null, 2));
   });
 
   route('GET', '/api/admin/events/:id/orders.csv', async (req, res, { params }) => {

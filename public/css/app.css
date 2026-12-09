@@ -380,3 +380,9 @@ table.t th { background: #f6f7f4; font-size: .85rem; }
 .privacy-link { text-align: center; margin: 1.5rem 0 .5rem; }
 .privacy-link button { background: none; border: 0; color: inherit; opacity: .7; text-decoration: underline; font: inherit; font-size: .9rem; cursor: pointer; padding: .4rem; }
 .privacy-text { white-space: pre-line; }
+
+/* Zutaten mit Mengen (CocktailBerry) */
+.ritems { border-collapse: collapse; width: 100%; margin: .3rem 0; }
+.ritems th { text-align: left; font-size: .8rem; font-weight: 600; padding: .2rem .3rem; }
+.ritems td { padding: .2rem .3rem; }
+.ritems td:first-child input { width: 100%; }

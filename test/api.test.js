@@ -1066,3 +1066,28 @@ test('Grenzen: Anfragegröße, Live-Verbindungen je IP, Ratenbegrenzung', async 
   assert.equal(await open(), 429);
   for (const ac of ctrls) ac.abort();
 });
+
+test('CocktailBerry: Rezeptzeilen speichern und exportieren', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
+  const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
+  const seeded = await require('../server/seed').seedDemoEvent(app.repo);
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const staff = client(base);
+  await staff('POST', '/api/login', { password: 'admin-geheim-1' });
+  let ev = (await staff('GET', `/api/admin/events/${seeded.id}`)).data.event;
+  assert.equal(ev.settings.features.cocktailberry, false);
+  const drinks = ev.drinks.map((d, i) => (i === 0 ? { ...d, recipe: { ...d.recipe, items: [{ name: ' Gin ', amountMl: '40', alcohol: 140, hand: 0 }, { name: '', amountMl: 5 }] } } : d));
+  const r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, drinks, settings: { features: { ...ev.settings.features, cocktailberry: true } } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  ev = r.data.event;
+  assert.equal(ev.settings.features.cocktailberry, true);
+  assert.deepEqual(ev.drinks[0].recipe.items, [{ name: 'Gin', amountMl: 40, alcohol: 100, hand: false }], 'bereinigt und begrenzt');
+  const ex = await staff('GET', `/api/admin/events/${ev.id}/cocktailberry.json`);
+  assert.equal(ex.status, 200);
+  assert.match(ex.headers.get('content-disposition'), /cocktailberry-/);
+  assert.equal(ex.data.cocktails.length, 1);
+  assert.equal(ex.data.cocktails[0].name, ev.drinks[0].name);
+  assert.equal((await client(base)('GET', `/api/admin/events/${ev.id}/cocktailberry.json`)).status, 401);
+});
