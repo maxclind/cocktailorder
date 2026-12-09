@@ -35,15 +35,12 @@ In **Administration → Gästezugang & QR-Codes** die Handybestellung einschalte
 
 ### Variante B: öffentlicher HTTPS-Zugang (Mobilfunk/Internet)
 
-Separat einzurichten. Es braucht eine Internetverbindung am Laptop und einen Tunnel oder Reverse-Proxy mit HTTPS, der auf `http://localhost:8080` zeigt. Beispiele:
-
-* **Cloudflare Tunnel** (`cloudflared tunnel --url http://localhost:8080` für einen schnellen Test, für den Einsatz ein benannter Tunnel mit eigener Domain)
-* ein Reverse-Proxy (Caddy, nginx) auf einem Server, der per VPN den Laptop erreicht
+Separat einzurichten, Schritt für Schritt in **[docs/INTERNET.md](INTERNET.md)**: ein eigener vServer mit **Caddy** (HTTPS) und einem **WireGuard**-Tunnel zum Stand-Rechner, alles Open Source, kein externer Tunneldienst. Beispielkonfigurationen liegen in `deploy/`. Grundsätzlich geht jeder Reverse-Proxy mit HTTPS, der den Stand auf Port 8080 erreicht.
 
 Dann in der Administration die **öffentliche Adresse** eintragen, z. B. `https://drinks.example.org/m`. Wichtig:
 
 * Über diesen Hostnamen liefert der Server **nur Gästeseiten**. `/bar`, `/admin`, `/login` und alle Team-Schnittstellen sind dort gesperrt bzw. werden auf `/m` umgeleitet. Weitere öffentliche Hostnamen lassen sich mit `PUBLIC_HOSTS=host1,host2` angeben.
-* Der Tunnel muss den ursprünglichen Host als `Host` oder `X-Forwarded-Host` weitergeben (Cloudflare macht das automatisch).
+* Der Proxy muss den ursprünglichen Host als `Host` oder `X-Forwarded-Host` weitergeben (Caddy macht das automatisch). Zusätzlich `PUBLIC_PEERS` setzen, dann ist alles aus dem Tunnel öffentlich, egal welcher Host.
 * Schutz gegen Missbrauch: pro Handy höchstens eine offene Bestellung (einstellbar) und höchstens 20 Handybestellungen je IP in 10 Minuten. Bei Bedarf schaltet die Bar die Handybestellung unter „Verfügbarkeit“ sofort ab.
 
 ### Einstellungen für den Betrieb hinter Tunnel oder Proxy
@@ -54,7 +51,8 @@ Ohne diese Variablen läuft alles wie bisher lokal. Sie werden beim Start gesetz
 |---|---|
 | `PUBLIC_BASE_URL` | Öffentliche Adresse, z. B. `https://drinks.example.org`. Muss `https://` sein. Ihr Hostname gilt automatisch als öffentlicher Host (nur Gästeseiten). |
 | `PUBLIC_HOSTS` | Weitere öffentliche Hostnamen, durch Komma getrennt. |
-| `TRUST_PROXY` | Wem die Weiterleitungs-Header (`X-Forwarded-For`, `CF-Connecting-IP`, `X-Forwarded-Proto`) geglaubt werden: `loopback` (Tunnel läuft auf dem Laptop, z. B. cloudflared), eine Liste von IPs oder `true` für alle. Ohne die Variable werden diese Header ignoriert, sonst könnte jeder das Bestell-Limit pro IP umgehen. |
+| `PUBLIC_PEERS` | IP-Adressen, deren Anfragen immer als öffentlich gelten (nur Gästeseiten), z. B. die Tunnel-Adresse des vServers `10.77.0.1`. Zweite Sperre unabhängig vom Host-Header. |
+| `TRUST_PROXY` | Wem die Weiterleitungs-Header (`X-Forwarded-For`, `CF-Connecting-IP`, `X-Forwarded-Proto`) geglaubt werden: `loopback` (Proxy läuft auf demselben Rechner), eine Liste von IPs (bei WireGuard: `10.77.0.1`) oder `true` für alle. Ohne die Variable werden diese Header ignoriert, sonst könnte jeder das Bestell-Limit pro IP umgehen. |
 | `COOKIE_SECURE` | `auto` (Standard): Team-Sitzungen über HTTPS bekommen ein sicheres Cookie `__Host-cb_staff`, dazu HSTS. `true`/`false` erzwingt es. |
 | `DATA_DIR` | Ordner für Daten (Standard `data/`). |
 | `STORAGE` | Speicherart, derzeit nur `json`. Vorbereitet für eine spätere Datenbank im Onlinebetrieb. |

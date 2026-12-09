@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.8.0',
+    version: '1.9.0',
     topics: [
       {
         id: 'start',
@@ -144,7 +144,7 @@ Mit dem Haken „In diesem Zeitfenster bestellen nur bevorzugte Gruppen“ oder 
 
 ## Zwei Wege
 - **Stand-WLAN:** Gäste verbinden sich mit dem WLAN und öffnen die Bestellseite auf dem Laptop. Funktioniert ohne Internet.
-- **Öffentliche HTTPS-Adresse:** über einen Tunnel (z. B. Cloudflare). Dort sind nur Gästeseiten erreichbar, nie Bar oder Administration. Einrichtung siehe docs/BETRIEB.md.
+- **Öffentliche HTTPS-Adresse (Handy übers Internet):** über einen eigenen vServer mit WireGuard-Tunnel zum Stand und Caddy für HTTPS. Dort sind nur Gästeseiten erreichbar, nie Bar oder Administration. Der Stand läuft parallel lokal weiter, auch wenn das Internet ausfällt. Einrichtung siehe docs/INTERNET.md.
 
 ## Einstellungen
 - **Handybestellung erlauben:** für alle Gäste. Bevorzugte Gruppen dürfen auch ohne.

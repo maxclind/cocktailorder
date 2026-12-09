@@ -250,7 +250,10 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
 
   // Öffentlich ist eine Anfrage, wenn Host ODER X-Forwarded-Host ein öffentlicher Hostname ist.
   // (Das Ausschließen von Bar/Admin darf ein Header nur verschärfen, nie lockern.)
+  // PUBLIC_PEERS: Alles, was direkt von diesen Adressen kommt (z. B. der vServer am anderen Ende
+  // des WireGuard-Tunnels), ist öffentlich, egal welcher Host-Header mitkommt.
   async function detectPublicHost(req) {
+    if (config.publicPeers && config.publicPeers.includes(normalizeIp(req.socket.remoteAddress))) return true;
     const hosts = new Set(config.publicHosts);
     const ev = await repo.getActiveEvent();
     const pub = ev && ev.settings.guestAccess.publicUrl;

@@ -1,0 +1,56 @@
+# Caddy auf dem vServer: HTTPS für die Handybestellung, weitergeleitet durch den WireGuard-Tunnel.
+# Anpassen: drinks.example.org (eure Domain), 10.77.0.2 (Tunnel-IP des Stand-Rechners).
+# Caddy holt das HTTPS-Zertifikat selbst (Let's Encrypt), sobald die Domain auf den vServer zeigt
+# und die Ports 80 und 443 offen sind.
+#
+# Durchgelassen werden NUR die Pfade, die die Gästeseite braucht. Bar, Administration, Anmeldung,
+# Monitor und alle Team-Schnittstellen kommen hier gar nicht erst an. Die App sperrt sie zusätzlich
+# selbst (PUBLIC_BASE_URL / PUBLIC_PEERS), es gibt also zwei unabhängige Sperren.
+# test/internet.test.js prüft diese Liste gegen die App.
+
+drinks.example.org {
+	# Liste der Gäste-Pfade (bei neuen Gäste-Schnittstellen hier ergänzen)
+	@gast {
+		method GET HEAD POST
+		path /m /e/*/m /api/guest/* /api/stream /api/health /api/session /api/qr.svg /go/* /js/* /css/* /media/*
+	}
+
+	handle @gast {
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy 10.77.0.2:8080 {
+			# Live-Updates (Server-Sent Events) sofort durchreichen
+			flush_interval -1
+			# Stand nicht erreichbar (Laptop zu, Tunnel weg): schnell eine Fehlerseite statt Hängen
+			transport http {
+				dial_timeout 5s
+			}
+		}
+	}
+
+	# Startseite und Kurzlink /e/<kurzname> führen zur Getränkekarte
+	redir / /m 302
+	@kurz path_regexp kurz ^/e/([a-z0-9-]+)/?$
+	redir @kurz /e/{re.kurz.1}/m 302
+
+	# Alles andere (/bar, /admin, /login, /monitor, /api/admin/…, /api/bar/…) gibt es öffentlich nicht
+	handle {
+		respond "Nicht gefunden" 404
+	}
+
+	# Stand offline: verständliche Meldung statt „502 Bad Gateway“
+	handle_errors 502 503 504 {
+		header Content-Type "text/html; charset=utf-8"
+		respond "<!doctype html><meta name=viewport content='width=device-width'><title>Gerade nicht erreichbar</title><body style='font-family:system-ui;padding:2rem;max-width:30rem;margin:auto'><h1>Bestellung gerade nicht erreichbar</h1><p>Der Stand ist im Moment nicht online. Bitte direkt am Stand bestellen oder es gleich noch einmal versuchen.</p>" 503
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		-Server
+	}
+
+	# Kein log-Block: Caddy schreibt dann keine Zugriffsprotokolle mit Gäste-IP-Adressen.
+}
