@@ -8,6 +8,7 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { createRepository } = require('./repository');
+const { createRateLimiter } = require('./ratelimit');
 const { loadConfig, peerIsTrustedProxy, normalizeIp } = require('./config');
 const D = require('./domain');
 const qrcode = require('./vendor/qrcode-generator');
@@ -146,8 +147,35 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   }
   const port_ = config.port;
 
+  // ---------------------------------------------------------------- Aufbewahrungsfrist
+  async function purgePersonalData(ev, reason) {
+    const orders = await repo.listOrders({ eventId: ev.id });
+    const changed = orders.filter((o) => D.purgeOrderPersonalData(o));
+    if (changed.length) await repo.updateOrders(changed);
+    const fresh = await repo.getEvent(ev.id);
+    fresh.personalDataPurgedAt = D.nowIso();
+    fresh.personalDataPurgeReason = reason;
+    await repo.saveEvent(fresh);
+    return changed.length;
+  }
+  // Läuft beim Start und danach stündlich: geschlossene Veranstaltungen nach Ablauf der Frist bereinigen.
+  async function runRetention(now = Date.now()) {
+    let total = 0;
+    for (const ev of await repo.listEvents()) {
+      const due = D.purgeDueAt(ev);
+      if (!due || Date.parse(due) > now) continue;
+      if (ev.personalDataPurgedAt && Date.parse(ev.personalDataPurgedAt) >= Date.parse(ev.closedAt)) continue;
+      total += await repo.withLock(() => purgePersonalData(ev, 'retention'));
+    }
+    return total;
+  }
+  await runRetention();
+  const retentionTimer = setInterval(() => { runRetention().catch((err) => console.error('Aufbewahrungsfrist:', err.message)); }, 3600 * 1000);
+  retentionTimer.unref();
+
   const sseClients = new Set();
-  const rateBuckets = new Map();
+  const limits = config.limits || loadConfig({ argv: [], env: {} }).limits;
+  const limiter = createRateLimiter({ kind: 'memory' });
 
   // -------------------------------------------------------------------------
   // Hilfsfunktionen
@@ -158,20 +186,23 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     res.end(json);
   }
 
-  function readBody(req, limit = 1_000_000) {
+  function readBody(req, limit = limits.jsonBytes) {
     return new Promise((resolve, reject) => {
       const chunks = [];
       let size = 0;
+      let over = false;
       req.on('data', (c) => {
+        if (over) return; // Rest verwerfen, damit die Antwort 413 ankommt
         size += c.length;
         if (size > limit) {
-          reject(new HttpError(413, 'Anfrage zu groß'));
-          req.destroy();
+          over = true;
+          chunks.length = 0;
+          reject(new HttpError(413, `Anfrage zu groß (höchstens ${limit >= 1048576 ? `${Math.round(limit / 1048576)} MB` : `${Math.round(limit / 1024)} KB`}).`, { code: 'too_large' }));
           return;
         }
         chunks.push(c);
       });
-      req.on('end', () => resolve(Buffer.concat(chunks)));
+      req.on('end', () => { if (!over) resolve(Buffer.concat(chunks)); });
       req.on('error', reject);
     });
   }
@@ -274,16 +305,9 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     return chain[0] || peer;
   }
 
+  // Ratenbegrenzung über die Schnittstelle in server/ratelimit.js; RATE_LIMIT_FACTOR skaliert alle Werte.
   function rateLimit(key, max, windowMs) {
-    const now = Date.now();
-    const bucket = (rateBuckets.get(key) || []).filter((t) => now - t < windowMs);
-    if (bucket.length >= max) {
-      rateBuckets.set(key, bucket);
-      return false;
-    }
-    bucket.push(now);
-    rateBuckets.set(key, bucket);
-    return true;
+    return limiter.hit(key, Math.max(1, Math.round(max * limits.rateFactor)), windowMs);
   }
 
   // Live-Updates: Ein Abonnent mit Veranstaltung bekommt nur deren Änderungen.
@@ -641,6 +665,9 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       next.settings.workflow = D.WORKFLOWS.includes(next.settings.workflow) ? next.settings.workflow : 'full';
       next.settings.currency = /^[A-Z]{3}$/.test(next.settings.currency || '') ? next.settings.currency : 'EUR';
       next.settings.maxItemsPerOrder = Math.max(1, Math.min(10, Math.floor(Number(next.settings.maxItemsPerOrder) || 1)));
+      const priv = next.settings.privacy || {};
+      const days = Math.floor(Number(priv.retentionDays));
+      next.settings.privacy = { retentionDays: Number.isFinite(days) ? Math.max(1, Math.min(365, days)) : D.DEFAULT_RETENTION_DAYS, text: String(priv.text || '').slice(0, 3000) };
       const stIds = new Set();
       next.settings.stations = (Array.isArray(next.settings.stations) ? next.settings.stations : []).slice(0, 20).map((st) => {
         let id = String(st.id || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 30) || D.slugify(st.name || '') || D.newId('stn');
@@ -699,6 +726,9 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       orderCount: orders.filter((o) => !o.test).length,
       testOrderCount: orders.filter((o) => o.test).length,
       issues,
+      purgeDueAt: D.purgeDueAt(ev),
+      personalOrderCount: orders.filter((o) => o.callName || o.clientId || o.memberId || o.memberName).length,
+      privacyDefaultText: D.DEFAULT_PRIVACY_TEXT,
       effectiveSponsors: Object.fromEntries(ev.drinks.map((d) => [d.id, D.resolveSponsors(ev, d).map((o) => o.id)])),
     };
   }
@@ -921,9 +951,17 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       const ev = await resolveEvent({ query });
       if (ev) scope = ev.id;
     }
+    const ip = clientIp(req);
+    let fromIp = 0;
+    for (const c of sseClients) if (c.cbIp === ip) fromIp++;
+    if (fromIp >= limits.ssePerIp || sseClients.size >= limits.sseTotal) {
+      // retry-Hinweis: der Browser versucht es später erneut, die Seite lädt per Abfrage weiter.
+      throw new HttpError(429, 'Zu viele Live-Verbindungen. Bitte später erneut versuchen.', { code: 'sse_limit' });
+    }
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.write(`retry: 2000\nevent: hello\ndata: ${JSON.stringify({ at: Date.now() })}\n\n`);
     res.cbEventId = scope;
+    res.cbIp = ip;
     sseClients.add(res);
     req.on('close', () => sseClients.delete(res));
   });
@@ -1120,7 +1158,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
 
   route('POST', '/api/admin/events/import', async (req, res) => {
     requireStaff(req, 'admin');
-    const body = await readJson(req);
+    const body = await readJson(req, limits.importBytes);
     if (!body || !body.event || !Array.isArray(body.event.drinks)) throw new HttpError(400, 'Keine gültige Exportdatei.');
     const settings = { ...D.emptyEvent().settings, ...body.event.settings };
     if (!Array.isArray((body.event.settings || {}).priorityGroups)) delete settings.priorityGroups; // altes Format → umwandeln
@@ -1240,6 +1278,16 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     await repo.saveEvent(ev);
     broadcast('event', ev.id);
     send(res, 200, { event: await adminEventView(ev) });
+  });
+
+  // Personenbezogene Daten einer Veranstaltung sofort löschen (Rufnamen, Browser-Kennungen, Mitgliederbezug).
+  route('POST', '/api/admin/events/:id/purge-personal', async (req, res, { params }) => {
+    requireStaff(req, 'admin');
+    const ev = await getEventOr404(params.id);
+    if (ev.status === 'open') throw new HttpError(409, 'Die Veranstaltung ist noch geöffnet. Bitte zuerst schließen, sonst fehlen der Bar die Rufnamen.', { code: 'event_open' });
+    const n = await purgePersonalData(ev, 'manual');
+    broadcast('orders', ev.id);
+    send(res, 200, { purged: n, event: await adminEventView(await repo.getEvent(ev.id)) });
   });
 
   route('POST', '/api/admin/events/:id/reopen-draft', async (req, res, { params }) => {
@@ -1367,7 +1415,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   // innerhalb der Organisation; sonst neu. dryRun: true zeigt nur, was passieren würde.
   route('POST', '/api/admin/members/import', async (req, res) => {
     requireStaff(req, 'admin');
-    const body = await readJson(req, 5 * 1024 * 1024);
+    const body = await readJson(req, limits.importBytes);
     const ev = body.eventId ? await getEventOr404(body.eventId) : null;
     const rows = D.parseCsv(String(body.csv || ''));
     if (rows.length < 2) throw new HttpError(400, 'Die Datei enthält keine Mitglieder (erste Zeile muss die Spaltenüberschriften enthalten).');
@@ -1537,10 +1585,12 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const original = path.basename(String(query.get('name') || 'datei'));
     const ext = path.extname(original).toLowerCase();
     if (!UPLOAD_EXT.has(ext)) throw new HttpError(400, `Dateityp ${ext || '(ohne Endung)'} wird nicht unterstützt.`);
-    const buf = await readBody(req, 300 * 1024 * 1024);
+    if (Number(req.headers['content-length']) > limits.uploadBytes) throw new HttpError(413, `Datei zu groß (höchstens ${Math.round(limits.uploadBytes / 1048576)} MB).`, { code: 'too_large' });
+    const buf = await readBody(req, limits.uploadBytes);
     if (!buf.length) throw new HttpError(400, 'Leere Datei');
     const name = `${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}-${D.slugify(path.basename(original, ext))}${ext}`;
     fs.writeFileSync(path.join(repo.mediaDir, name), buf);
+    await repo.addMedia(name);
     send(res, 201, { url: `/media/${name}` });
   }, { lock: false });
 
@@ -1650,9 +1700,11 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   heartbeat.unref();
   server.on('close', () => {
     clearInterval(heartbeat);
+    clearInterval(retentionTimer);
+    limiter.close();
     for (const c of sseClients) c.end();
   });
-  return { server, repo, config, networkInfo, closeStreams: () => { for (const c of sseClients) c.end(); sseClients.clear(); } };
+  return { server, repo, config, networkInfo, runRetention, closeStreams: () => { for (const c of sseClients) c.end(); sseClients.clear(); } };
 }
 
 module.exports = { createApp };

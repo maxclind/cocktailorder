@@ -12,6 +12,13 @@
 //                                 Nur dann werden X-Forwarded-For / CF-Connecting-IP / X-Forwarded-Proto ausgewertet,
 //                                 und nur, wenn die Verbindung direkt von einem vertrauenswürdigen Proxy kommt.
 //   COOKIE_SECURE                 auto (Standard: Secure bei HTTPS) | true | false
+//   Grenzen (Schutz im Onlinebetrieb, lokal großzügig):
+//   MAX_JSON_KB                   Höchstgröße normaler Anfragen in KB, Standard 1024
+//   MAX_IMPORT_MB                 Höchstgröße für Veranstaltungs- und Mitgliederimporte in MB, Standard 20
+//   MAX_UPLOAD_MB                 Höchstgröße für hochgeladene Bilder/Videos in MB, Standard 300
+//   MAX_SSE_PER_IP                gleichzeitige Live-Verbindungen je IP-Adresse, Standard 50
+//   MAX_SSE_TOTAL                 gleichzeitige Live-Verbindungen insgesamt, Standard 1000
+//   RATE_LIMIT_FACTOR             Faktor auf alle Ratenbegrenzungen (z. B. 0.5 = strenger), Standard 1
 
 const path = require('node:path');
 
@@ -57,7 +64,20 @@ function loadConfig({ argv = process.argv, env = process.env, overrides = {} } =
   if (!['auto', 'true', 'false'].includes(cookieSecure)) throw new Error('COOKIE_SECURE muss auto, true oder false sein.');
   const publicHosts = String(pick('public-hosts', 'PUBLIC_HOSTS', '') || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
   if (publicBaseUrl) publicHosts.push(new URL(publicBaseUrl).host.toLowerCase());
+  const num = (argName, envName, fallback, min, max) => {
+    const v = Number(pick(argName, envName, fallback));
+    if (!Number.isFinite(v) || v < min || v > max) throw new Error(`${envName} muss eine Zahl zwischen ${min} und ${max} sein.`);
+    return v;
+  };
   return {
+    limits: {
+      jsonBytes: Math.round(num('max-json-kb', 'MAX_JSON_KB', 1024, 16, 102400) * 1024),
+      importBytes: Math.round(num('max-import-mb', 'MAX_IMPORT_MB', 20, 1, 1024) * 1024 * 1024),
+      uploadBytes: Math.round(num('max-upload-mb', 'MAX_UPLOAD_MB', 300, 1, 4096) * 1024 * 1024),
+      ssePerIp: Math.floor(num('max-sse-per-ip', 'MAX_SSE_PER_IP', 50, 1, 100000)),
+      sseTotal: Math.floor(num('max-sse-total', 'MAX_SSE_TOTAL', 1000, 1, 1000000)),
+      rateFactor: num('rate-limit-factor', 'RATE_LIMIT_FACTOR', 1, 0.01, 1000),
+    },
     port: Number(pick('port', 'PORT', 8080)),
     host: pick('host', 'HOST', '0.0.0.0'),
     dataDir: path.resolve(pick('data', 'DATA_DIR', path.join(__dirname, '..', 'data'))),

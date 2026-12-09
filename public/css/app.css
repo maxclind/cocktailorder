@@ -373,3 +373,10 @@ table.t th { background: #f6f7f4; font-size: .85rem; }
 .feature-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: .6rem 1.2rem; }
 .feature-list .check { align-items: flex-start; }
 .feature-list small { display: block; font-weight: 400; }
+
+/* Datenschutz */
+.privacy-preview { background: rgba(0,0,0,.04); border-radius: 10px; padding: .7rem .9rem; }
+.privacy-preview p { margin: .3rem 0 0; white-space: pre-line; }
+.privacy-link { text-align: center; margin: 1.5rem 0 .5rem; }
+.privacy-link button { background: none; border: 0; color: inherit; opacity: .7; text-decoration: underline; font: inherit; font-size: .9rem; cursor: pointer; padding: .4rem; }
+.privacy-text { white-space: pre-line; }

@@ -6,7 +6,30 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
+const DEFAULT_TENANT = 'local';
+
+// Umstellungen des Speicherformats, der Reihe nach. Vor der ersten Umstellung wird db.json
+// nach backups/db-vor-schema-<n>-<zeit>.json kopiert.
+const MIGRATIONS = {
+  // 2: Mandanten-ID an Veranstaltungen, Sitzungen, Mitgliedern und Medien (lokal genau ein Mandant)
+  2(data, { mediaDir }) {
+    data.tenants = Array.isArray(data.tenants) && data.tenants.length ? data.tenants : [{ id: DEFAULT_TENANT, name: 'Lokal' }];
+    for (const e of data.events) e.tenantId = e.tenantId || DEFAULT_TENANT;
+    for (const m of data.members) m.tenantId = m.tenantId || DEFAULT_TENANT;
+    for (const sess of Object.values(data.sessions)) sess.tenantId = sess.tenantId || DEFAULT_TENANT;
+    const known = new Set((data.media || []).map((x) => x.name));
+    data.media = data.media || [];
+    let files = [];
+    try { files = fs.readdirSync(mediaDir); } catch { /* kein Medienordner */ }
+    for (const name of files) {
+      if (known.has(name) || name.startsWith('.')) continue;
+      let createdAt = null;
+      try { createdAt = fs.statSync(path.join(mediaDir, name)).mtime.toISOString(); } catch { /* egal */ }
+      data.media.push({ name, tenantId: DEFAULT_TENANT, createdAt });
+    }
+  },
+};
 
 class Store {
   constructor(dataDir) {
@@ -16,13 +39,14 @@ class Store {
     this.mediaDir = path.join(dataDir, 'media');
     fs.mkdirSync(this.backupDir, { recursive: true });
     fs.mkdirSync(this.mediaDir, { recursive: true });
-    this.data = this.load();
     this.lastBackup = 0;
+    this.migratedFrom = null;
+    this.data = this.load();
   }
 
   load() {
     if (!fs.existsSync(this.file)) {
-      return { schemaVersion: SCHEMA_VERSION, activeEventId: null, events: [], orders: [], offerClicks: {}, donationClicks: {}, sessions: {}, config: {}, members: [] };
+      return { schemaVersion: SCHEMA_VERSION, tenants: [{ id: DEFAULT_TENANT, name: 'Lokal' }], activeEventId: null, events: [], orders: [], offerClicks: {}, donationClicks: {}, sessions: {}, config: {}, members: [], media: [] };
     }
     const raw = fs.readFileSync(this.file, 'utf8');
     const data = JSON.parse(raw);
@@ -33,6 +57,20 @@ class Store {
     data.orders = data.orders || [];
     data.events = data.events || [];
     data.members = data.members || [];
+    data.media = data.media || [];
+    const from = Number(data.schemaVersion) || 1;
+    if (from > SCHEMA_VERSION) {
+      throw new Error(`Die Datei ${this.file} stammt von einer neueren Programmversion (Speicherformat ${from}, dieses Programm kennt ${SCHEMA_VERSION}). Bitte das Programm aktualisieren.`);
+    }
+    if (from < SCHEMA_VERSION) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      fs.copyFileSync(this.file, path.join(this.backupDir, `db-vor-schema-${SCHEMA_VERSION}-${stamp}.json`));
+      for (let v = from + 1; v <= SCHEMA_VERSION; v++) if (MIGRATIONS[v]) MIGRATIONS[v](data, { mediaDir: this.mediaDir });
+      data.schemaVersion = SCHEMA_VERSION;
+      this.migratedFrom = from;
+      this.data = data;
+      this.save();
+    }
     return data;
   }
 
@@ -61,7 +99,7 @@ class Store {
   }
 
   pruneBackups(keep = 60) {
-    const files = fs.readdirSync(this.backupDir).filter((f) => f.startsWith('db-')).sort();
+    const files = fs.readdirSync(this.backupDir).filter((f) => f.startsWith('db-') && !f.startsWith('db-vor-schema-')).sort();
     for (const f of files.slice(0, Math.max(0, files.length - keep))) fs.unlinkSync(path.join(this.backupDir, f));
   }
 
@@ -78,4 +116,4 @@ class Store {
   }
 }
 
-module.exports = { Store, SCHEMA_VERSION };
+module.exports = { Store, SCHEMA_VERSION, DEFAULT_TENANT, MIGRATIONS };
