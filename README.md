@@ -97,7 +97,7 @@ Gäste sehen die Möglichkeiten nach der Bestellung: auf dem iPad als QR-Codes, 
 6. **Veranstaltung öffnen**: Testbestellungen werden gelöscht, die echten Nummern starten bei A-001.
 7. Nach der Messe **beenden**, unter „Auswertung & Export“ CSV und Kennzahlen sichern und für die nächste Veranstaltung **duplizieren**.
 
-Betrieb, Netzwerk, Notfallablauf und öffentlicher Zugang: [docs/BETRIEB.md](docs/BETRIEB.md). Handybestellung übers Internet mit WireGuard + Caddy: [docs/INTERNET.md](docs/INTERNET.md).
+Betrieb, Netzwerk, Notfallablauf und öffentlicher Zugang: [docs/BETRIEB.md](docs/BETRIEB.md). Handybestellung übers Internet mit WireGuard + Caddy: [docs/INTERNET.md](docs/INTERNET.md). Betrieb auf dem Raspberry Pi mit Autostart: [docs/RASPBERRYPI.md](docs/RASPBERRYPI.md).
 Annahmen und Entscheidungen: [docs/ANNAHMEN.md](docs/ANNAHMEN.md).
 
 ## Tests

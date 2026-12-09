@@ -1497,6 +1497,7 @@ Bis bald am Stand!`;
   }
 
   // Live: Änderungen anderer Geräte (z. B. Ausverkauft an der Bar) übernehmen, wenn nichts ungespeichert ist.
+  CB.checkClock();
   CB.live({
     onChange: async (msg) => {
       if (msg.topic !== 'event' || state.dirty || !state.draft || msg.eventId !== state.draft.id) return;

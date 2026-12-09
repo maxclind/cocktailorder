@@ -9,7 +9,7 @@
  (Server)     /kiosk        /bar          /monitor      /m
 ```
 
-* **Ein Laptop** führt den Server aus (`start.bat` bzw. `./start.sh`). Alle Daten liegen in `data/` auf diesem Laptop.
+* **Ein Laptop** führt den Server aus (`start.bat` bzw. `./start.sh`). Alle Daten liegen in `data/` auf diesem Laptop. Alternativ ein **Raspberry Pi**, der die App beim Einschalten selbst startet: [RASPBERRYPI.md](RASPBERRYPI.md).
 * Der Laptop braucht im Stand-WLAN eine **feste IP-Adresse**. Am einfachsten reservierst du sie im Router (DHCP-Reservierung), damit sich die Adresse nicht ändert.
 * Energiesparmodus und automatische Updates auf dem Laptop für die Messetage ausschalten. Netzteil anschließen.
 * Windows fragt beim ersten Start, ob Node.js im Netzwerk erreichbar sein darf. Für **private Netzwerke** erlauben.
