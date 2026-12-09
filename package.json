@@ -2,6 +2,7 @@
   "name": "cocktailbestellung",
   "version": "1.8.0",
   "private": true,
+  "license": "GPL-3.0-or-later",
   "description": "Lokal betriebene Bestell-App für gesponserte Drinks am Messestand",
   "engines": { "node": ">=20" },
   "scripts": {

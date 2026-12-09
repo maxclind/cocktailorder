@@ -128,3 +128,11 @@ server/
 public/        Seiten, CSS und JavaScript ohne Build-Schritt
 data/          Laufzeitdaten (nicht im Repository): db.json, backups/, media/
 ```
+
+## Lizenz
+
+Copyright (C) 2026 Max Lindemann
+
+Dieses Programm ist freie Software: Es darf unter den Bedingungen der **GNU General Public License**, Version 3 oder (nach Wahl) jeder späteren Version, weitergegeben und verändert werden. Es wird ohne jede Gewährleistung bereitgestellt. Den vollständigen Text enthält [LICENSE](LICENSE).
+
+Die GPLv3 passt zu [CocktailBerry](https://github.com/AndreWohnsland/CocktailBerry), das ebenfalls unter GPLv3 steht. Damit dürfen beide Projekte Code austauschen. Die mitgelieferte Bibliothek `server/vendor/qrcode-generator.js` steht weiter unter ihrer MIT-Lizenz.
