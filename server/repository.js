@@ -2,7 +2,7 @@
 // Speicherschicht. Der Rest des Servers spricht nur mit dieser Schnittstelle, nie direkt mit
 // store.data. Alle Methoden sind async und liefern Kopien: Wer etwas ändert, muss es mit der
 // passenden save-/update-Methode zurückschreiben. So lässt sich die JSON-Datei später durch eine
-// Datenbank (z. B. SQLite) ersetzen, ohne die Fachlogik anzufassen.
+// Datenbank ersetzen, ohne die Fachlogik anzufassen. Die SQLite-Umsetzung steht in sqlite-repository.js.
 //
 // Schreibende Abläufe, die erst lesen und dann schreiben (z. B. Bestellung mit Idempotenzschlüssel),
 // laufen in withLock(), damit sich zwei gleichzeitige Anfragen nicht in die Quere kommen.
@@ -180,9 +180,25 @@ class JsonRepository {
   }
 }
 
+// storage: 'auto' (Standard: SQLite, wenn Node es mitbringt, sonst JSON), 'sqlite' oder 'json'.
 function createRepository({ storage = 'json', dataDir, tenantId }) {
-  if (storage === 'json') return new JsonRepository(dataDir, { tenantId });
-  throw new Error(`Unbekannte Speicherart „${storage}“. Möglich ist derzeit: json.`);
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { SqliteRepository, sqliteAvailable } = require('./sqlite-repository');
+  const hasSqliteFile = fs.existsSync(path.join(dataDir, 'db.sqlite'));
+  const hasJsonFile = fs.existsSync(path.join(dataDir, 'db.json'));
+  let kind = storage;
+  if (kind === 'auto') {
+    if (sqliteAvailable()) kind = 'sqlite';
+    else if (hasSqliteFile) throw new Error(`Die Daten liegen in ${path.join(dataDir, 'db.sqlite')}, dafür braucht es Node.js 22.13 oder neuer (installiert: ${process.version}). Bitte Node.js aktualisieren.`);
+    else kind = 'json';
+  }
+  if (kind === 'sqlite') return new SqliteRepository(dataDir, { tenantId });
+  if (kind === 'json') {
+    if (hasSqliteFile && !hasJsonFile) throw new Error(`Die Daten liegen bereits in ${path.join(dataDir, 'db.sqlite')}. Mit STORAGE=json würde die App leer starten. Bitte STORAGE=auto oder sqlite verwenden.`);
+    return new JsonRepository(dataDir, { tenantId });
+  }
+  throw new Error(`Unbekannte Speicherart „${storage}“. Möglich: auto, sqlite, json.`);
 }
 
 module.exports = { JsonRepository, createRepository };

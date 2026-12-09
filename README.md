@@ -122,11 +122,12 @@ server/
   domain.js    Fachlogik ohne I/O: resolveSponsors (zentrale Sponsorauflösung), Prüfung, Texte, Nummern, Duplizieren, Kennzahlen
   config.js    Einstellungen aus Umgebungsvariablen (siehe docs/BETRIEB.md)
   repository.js Speicherschicht: alle Zugriffe auf die Daten laufen über diese Schnittstelle
-  store.js     Dauerhafte Speicherung in data/db.json (atomar, mit Sicherungskopien)
+  sqlite-repository.js  Speicherung in data/db.sqlite (Standard ab Node 22.13, mit Sicherungskopien)
+  store.js     Speicherung in data/db.json (ältere Node-Versionen, Übernahme nach SQLite)
   seed.js      Beispielveranstaltung
   vendor/      qrcode-generator (MIT, Kazuhiko Arase) für QR-Codes ohne Internet
 public/        Seiten, CSS und JavaScript ohne Build-Schritt
-data/          Laufzeitdaten (nicht im Repository): db.json, backups/, media/
+data/          Laufzeitdaten (nicht im Repository): db.sqlite (bzw. db.json), backups/, media/
 ```
 
 ## Lizenz

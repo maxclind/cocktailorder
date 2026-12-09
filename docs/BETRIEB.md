@@ -55,7 +55,7 @@ Ohne diese Variablen läuft alles wie bisher lokal. Sie werden beim Start gesetz
 | `TRUST_PROXY` | Wem die Weiterleitungs-Header (`X-Forwarded-For`, `CF-Connecting-IP`, `X-Forwarded-Proto`) geglaubt werden: `loopback` (Proxy läuft auf demselben Rechner), eine Liste von IPs (bei WireGuard: `10.77.0.1`) oder `true` für alle. Ohne die Variable werden diese Header ignoriert, sonst könnte jeder das Bestell-Limit pro IP umgehen. |
 | `COOKIE_SECURE` | `auto` (Standard): Team-Sitzungen über HTTPS bekommen ein sicheres Cookie `__Host-cb_staff`, dazu HSTS. `true`/`false` erzwingt es. |
 | `DATA_DIR` | Ordner für Daten (Standard `data/`). |
-| `STORAGE` | Speicherart, derzeit nur `json`. Vorbereitet für eine spätere Datenbank im Onlinebetrieb. |
+| `STORAGE` | Speicherart: `auto` (Standard, SQLite ab Node 22.13, sonst JSON), `sqlite` oder `json`. Liegen die Daten schon in `db.sqlite`, startet `json` nicht (sonst wäre die App leer). |
 | `MAX_JSON_KB` | Höchstgröße normaler Anfragen in KB (Standard 1024). |
 | `MAX_IMPORT_MB` | Höchstgröße für Veranstaltungs- und Mitgliederimporte in MB (Standard 20). |
 | `MAX_UPLOAD_MB` | Höchstgröße für Bilder und Videos in MB (Standard 300). |
@@ -83,13 +83,15 @@ Die **Stand-iPads bleiben immer der lokale Bestellweg**, auch wenn Internet oder
 | WLAN fällt genau beim Absenden aus | Das iPad zeigt „Verbindung unterbrochen. Wir prüfen, ob deine Bestellung angekommen ist.“ und wiederholt mit **demselben Bestellschlüssel**. Der Server liefert eine bereits angenommene Bestellung unverändert zurück, es entsteht keine Doppelbestellung. Der automatische Rücksprung ist in diesem Zustand gesperrt. | Abwarten. Bricht der Gast ab, steht die Bestellung, falls angekommen, trotzdem an der Bar. |
 | Bar-iPad verliert kurz die Verbindung | Roter Hinweis „Keine Verbindung“, die Ansicht hält den letzten Stand und lädt nach Wiederverbindung automatisch neu. | Weiterarbeiten, sobald „Verbunden“ erscheint. |
 | Monitor verliert die Verbindung | Kleiner Hinweis „Verbindung unterbrochen · letzter Stand“, automatischer Neuaufbau. | Nichts. |
-| Laptop/Server stürzt ab oder wird neu gestartet | Jede Bestellung ist vor der Bestätigung dauerhaft gespeichert (`data/db.json`). Nach dem Neustart geht es mit denselben Daten und Nummern weiter. | `start.bat` erneut starten. Geräte verbinden sich selbst wieder. |
+| Laptop/Server stürzt ab oder wird neu gestartet | Jede Bestellung ist vor der Bestätigung dauerhaft gespeichert (`data/db.sqlite`). Nach dem Neustart geht es mit denselben Daten und Nummern weiter. | `start.bat` erneut starten. Geräte verbinden sich selbst wieder. |
 | Router/WLAN fällt komplett aus | Keine Bestellung über Geräte möglich. | **Papierbetrieb**: Bestellungen auf Zetteln mit Nummern **P-01, P-02 …** notieren und dabei den Sponsor nennen. Nach der Störung optional als Thekenbestellung nachtragen, damit die Auswertung stimmt. |
 | Internet weg (Variante B) | Handybestellung über Mobilfunk geht nicht, alles andere läuft lokal weiter. | Gäste an die iPads verweisen; in der Bar ggf. Handybestellung ausschalten. |
 
 ## Sicherung und Umzug
 
-* Alle 5 Minuten (bei Änderungen) entsteht eine Kopie in `data/backups/` (die letzten 60 bleiben).
+* Die Daten liegen in `data/db.sqlite` (SQLite, ab Node.js 22.13; ältere Versionen nutzen `data/db.json`). Beim ersten Start mit SQLite wird eine vorhandene `db.json` automatisch übernommen, vorher kopiert nach `backups/db-vor-sqlite-…json` und danach umbenannt in `db.json.uebernommen-…`.
+* Alle 5 Minuten (bei Änderungen) entsteht eine vollständige Kopie in `data/backups/` (`db-….sqlite`, die letzten 60 bleiben). Diese Kopien sind auch im laufenden Betrieb konsistent. `db.sqlite` selbst nur bei ausgeschaltetem Server kopieren, sonst fehlen evtl. die letzten Änderungen aus `db.sqlite-wal`.
+* Zum Hineinschauen: [DB Browser for SQLite](https://sqlitebrowser.org/) oder `sqlite3 data/backups/db-….sqlite`. Die Lesehilfen `v_rezepte` und `v_bestellpositionen` zeigen Rezepte und Bestellungen als Tabelle (ohne Rufnamen). Bitte nur Kopien öffnen und nichts direkt in der Datenbank ändern, während der Server läuft.
 * **Auswertung & Export**: Bestellungen als CSV (Excel-tauglich, Semikolon) und die Veranstaltung als JSON.
 * Umzug auf einen anderen Rechner: entweder den ganzen Ordner `data/` kopieren (mit Bestellungen) oder die JSON-Exportdatei unter „Veranstaltungen → Exportdatei importieren“ einlesen (ohne Bestellungen, als neuer Entwurf).
 

@@ -8,12 +8,13 @@ const path = require('node:path');
 const { createRepository } = require('../server/repository');
 const D = require('../server/domain');
 
+for (const KIND of ['json', 'sqlite']) {
 function freshRepo() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-repo-'));
-  return { repo: createRepository({ storage: 'json', dataDir: dir }), dir };
+  return { repo: createRepository({ storage: KIND, dataDir: dir }), dir };
 }
 
-test('Speicherschicht: Veranstaltungen, Kopien, Kurznamen', async () => {
+test(`Speicherschicht (${KIND}): Veranstaltungen, Kopien, Kurznamen`, async () => {
   const { repo, dir } = freshRepo();
   const ev = D.emptyEvent('Messe A');
   ev.slug = 'messe-a';
@@ -36,7 +37,7 @@ test('Speicherschicht: Veranstaltungen, Kopien, Kurznamen', async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('Speicherschicht: Bestellungen, Filter, Idempotenz, Sperre', async () => {
+test(`Speicherschicht (${KIND}): Bestellungen, Filter, Idempotenz, Sperre`, async () => {
   const { repo, dir } = freshRepo();
   // Bestellungen gehören über ihre Veranstaltung zu einem Mandanten
   await repo.insertEvent({ ...D.emptyEvent('E1'), id: 'e1' });
@@ -72,7 +73,7 @@ test('Speicherschicht: Bestellungen, Filter, Idempotenz, Sperre', async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('Speicherschicht: Sitzungen, Konfiguration, Mitglieder, Klicks, Dauerhaftigkeit', async () => {
+test(`Speicherschicht (${KIND}): Sitzungen, Konfiguration, Mitglieder, Klicks, Dauerhaftigkeit`, async () => {
   const { repo, dir } = freshRepo();
   await repo.putSession('t1', { role: 'bar', expiresAt: '2999-01-01T00:00:00Z' });
   await repo.putSession('t2', { role: 'admin', expiresAt: '2000-01-01T00:00:00Z' });
@@ -92,12 +93,13 @@ test('Speicherschicht: Sitzungen, Konfiguration, Mitglieder, Klicks, Dauerhaftig
   await repo.countClick('donation', 'e', 'y');
   assert.deepEqual(await repo.getClicks('offer', 'e'), { x: 2 });
   // Neu laden aus der Datei
-  const again = createRepository({ storage: 'json', dataDir: dir });
+  const again = createRepository({ storage: KIND, dataDir: dir });
   assert.deepEqual(await again.getClicks('donation', 'e'), { y: 1 });
   assert.equal((await again.getSession('t1')).role, 'bar');
   assert.throws(() => createRepository({ storage: 'postgres', dataDir: dir }), /Unbekannte Speicherart/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+}
 
 test('Speicherschicht: Mandanten und Umstellung des Speicherformats', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-repo-'));
@@ -137,6 +139,53 @@ test('Speicherschicht: Mandanten und Umstellung des Speicherformats', async () =
   fs.rmSync(dir2, { recursive: true, force: true });
 });
 
+test('SQLite: übernimmt db.json einmalig, mit Sicherung, und bleibt beim Neustart erhalten', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-repo-'));
+  const old = { schemaVersion: 1, activeEventId: 'e1', events: [{ ...D.emptyEvent('Alt'), id: 'e1', slug: 'alt', counters: { nextOrderSeq: 7 } }],
+    orders: [{ id: 'o1', eventId: 'e1', status: 'new', idempotencyKey: 'k1', clientId: 'c1', lines: [] }, { id: 'o2', eventId: 'e1', status: 'done', test: true, lines: [] }],
+    sessions: { t1: { role: 'admin', expiresAt: '2999-01-01T00:00:00Z' } }, members: [{ id: 'm1', name: 'Anna' }], config: { secret: 'x' },
+    offerClicks: { e1: { of1: 3 } }, donationClicks: {} };
+  fs.writeFileSync(path.join(dir, 'db.json'), JSON.stringify(old));
+  let repo = createRepository({ storage: 'auto', dataDir: dir });
+  assert.equal(repo.kind, 'sqlite');
+  assert.ok(repo.importedFrom);
+  assert.ok(!fs.existsSync(path.join(dir, 'db.json')), 'db.json ist umbenannt');
+  assert.ok(fs.readdirSync(dir).some((f) => f.startsWith('db.json.uebernommen-')));
+  assert.ok(fs.readdirSync(path.join(dir, 'backups')).some((f) => f.startsWith('db-vor-sqlite-')));
+  assert.equal(await repo.getActiveEventId(), 'e1');
+  assert.equal((await repo.getEventBySlug('alt')).tenantId, 'local');
+  assert.equal(await repo.nextSequence('e1', 'nextOrderSeq'), 7);
+  assert.equal((await repo.findOrderByKey('k1', 'e1')).id, 'o1');
+  assert.deepEqual((await repo.listOrders({ test: true })).map((o) => o.id), ['o2']);
+  assert.deepEqual((await repo.listOrders({ clientId: 'c1', statuses: ['new'] })).map((o) => o.id), ['o1']);
+  assert.equal((await repo.getSession('t1')).role, 'admin');
+  assert.equal((await repo.listMembers())[0].name, 'Anna');
+  assert.deepEqual(await repo.getConfig(), { secret: 'x' });
+  assert.deepEqual(await repo.getClicks('offer', 'e1'), { of1: 3 });
+  await repo.insertOrder({ id: 'o3', eventId: 'e1', status: 'new', lines: [] });
+  repo.close();
+  // Neustart: liest die Datenbank, übernimmt nichts erneut
+  repo = createRepository({ storage: 'auto', dataDir: dir });
+  assert.equal(repo.importedFrom, null);
+  assert.equal((await repo.listOrders({ eventId: 'e1' })).length, 3);
+  assert.equal(await repo.nextSequence('e1', 'nextOrderSeq'), 8);
+  // Sicherungskopie ist eine vollständige, lesbare Datenbank
+  const backup = repo.backupNow('test-kopie.sqlite');
+  repo.close();
+  const { DatabaseSync } = require('node:sqlite');
+  const copy = new DatabaseSync(backup, { readOnly: true });
+  assert.equal(copy.prepare('SELECT COUNT(*) AS n FROM orders').get().n, 3);
+  copy.close();
+  // Zurück auf JSON würde leer starten: Abbruch mit Hinweis
+  assert.throws(() => createRepository({ storage: 'json', dataDir: dir }), /bereits in .*db\.sqlite/);
+  // Neuere Datenbank als das Programm: Abbruch
+  const db = new DatabaseSync(path.join(dir, 'db.sqlite'));
+  db.prepare("UPDATE meta SET value = '99' WHERE key = 'schemaVersion'").run();
+  db.close();
+  assert.throws(() => createRepository({ storage: 'sqlite', dataDir: dir }), /neueren Programmversion/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('Ratenbegrenzung: Schnittstelle', () => {
   const { createRateLimiter } = require('../server/ratelimit');
   const l = createRateLimiter();
@@ -148,4 +197,35 @@ test('Ratenbegrenzung: Schnittstelle', () => {
   assert.equal(l.size(), 0, 'alte Schlüssel werden aufgeräumt');
   l.close();
   assert.throws(() => createRateLimiter({ kind: 'redis' }), /Unbekannte Ratenbegrenzung/);
+});
+
+test('SQLite: Reihenfolge bleibt nach Änderungen wie bei JSON', async () => {
+  for (const KIND of ['json', 'sqlite']) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-repo-'));
+    const repo = createRepository({ storage: KIND, dataDir: dir });
+    await repo.insertEvent({ ...D.emptyEvent('A'), id: 'e' });
+    for (const id of ['o1', 'o2', 'o3']) await repo.insertOrder({ id, eventId: 'e', status: 'new', lines: [] });
+    await repo.updateOrder({ id: 'o1', eventId: 'e', status: 'done', lines: [] });
+    await repo.updateOrders([{ id: 'o2', eventId: 'e', status: 'done', lines: [] }]);
+    assert.deepEqual((await repo.listOrders({ eventId: 'e' })).map((o) => o.id), ['o1', 'o2', 'o3'], KIND);
+    if (repo.close) repo.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('SQLite: Lesehilfen v_rezepte und v_bestellpositionen', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-repo-'));
+  const repo = createRepository({ storage: 'sqlite', dataDir: dir });
+  const ev = { ...D.emptyEvent('Messe'), id: 'e1' };
+  ev.drinks = [{ ...D.emptyDrink(), id: 'd1', name: 'Gartenfizz', recipe: { items: [{ name: 'Gin', amountMl: 40, alcohol: 40, hand: false }, { name: 'Basilikum', amountMl: 0, alcohol: 0, hand: true }] } }];
+  await repo.insertEvent(ev);
+  await repo.insertOrder({ id: 'o1', eventId: 'e1', number: 'A-001', status: 'new', channel: 'kiosk', callName: 'Anna', lines: [{ itemId: 'd1', name: 'Gartenfizz', status: 'new' }] });
+  const rows = repo.db.prepare('SELECT drink, reihenfolge, zutat, menge_ml, von_hand FROM v_rezepte ORDER BY reihenfolge').all().map((r) => ({ ...r }));
+  assert.deepEqual(rows, [{ drink: 'Gartenfizz', reihenfolge: 1, zutat: 'Gin', menge_ml: 40, von_hand: 0 }, { drink: 'Gartenfizz', reihenfolge: 2, zutat: 'Basilikum', menge_ml: 0, von_hand: 1 }]);
+  const pos = repo.db.prepare('SELECT * FROM v_bestellpositionen').all();
+  assert.equal(pos.length, 1);
+  assert.equal(pos[0].artikel, 'Gartenfizz');
+  assert.ok(!('callName' in pos[0]) && !Object.values(pos[0]).includes('Anna'), 'keine Rufnamen in der Lesehilfe');
+  repo.close();
+  fs.rmSync(dir, { recursive: true, force: true });
 });
