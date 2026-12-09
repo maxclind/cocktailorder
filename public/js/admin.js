@@ -208,7 +208,7 @@
     [/^(name|slug|settings\.(orderPrefix|workflow|intro|kioskResetSeconds|idleResetSeconds|hostLabel))/, 'basics'],
     [/^organizations/, 'orgs'], [/^sponsorRule/, 'sponsor'], [/^(drinks|categories|media|settings\.(stations|payment|maxItemsPerOrder|currency))/, 'drinks'], [/^offers/, 'offers'],
     [/^settings\.donation/, 'donation'], [/^settings\.(priorityGroups|exclusiveWindows)/, 'groups'],
-    [/^settings\.(guestAccess|mobileOrdering|mobileMaxActiveOrders)/, 'access'],
+    [/^settings\.(guestAccess|mobileOrdering|mobileMaxActiveOrders|trackOnPhone)/, 'access'],
     [/^settings\.monitor/, 'monitor'], [/^settings\.texts/, 'texts'], [/^settings\.privacy/, 'privacy'],
   ];
   const issueSection = (path) => (ISSUE_SECTIONS.find(([re]) => re.test(path || '')) || [])[1] || null;
@@ -614,6 +614,10 @@
         <div class="form-grid">
           ${f('Offene Bestellungen pro Handy', num('settings.mobileMaxActiveOrders', 'min="1" max="5"'), 'Schutz gegen Mehrfachbestellungen. Neue Bestellung erst nach Abholung.')}
         </div>
+      </section>
+      <section class="card stack">
+        ${check('settings.trackOnPhone', 'Auf der iPad-Bestätigung QR-Code „Bestellung am Handy verfolgen“ zeigen')}
+        <p class="small muted">Gäste scannen den Code und sehen den Status ihrer iPad-Bestellung am eigenen Handy. Ist der Drink abholbereit, spielt das Handy einen Signalton (und vibriert auf Android), solange die Seite offen ist. Funktioniert auch, wenn die Handybestellung aus ist. Der Code führt zur öffentlichen Adresse, sonst zur WLAN-Adresse unten, sonst zur Adresse dieses Geräts.</p>
       </section>
       <p class="small muted">Mitglieder, Ehrengäste und andere bevorzugte Gruppen: Bereich <button class="btn btn-sm btn-ghost" data-section-jump="groups">★ Bevorzugte Gruppen</button>.</p>
       <section class="card stack"><h3 style="margin:0">Variante A: lokales Gäste-WLAN</h3>

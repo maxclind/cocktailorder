@@ -64,6 +64,8 @@ Optionen: `--port 8080`, `--host 0.0.0.0`, `--data ./data`, `--admin-password �
 
 ## Ablauf an der Bar
 
+Ohne Abholmonitor: Handys melden „abholbereit“ mit Signalton, solange die Bestellseite offen ist. Die Bestätigung am Gäste-iPad zeigt dazu den QR-Code „Bestellung am Handy verfolgen“ (abschaltbar unter „Gästezugang & QR-Codes“).
+
 Unter „Grunddaten & Einstieg → Ablauf an der Bar“: *Ausführlich* (Übernehmen, Abholbereit, Ausgegeben), *Einfacher Ablauf* (Fertig ruft die Nummer auf, Ausgegeben) oder *Sehr einfach* (nur Ausgegeben, ohne Monitor-Aufruf).
 
 ## Snacks und Bezahlung (vorbereitet)
@@ -106,6 +108,7 @@ node test/e2e.browser.js      # Browser-Durchlauf mit Playwright (vorher: npm i 
 node test/e2e.mitglieder.browser.js   # Mitgliederbestellung im Browser
 node test/e2e.spende.browser.js       # Spendenanzeige auf iPad, Handy und Monitor
 node test/e2e.ehrengaeste.browser.js  # Ehrengäste und exklusive Zeitfenster
+node test/e2e.abholung.browser.js     # QR-Code „Bestellung am Handy verfolgen“ und Signalton
 ```
 
 Der Browser-Durchlauf deckt Einrichten, Sponsor-Vorschau, Öffnen, iPad-Bestellung, Bar, Monitor, Ausgabe, Handybestellung mit Live-Status, Ausverkauft, Netzabbruch beim Absenden ohne Doppelbestellung, Annahmepause, Auswertung und Duplizieren ab.

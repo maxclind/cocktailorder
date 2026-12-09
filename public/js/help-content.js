@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.6.0',
+    version: '1.7.0',
     topics: [
       {
         id: 'start',
@@ -131,7 +131,7 @@ Mit dem Haken „In diesem Zeitfenster bestellen nur bevorzugte Gruppen“ oder 
         id: 'gaeste',
         title: 'Gästezugang, Handybestellung und Poster',
         sections: ['access'],
-        covers: ['guestAccess', 'mobileOrdering', 'mobileMaxActiveOrders'],
+        covers: ['guestAccess', 'mobileOrdering', 'mobileMaxActiveOrders', 'trackOnPhone'],
         text: `Gäste können per QR-Code am eigenen Handy bestellen.
 
 ## Zwei Wege
@@ -141,7 +141,11 @@ Mit dem Haken „In diesem Zeitfenster bestellen nur bevorzugte Gruppen“ oder 
 ## Einstellungen
 - **Handybestellung erlauben:** für alle Gäste. Bevorzugte Gruppen dürfen auch ohne.
 - **Offene Bestellungen pro Handy:** neue Bestellung erst nach der Abholung.
-- **Poster:** druckbare Seite mit WLAN- und Bestell-QR-Code.`,
+- **QR-Code „Bestellung am Handy verfolgen“:** steht auf der Bestätigung am Gäste-iPad. Wer ihn scannt, sieht den Status seiner iPad-Bestellung am Handy. Das geht auch, wenn die Handybestellung aus ist. Der Code führt zur öffentlichen Adresse, sonst zur WLAN-Adresse, sonst zur Adresse des iPads.
+- **Poster:** druckbare Seite mit WLAN- und Bestell-QR-Code.
+
+## Signalton am Handy
+Wird eine Bestellung abholbereit, zeigt das Handy das groß an, spielt einen Signalton und vibriert (nur Android). Das klappt nur, solange die Bestellseite offen und der Bildschirm an ist; bei gesperrtem Handy kommt nichts an. Browser spielen Ton erst nach einem Antippen ab: Wer am Handy bestellt hat, hat schon getippt. Wer per QR-Code vom iPad kommt, tippt „🔔 Ton einschalten“. Beim iPhone ist der Ton stumm, wenn der Stummschalter an ist.`,
       },
       {
         id: 'monitor',
@@ -153,7 +157,10 @@ Mit dem Haken „In diesem Zeitfenster bestellen nur bevorzugte Gruppen“ oder 
 - Farben, Headergrafik, Überschriften und Fußzeile stellst du unter „Abholmonitor gestalten“ ein, mit Live-Vorschau.
 - Bei einer Pause und in exklusiven Zeitfenstern erscheint ein Hinweis.
 - Ein Spenden-QR-Code kann in der Fußzeile stehen (Bereich „Freiwillige Spende“).
-- Vollbild: einmal auf den Bildschirm tippen bzw. klicken.`,
+- Vollbild: einmal auf den Bildschirm tippen bzw. klicken.
+
+## Ohne Monitor
+Die Abholung geht auch ohne Monitor: Handys melden „abholbereit“ mit Signalton (auch iPad-Bestellungen über den QR-Code „Bestellung am Handy verfolgen“), und mit dem einfachen Ablauf an der Bar ruft das Team Nummer oder Rufnamen aus.`,
       },
       {
         id: 'spende',
