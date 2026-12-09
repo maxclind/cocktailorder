@@ -2,6 +2,11 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.6.0 – 2026-12-09
+- **Datenschutz & Löschfrist** (neuer Bereich): Frist pro Veranstaltung, Standard 30 Tage nach dem Beenden. Danach löscht der Server Rufnamen, Browser-Kennungen und Mitgliederbezug automatisch, die Auswertung bleibt. Knopf „Personenbezogene Daten jetzt löschen“. Datenschutzhinweis mit eigenem Text, auf iPad und Handy unter „Datenschutz“.
+- Vorbereitung Onlinebetrieb: Mandanten-ID an Veranstaltungen, Sitzungen, Mitgliedern und Medien (lokal ein Mandant „local“), Speicherformat mit Versionsnummer und automatischer Umstellung beim Start (mit Sicherungskopie).
+- Schutzgrenzen: Höchstgröße für Anfragen, Importe und Uploads, Höchstzahl gleichzeitiger Live-Verbindungen je IP, Ratenbegrenzung über eine eigene Schnittstelle (einstellbar, siehe docs/BETRIEB.md).
+
 ## 1.5.0 – 2026-12-08
 - **Grundentscheidungen pro Veranstaltung** ganz oben unter „Grunddaten & Einstieg“: auch kostenpflichtige Artikel (sonst alles kostenlos), bevorzugte Gruppen, freiwillige Spende, mehrere Ausgabestationen. Was aus ist, wird in Administration, Bar und Auswertung ausgeblendet und wirkt nicht; die Daten bleiben erhalten. Bestehende Veranstaltungen bekommen die Schalter passend zum bisherigen Stand.
 

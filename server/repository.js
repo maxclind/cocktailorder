@@ -7,12 +7,16 @@
 // Schreibende Abläufe, die erst lesen und dann schreiben (z. B. Bestellung mit Idempotenzschlüssel),
 // laufen in withLock(), damit sich zwei gleichzeitige Anfragen nicht in die Quere kommen.
 
-const { Store } = require('./store');
+const { Store, DEFAULT_TENANT } = require('./store');
 
 const clone = (x) => (x === undefined ? undefined : structuredClone(x));
 
 class JsonRepository {
-  constructor(dataDir) {
+  // Mandant: lokal gibt es genau einen („local“). Alles, was angelegt wird, bekommt diese tenantId;
+  // gelesen wird nur, was zu diesem Mandanten gehört. Für den Onlinebetrieb mit mehreren Vereinen
+  // bekommt jede Anfrage später ihr eigenes Repository mit passender tenantId.
+  constructor(dataDir, { tenantId = DEFAULT_TENANT } = {}) {
+    this.tenantId = tenantId;
     this.store = new Store(dataDir);
     this.mediaDir = this.store.mediaDir;
     this.kind = 'json';
@@ -22,6 +26,9 @@ class JsonRepository {
   get #d() { return this.store.data; }
 
   #save() { this.store.save(); }
+
+  #mine(x) { return !!x && (x.tenantId || DEFAULT_TENANT) === this.tenantId; }
+  #events() { return this.#d.events.filter((e) => this.#mine(e)); }
 
   // Führt fn exklusiv aus (eine schreibende Abfolge nach der anderen).
   withLock(fn) {
@@ -40,13 +47,15 @@ class JsonRepository {
   }
 
   // ---------------------------------------------------------------- Sitzungen
-  async getSession(token) { return clone(this.#d.sessions[token]) || null; }
-  async putSession(token, session) { this.#d.sessions[token] = clone(session); this.#save(); }
+  async getSession(token) { const s = this.#d.sessions[token]; return this.#mine(s) ? clone(s) : null; }
+  // Eine Sitzung merkt sich ihren Mandanten.
+  async putSession(token, session) { this.#d.sessions[token] = { ...clone(session), tenantId: this.tenantId }; this.#save(); }
   async deleteSession(token) { if (this.#d.sessions[token]) { delete this.#d.sessions[token]; this.#save(); } }
   // Löscht Sitzungen nach Kriterien: { role, exceptToken, expired: true, withoutRole: true, all: true }
   async deleteSessions({ role, exceptToken, expired, withoutRole, all } = {}) {
     let n = 0;
     for (const [t, s] of Object.entries(this.#d.sessions)) {
+      if (!this.#mine(s) && !(expired && Date.parse(s.expiresAt) < Date.now())) continue;
       const hit = all
         || (role && s.role === role && t !== exceptToken)
         || (expired && Date.parse(s.expiresAt) < Date.now())
@@ -58,17 +67,18 @@ class JsonRepository {
   }
 
   // ---------------------------------------------------------------- Veranstaltungen
-  async listEvents() { return clone(this.#d.events); }
-  async getEvent(id) { return clone(this.#d.events.find((e) => e.id === id)) || null; }
-  async getEventBySlug(slug) { return clone(this.#d.events.find((e) => e.slug === slug)) || null; }
-  async insertEvent(ev) { this.#d.events.push(clone(ev)); this.#save(); }
+  async listEvents() { return clone(this.#events()); }
+  async getEvent(id) { return clone(this.#events().find((e) => e.id === id)) || null; }
+  async getEventBySlug(slug) { return clone(this.#events().find((e) => e.slug === slug)) || null; }
+  async insertEvent(ev) { this.#d.events.push({ ...clone(ev), tenantId: this.tenantId }); this.#save(); }
   async saveEvent(ev) {
-    const i = this.#d.events.findIndex((e) => e.id === ev.id);
+    const i = this.#d.events.findIndex((e) => e.id === ev.id && this.#mine(e));
     if (i < 0) throw new Error(`Veranstaltung ${ev.id} nicht gefunden`);
-    this.#d.events[i] = clone(ev);
+    this.#d.events[i] = { ...clone(ev), tenantId: this.tenantId };
     this.#save();
   }
   async deleteEvent(id) {
+    if (!this.#events().some((e) => e.id === id)) return;
     this.#d.events = this.#d.events.filter((e) => e.id !== id);
     this.#d.orders = this.#d.orders.filter((o) => o.eventId !== id);
     delete this.#d.offerClicks[id];
@@ -102,7 +112,8 @@ class JsonRepository {
   }
   // Filter: { eventId, memberId, clientId, statuses: [...], test: true|false }
   async listOrders(filter = {}) {
-    return clone(this.#d.orders.filter((o) => (!filter.eventId || o.eventId === filter.eventId)
+    const mine = new Set(this.#events().map((e) => e.id));
+    return clone(this.#d.orders.filter((o) => mine.has(o.eventId) && (!filter.eventId || o.eventId === filter.eventId)
       && (!filter.memberId || o.memberId === filter.memberId)
       && (!filter.clientId || o.clientId === filter.clientId)
       && (!filter.statuses || filter.statuses.includes(o.status))
@@ -115,6 +126,12 @@ class JsonRepository {
     this.#d.orders[i] = clone(order);
     this.#save();
   }
+  // Mehrere Bestellungen auf einmal zurückschreiben (eine Dateischreibung), z. B. beim Löschen personenbezogener Daten.
+  async updateOrders(list) {
+    const byId = new Map(list.map((o) => [o.id, o]));
+    this.#d.orders = this.#d.orders.map((o) => (byId.has(o.id) ? clone(byId.get(o.id)) : o));
+    this.#save();
+  }
   async deleteOrders({ eventId, test }) {
     const before = this.#d.orders.length;
     this.#d.orders = this.#d.orders.filter((o) => !(o.eventId === eventId && (test === undefined || !!o.test === test)));
@@ -124,23 +141,31 @@ class JsonRepository {
   }
 
   // ---------------------------------------------------------------- Mitglieder
-  async listMembers() { return clone(this.#d.members); }
-  async getMember(id) { return clone(this.#d.members.find((m) => m.id === id)) || null; }
-  async insertMembers(list) { for (const m of list) this.#d.members.push(clone(m)); this.#save(); }
+  async listMembers() { return clone(this.#d.members.filter((m) => this.#mine(m))); }
+  async getMember(id) { return clone(this.#d.members.find((m) => m.id === id && this.#mine(m))) || null; }
+  async insertMembers(list) { for (const m of list) this.#d.members.push({ ...clone(m), tenantId: this.tenantId }); this.#save(); }
   async updateMember(member) {
-    const i = this.#d.members.findIndex((m) => m.id === member.id);
+    const i = this.#d.members.findIndex((m) => m.id === member.id && this.#mine(m));
     if (i < 0) throw new Error(`Mitglied ${member.id} nicht gefunden`);
-    this.#d.members[i] = clone(member);
+    this.#d.members[i] = { ...clone(member), tenantId: this.tenantId };
     this.#save();
   }
   // Ersetzt die ganze Liste (Import). Bestehende Einträge behalten ihre id.
-  async replaceMembers(list) { this.#d.members = clone(list); this.#save(); }
+  async replaceMembers(list) {
+    this.#d.members = [...this.#d.members.filter((m) => !this.#mine(m)), ...clone(list).map((m) => ({ ...m, tenantId: this.tenantId }))];
+    this.#save();
+  }
   // Löscht Name und Code; Bestellungen behalten nur die Markierung „Mitglied“.
   async deleteMember(id) {
+    if (!this.#d.members.some((m) => m.id === id && this.#mine(m))) return;
     this.#d.members = this.#d.members.filter((m) => m.id !== id);
     for (const o of this.#d.orders) if (o.memberId === id) o.memberName = null;
     this.#save();
   }
+
+  // ---------------------------------------------------------------- Medien (Dateien liegen in mediaDir)
+  async addMedia(name) { this.#d.media.push({ name, tenantId: this.tenantId, createdAt: new Date().toISOString() }); this.#save(); }
+  async listMedia() { return clone(this.#d.media.filter((m) => this.#mine(m))); }
 
   // ---------------------------------------------------------------- Klickzähler
   async countClick(kind, eventId, id) {
@@ -155,8 +180,8 @@ class JsonRepository {
   }
 }
 
-function createRepository({ storage = 'json', dataDir }) {
-  if (storage === 'json') return new JsonRepository(dataDir);
+function createRepository({ storage = 'json', dataDir, tenantId }) {
+  if (storage === 'json') return new JsonRepository(dataDir, { tenantId });
   throw new Error(`Unbekannte Speicherart „${storage}“. Möglich ist derzeit: json.`);
 }
 

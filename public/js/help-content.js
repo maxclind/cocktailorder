@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.5.0',
+    version: '1.6.0',
     topics: [
       {
         id: 'start',
@@ -216,7 +216,27 @@ Unter „Passwörter & Netzwerk“ stehen die Adressen dieses Laptops für iPads
 
 ## Wenn etwas hakt
 - **Gerät zeigt „Verbindung unterbrochen“:** WLAN prüfen, die Seite verbindet sich von selbst neu. Bestellungen gehen nicht verloren, eine unklare Bestellung wird mit demselben Schlüssel erneut geprüft.
-- **Daten sichern:** Ordner data/ kopieren (db.json, Sicherungskopien in backups/, Medien in media/).`,
+- **Daten sichern:** Ordner data/ kopieren (db.json, Sicherungskopien in backups/, Medien in media/).
+- **Nach einem Update** stellt der Server ein älteres Speicherformat beim Start selbst um und legt vorher eine Kopie backups/db-vor-schema-…json an.
+- **„Zu viele Live-Verbindungen“ oder „Anfrage zu groß“:** Schutzgrenzen für den Onlinebetrieb. Lokal sind sie großzügig; wer sie ändern muss, findet die Einstellungen in docs/BETRIEB.md.`,
+      },
+      {
+        id: 'datenschutz',
+        title: 'Datenschutz und Löschfrist',
+        sections: ['privacy'],
+        covers: ['privacy'],
+        text: `Die App speichert so wenig wie möglich: Bestellnummer, Drink, Uhrzeiten, optional einen Rufnamen, am Handy eine zufällige Browser-Kennung (für den Bestellstatus) und bei persönlichen Codes den Bezug zur Mitgliederliste.
+
+## Löschfrist
+Unter „Datenschutz & Löschfrist“ legst du fest, wie viele Tage nach dem **Beenden** der Veranstaltung diese Angaben gelöscht werden (Standard 30 Tage). Danach entfernt der Server Rufnamen, Kennungen und den Mitgliederbezug automatisch. Die Auswertung bleibt erhalten, sie zählt ohne Personenbezug.
+
+## Sofort löschen
+Nach dem Beenden kannst du mit **Personenbezogene Daten jetzt löschen** alles sofort entfernen. Solange die Veranstaltung geöffnet ist, geht das nicht, weil die Bar die Rufnamen braucht.
+
+## Hinweis für Gäste
+Auf iPad und Handy steht unten auf der Karte und beim Bestellen der Link **Datenschutz**. Er zeigt einen Standardtext mit Löschfrist und Gastgeber oder euren eigenen Text (Platzhalter {tage} und {gastgeber}). Bitte den Text mit euren Datenschutzverantwortlichen abstimmen.
+
+Die Mitgliederlisten gehören nicht zu einer Veranstaltung und werden davon nicht gelöscht; einzelne Personen entfernst du unter „★ Mitgliederlisten“.`,
       },
     ],
   };

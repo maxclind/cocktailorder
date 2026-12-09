@@ -971,3 +971,98 @@ test('Snacks und Bezahlung vorbereitet: Preis statt Sponsor, Zahlsperre, Bestand
   assert.equal(barState.drinks.find((d) => d.id === sn.id).stationId, 'bar');
   assert.equal(barState.drinks.find((d) => d.id === sn.id).priceCents, 350);
 });
+
+test('Datenschutz: Aufbewahrungsfrist, Löschen jetzt, Hinweis für Gäste', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
+  const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
+  const seeded = await require('../server/seed').seedDemoEvent(app.repo);
+  seeded.status = 'open'; seeded.settings.mobileOrdering = true; await app.repo.saveEvent(seeded); await app.repo.setActiveEventId(seeded.id);
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const staff = client(base);
+  const guest = client(base);
+  await staff('POST', '/api/login', { password: 'admin-geheim-1' });
+  // Hinweis mit Standardtext und Frist 30 Tage
+  const pub = (await guest('GET', '/api/guest/event')).data.event;
+  assert.match(pub.privacyText, /30 Tage/);
+  assert.match(pub.privacyText, /Verantwortlich: verdigado/);
+  let ev = (await staff('GET', `/api/admin/events/${seeded.id}`)).data.event;
+  assert.equal(ev.settings.privacy.retentionDays, 30);
+  assert.equal(ev.purgeDueAt, null);
+  // Eigener Text und Frist
+  let r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { privacy: { retentionDays: 7, text: 'Wir löschen nach {tage} Tagen. {gastgeber}' } } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.match((await guest('GET', '/api/guest/event')).data.event.privacyText, /^Wir löschen nach 7 Tagen\. verdigado/);
+  // Bestellung mit Rufnamen und Kennung
+  r = await guest('POST', '/api/guest/orders', { eventId: ev.id, itemId: ev.drinks[0].id, callName: 'Kim', clientId: 'phone-123', idempotencyKey: 'dsg1', channel: 'mobile' });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  // Geöffnet: Löschen jetzt nicht erlaubt
+  assert.equal((await staff('POST', `/api/admin/events/${ev.id}/purge-personal`)).data.code, 'event_open');
+  await staff('POST', `/api/admin/events/${ev.id}/close`);
+  ev = (await staff('GET', `/api/admin/events/${ev.id}`)).data.event;
+  assert.ok(ev.purgeDueAt && Date.parse(ev.purgeDueAt) - Date.parse(ev.closedAt) === 7 * 86400000);
+  assert.equal(ev.personalOrderCount, 1);
+  // Frist noch nicht abgelaufen: nichts passiert
+  assert.equal(await app.runRetention(Date.now()), 0);
+  assert.equal((await app.repo.listOrders({ eventId: ev.id }))[0].callName, 'Kim');
+  // Nach Ablauf: Rufname, Kennung und Schlüssel weg, Zählung bleibt
+  assert.equal(await app.runRetention(Date.now() + 8 * 86400000), 1);
+  const o = (await app.repo.listOrders({ eventId: ev.id }))[0];
+  assert.equal(o.callName, '');
+  assert.equal(o.clientId, null);
+  assert.equal(o.idempotencyKey, null);
+  assert.ok(o.personalDataPurgedAt);
+  assert.equal(o.lines.length, 1);
+  assert.equal((await staff('GET', `/api/admin/events/${ev.id}/stats`)).data.stats.totalOrders, 1);
+  assert.equal(await app.runRetention(Date.now() + 9 * 86400000), 0, 'nur einmal');
+  ev = (await staff('GET', `/api/admin/events/${ev.id}`)).data.event;
+  assert.equal(ev.personalDataPurgeReason, 'retention');
+  assert.equal(ev.personalOrderCount, 0);
+  // Manuell: Knopf in der Administration
+  r = await staff('POST', `/api/admin/events/${ev.id}/purge-personal`);
+  assert.equal(r.status, 200);
+  assert.equal(r.data.event.personalDataPurgeReason, 'manual');
+  // Ungültige Frist wird beim Speichern begrenzt
+  ev = r.data.event;
+  await staff('POST', `/api/admin/events/${ev.id}/reopen-draft`);
+  ev = (await staff('GET', `/api/admin/events/${ev.id}`)).data.event;
+  r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { privacy: { retentionDays: 9999 } } });
+  assert.equal(r.data.event.settings.privacy.retentionDays, 365);
+});
+
+test('Grenzen: Anfragegröße, Live-Verbindungen je IP, Ratenbegrenzung', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-'));
+  const { loadConfig } = require('../server/config');
+  assert.throws(() => loadConfig({ argv: [], env: { MAX_SSE_PER_IP: 'viele' } }), /MAX_SSE_PER_IP/);
+  const config = loadConfig({ argv: [], env: { MAX_JSON_KB: '16', MAX_SSE_PER_IP: '2', MAX_UPLOAD_MB: '1', RATE_LIMIT_FACTOR: '0.2' }, overrides: { data: dir, port: 0 } });
+  config.adminPassword = 'admin-geheim-1';
+  config.barPassword = 'bar-geheim-22';
+  const app = await createApp({ config, log: () => {} });
+  await require('../server/seed').seedDemoEvent(app.repo);
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  // Zu große Anfrage
+  const r = await client(base)('POST', '/api/login', { password: 'x'.repeat(20 * 1024) });
+  assert.equal(r.status, 413);
+  assert.equal(r.data.code, 'too_large');
+  // Ratenbegrenzung mit Faktor 0.2: Login 10 → 2 Versuche (der zu große zählte schon mit)
+  const c = client(base);
+  assert.equal((await c('POST', '/api/login', { password: 'falsch-falsch' })).status, 401);
+  assert.equal((await c('POST', '/api/login', { password: 'falsch-falsch' })).status, 429);
+  // Upload über der Grenze
+  const staffCfg = loadConfig({ argv: [], env: {}, overrides: { data: dir, port: 0 } });
+  assert.ok(staffCfg.limits.uploadBytes > config.limits.uploadBytes);
+  // Live-Verbindungen: höchstens 2 je IP
+  const ctrls = [];
+  const open = async () => {
+    const ac = new AbortController(); ctrls.push(ac);
+    const res = await fetch(`${base}/api/stream`, { signal: ac.signal });
+    return res.status;
+  };
+  assert.equal(await open(), 200);
+  assert.equal(await open(), 200);
+  assert.equal(await open(), 429);
+  for (const ac of ctrls) ac.abort();
+});

@@ -85,6 +85,42 @@ const ALLERGENS = [
 ].map(([id, name]) => ({ id, name }));
 const ALLERGEN_IDS = ALLERGENS.map((a) => a.id);
 
+// Datenschutz: Aufbewahrungsfrist und Hinweis für Gäste. Nach Ablauf der Frist (ab Schließen der
+// Veranstaltung) entfernt der Server Rufnamen, Browser-Kennung und Mitgliederbezug; Zählungen bleiben.
+const DEFAULT_RETENTION_DAYS = 30;
+const DEFAULT_PRIVACY_TEXT = 'Für deine Bestellung speichern wir die Bestellnummer, den gewählten Drink, die Uhrzeit und, wenn du ihn angibst, deinen Rufnamen. Am Handy merkt sich dein Browser eine zufällige Kennung, damit du den Status deiner Bestellung siehst. Mit einem persönlichen Code verknüpfen wir die Bestellung mit deinem Eintrag in der Mitgliederliste. Rufnamen, Kennungen und diese Verknüpfung löschen wir spätestens {tage} Tage nach Ende der Veranstaltung. Für die Auswertung bleiben nur Zählungen ohne Personenbezug. Es gibt keine Cookies für Gäste und keine Weitergabe an Dritte. Verantwortlich: {gastgeber}.';
+
+function privacySettings(event) {
+  const p = (event.settings && event.settings.privacy) || {};
+  const days = Math.floor(Number(p.retentionDays));
+  return { retentionDays: Number.isFinite(days) && days >= 1 ? Math.min(days, 365) : DEFAULT_RETENTION_DAYS, text: String(p.text || '') };
+}
+
+function privacyText(event) {
+  const p = privacySettings(event);
+  const host = (event.settings && event.settings.hostLabel) || (event.organizations || []).map((o) => o.name).filter(Boolean).join(' & ') || 'die Gastgeber am Stand';
+  return fillTemplate(p.text.trim() || DEFAULT_PRIVACY_TEXT, { tage: String(p.retentionDays), gastgeber: host }).replace(/\.\.(\s|$)/g, '.$1'); // „e.V..“ vermeiden
+}
+
+// Zeitpunkt, ab dem personenbezogene Daten gelöscht werden (null = Veranstaltung noch nicht geschlossen).
+function purgeDueAt(event) {
+  if (event.status !== 'closed' || !event.closedAt) return null;
+  return new Date(Date.parse(event.closedAt) + privacySettings(event).retentionDays * 86400000).toISOString();
+}
+
+// Entfernt Personenbezug aus einer Bestellung. Liefert true, wenn sich etwas geändert hat.
+function purgeOrderPersonalData(order) {
+  let changed = false;
+  const set = (k, v) => { if (order[k] !== undefined && order[k] !== v && !(order[k] == null && v == null)) { order[k] = v; changed = true; } };
+  set('callName', '');
+  set('clientId', null);
+  set('memberId', null);
+  set('memberName', null);
+  set('idempotencyKey', null);
+  if (changed) order.personalDataPurgedAt = nowIso();
+  return changed;
+}
+
 // Grundentscheidungen pro Veranstaltung (Admin → Grunddaten, ganz oben). Ausgeschaltete Bereiche
 // behalten ihre Daten, wirken aber nicht und sind in der Oberfläche ausgeblendet.
 // donation nutzt den vorhandenen Schalter settings.donation.enabled.
@@ -599,6 +635,7 @@ function emptyEvent(name) {
       currency: 'EUR',
       maxItemsPerOrder: 1, // Artikel je normaler Bestellung (Gruppen: drinksPerOrder)
       payment: { ...DEFAULT_PAYMENT, readers: [] },
+      privacy: { retentionDays: DEFAULT_RETENTION_DAYS, text: '' }, // leer = Standardtext DEFAULT_PRIVACY_TEXT
       exclusiveWindows: [],
       donation: { ...DEFAULT_DONATION, options: [] },
       hostLabel: '',
@@ -877,6 +914,7 @@ function validateEvent(event) {
     }
     if ((d.allergenCodes || []).some((c) => !ALLERGEN_IDS.includes(c))) issues.push(issue(`drinks.${d.id}.allergenCodes`, `Artikel ${label}: Unbekanntes Allergen.`));
   }
+  if (s.privacy && s.privacy.retentionDays != null && !(Number.isInteger(Number(s.privacy.retentionDays)) && Number(s.privacy.retentionDays) >= 1 && Number(s.privacy.retentionDays) <= 365)) issues.push(issue('settings.privacy.retentionDays', 'Aufbewahrungsfrist: 1 bis 365 Tage.'));
   if (!(Number(s.maxItemsPerOrder || 1) >= 1 && Number(s.maxItemsPerOrder || 1) <= 10)) issues.push(issue('settings.maxItemsPerOrder', 'Artikel pro Bestellung: 1 bis 10.'));
   if (s.workflow && !WORKFLOWS.includes(s.workflow)) issues.push(issue('settings.workflow', 'Unbekannter Ablauf an der Bar.'));
   const groups = priorityGroups(event).filter((g) => groupOn(event, g));
@@ -972,6 +1010,7 @@ function publicEventView(event) {
       return { personal: personal.length > 0, personalLabel: personal[0] ? personal[0].label : 'Mitglied', orgNames, link: groups.some((g) => g.access === 'link') };
     })(),
     exclusiveWindows: publicExclusiveWindows(event),
+    privacyText: privacyText(event),
     maxItemsPerOrder: Math.max(1, Number(s.maxItemsPerOrder) || 1),
     currency: s.currency || 'EUR',
     kioskResetSeconds: s.kioskResetSeconds,
@@ -1180,6 +1219,12 @@ module.exports = {
   ALLERGENS,
   ALLERGEN_IDS,
   isPaidItem,
+  DEFAULT_RETENTION_DAYS,
+  DEFAULT_PRIVACY_TEXT,
+  privacySettings,
+  privacyText,
+  purgeDueAt,
+  purgeOrderPersonalData,
   features,
   FEATURE_KEYS,
   migrateFeatures,

@@ -34,6 +34,7 @@
     { id: 'groups', label: '★ Bevorzugte Gruppen' },
     { id: 'monitor', label: 'Abholmonitor gestalten' },
     { id: 'texts', label: 'Texte' },
+    { id: 'privacy', label: 'Datenschutz & Löschfrist' },
     { id: 'stats', label: 'Auswertung & Export' },
   ];
 
@@ -208,7 +209,7 @@
     [/^organizations/, 'orgs'], [/^sponsorRule/, 'sponsor'], [/^(drinks|categories|media|settings\.(stations|payment|maxItemsPerOrder|currency))/, 'drinks'], [/^offers/, 'offers'],
     [/^settings\.donation/, 'donation'], [/^settings\.(priorityGroups|exclusiveWindows)/, 'groups'],
     [/^settings\.(guestAccess|mobileOrdering|mobileMaxActiveOrders)/, 'access'],
-    [/^settings\.monitor/, 'monitor'], [/^settings\.texts/, 'texts'],
+    [/^settings\.monitor/, 'monitor'], [/^settings\.texts/, 'texts'], [/^settings\.privacy/, 'privacy'],
   ];
   const issueSection = (path) => (ISSUE_SECTIONS.find(([re]) => re.test(path || '')) || [])[1] || null;
   const issueLink = (i) => (issueSection(i.path) ? html` <button type="button" class="issue-go" data-issuego="${i.path}">Zur Stelle →</button>` : '');
@@ -924,6 +925,35 @@ Bis bald am Stand!`;
     if (fr && fr.contentWindow) fr.contentWindow.postMessage({ type: 'cb-monitor-preview', monitor: { ...state.draft.settings.monitor } }, location.origin);
   }
 
+  function viewPrivacy() {
+    const d = state.draft;
+    const saved = state.saved || d;
+    d.settings.privacy = { retentionDays: 30, text: '', ...(d.settings.privacy || {}) };
+    const days = d.settings.privacy.retentionDays || 30;
+    const dt = (iso) => (iso ? new Date(iso).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) : '');
+    const host = d.settings.hostLabel || d.organizations.map((o) => o.name).filter(Boolean).join(' & ') || 'die Gastgeber am Stand';
+    const preview = (d.settings.privacy.text.trim() || saved.privacyDefaultText || '').replaceAll('{tage}', String(days)).replaceAll('{gastgeber}', host).replace(/\.\.(\s|$)/g, '.$1');
+    const status = saved.status === 'open'
+      ? html`Die Veranstaltung ist geöffnet. Die Frist beginnt, wenn du sie beendest.`
+      : saved.purgeDueAt
+        ? html`Beendet am ${dt(saved.closedAt)}. Rufnamen und Kennungen werden am <strong>${dt(saved.purgeDueAt)}</strong> automatisch gelöscht.`
+        : html`Entwurf: Die Frist beginnt erst, wenn die Veranstaltung geöffnet und wieder beendet wurde.`;
+    return html`<h2>Datenschutz & Löschfrist</h2>
+      <section class="card stack"><h3 style="margin:0">Aufbewahrung</h3>
+        <p class="small muted" style="margin:0">Nach Ablauf der Frist entfernt der Server automatisch Rufnamen, die Browser-Kennung der Handys und die Verknüpfung zur Mitgliederliste. Für die Auswertung bleiben Zählungen ohne Personenbezug (Drinks, Sponsoren, Zeiten, Gruppen).</p>
+        <div class="form-grid">${f('Löschfrist in Tagen nach dem Ende', num('settings.privacy.retentionDays', 'min="1" max="365"'), 'Standard 30 Tage, höchstens 365.')}</div>
+        <p style="margin:0">${status}</p>
+        <p style="margin:0">${saved.personalOrderCount ? html`Zurzeit haben <strong>${saved.personalOrderCount}</strong> Bestellungen noch Rufnamen oder Kennungen.` : 'Zurzeit sind keine personenbezogenen Daten in Bestellungen gespeichert.'}${saved.personalDataPurgedAt ? html` Zuletzt gelöscht am ${dt(saved.personalDataPurgedAt)} (${saved.personalDataPurgeReason === 'manual' ? 'von Hand' : 'automatisch'}).` : ''}</p>
+        <div class="row"><button class="btn btn-danger" data-act="purge-personal" ${saved.status === 'open' || state.dirty ? 'disabled' : ''}>Personenbezogene Daten jetzt löschen</button>
+          ${saved.status === 'open' ? html`<span class="small muted">Erst nach dem Beenden möglich, die Bar braucht die Rufnamen.</span>` : state.dirty ? html`<span class="small muted">Bitte zuerst speichern.</span>` : ''}</div>
+      </section>
+      <section class="card stack"><h3 style="margin:0">Datenschutzhinweis für Gäste</h3>
+        <p class="small muted" style="margin:0">Erscheint auf iPad und Handy über den Link „Datenschutz“ unten auf der Getränkekarte und beim Bestellen. Leer lassen für den Standardtext. Platzhalter: {tage} (Löschfrist), {gastgeber} (Gastgeberzeile bzw. Organisationen). Bitte mit euren Datenschutzverantwortlichen abstimmen.</p>
+        ${f('Eigener Text (optional)', area('settings.privacy.text', 'rows="6" maxlength="3000" data-rerender'), '', true)}
+        <div class="privacy-preview"><strong>So sehen es die Gäste</strong><p>${preview}</p></div>
+      </section>`;
+  }
+
   function viewTexts() {
     return html`<h2>Texte</h2>
       <p class="muted">Platzhalter: <code>{drink}</code> = Drinkname, <code>{sponsoren}</code> = Sponsornamen (z. B. „verdigado eG und netzbegrünung e.V.“), <code>{name}</code> = Rufname. <code>{sponsoren}</code> ist in den Sponsortexten Pflicht.</p>
@@ -1024,7 +1054,7 @@ Bis bald am Stand!`;
     else {
       out = {
         overview: viewOverview, basics: viewBasics, orgs: viewOrgs, sponsor: viewSponsor, drinks: viewDrinks,
-        offers: viewOffers, donation: viewDonation, access: viewAccess, groups: viewGroups, monitor: viewMonitor, texts: viewTexts, stats: viewStats, system: viewSystem,
+        offers: viewOffers, donation: viewDonation, access: viewAccess, groups: viewGroups, monitor: viewMonitor, texts: viewTexts, privacy: viewPrivacy, stats: viewStats, system: viewSystem,
       }[state.section]();
     }
     main.innerHTML = String(out);
@@ -1370,6 +1400,13 @@ Bis bald am Stand!`;
         case 'close': {
           if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Wirklich beenden?'; return; }
           await api(`/api/admin/events/${d.id}/close`, { method: 'POST' }); await loadEvents(); await loadEvent(d.id); render(); break;
+        }
+        case 'purge-personal': {
+          if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Wirklich löschen? Das lässt sich nicht rückgängig machen.'; return; }
+          const res = await api(`/api/admin/events/${d.id}/purge-personal`, { method: 'POST' });
+          await loadEvent(d.id); render();
+          CB.toast(`Personenbezogene Daten gelöscht (${res.purged} Bestellungen).`, 'ok', 5000);
+          break;
         }
         case 'reopen-draft': await api(`/api/admin/events/${d.id}/reopen-draft`, { method: 'POST' }); await loadEvents(); await loadEvent(d.id); render(); break;
         default: break;

@@ -316,6 +316,7 @@
         </button>`)}
       </div>
       ${drinks.length === 0 ? html`<p class="empty">In dieser Kategorie gibt es gerade keine Drinks.</p>` : ''}
+      ${privacyLink()}
     </main>${renderModal()}`;
   }
 
@@ -356,9 +357,20 @@
     </div></div>`;
   }
 
+  // Datenschutzhinweis (Text pro Veranstaltung, Administration → Datenschutz & Löschfrist)
+  const privacyLink = () => (ev() && ev().privacyText ? html`<p class="privacy-link"><button type="button" data-act="privacy">Datenschutz</button></p>` : '');
+  function renderPrivacyModal() {
+    return html`<div class="sheet-backdrop" data-act="close-modal"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+      <h2 id="dlgTitle">Datenschutz</h2>
+      <p class="privacy-text">${ev().privacyText}</p>
+      <div class="sheet-actions"><button type="button" class="btn btn-lg btn-primary" data-act="close-modal">${state.modal.returnTo ? 'Zurück zur Bestellung' : 'Schließen'}</button></div>
+    </div></div>`;
+  }
+
   function renderModal() {
     if (!state.modal) return '';
     if (state.modal.type === 'member') return renderMemberModal();
+    if (state.modal.type === 'privacy') return renderPrivacyModal();
     const d = drinkById(state.modal.drinkId);
     if (!d) return '';
     const orderBlocked = !canOrder() || d.soldOut;
@@ -390,6 +402,7 @@
           <label for="callName">Wie dürfen wir dich bei der Abholung rufen?</label>
           <input id="callName" name="callName" maxlength="30" value="${state.callName}" placeholder="Vorname oder Spitzname (freiwillig)" autocapitalize="words" enterkeyhint="send">
         </div>
+        ${privacyLink()}
         ${state.error ? html`<p class="banner banner-danger">${state.error}</p>` : ''}
         <div class="sheet-actions">
           <button type="button" class="btn btn-lg" data-act="back-detail" ${state.submitting ? 'disabled' : ''}>Zurück</button>
@@ -722,8 +735,10 @@
     if (act === 'close-modal') {
       if (e.target !== t) return; // nur Klick direkt auf Hintergrund bzw. Knopf
       if (state.submitting) return;
+      if (state.modal && state.modal.returnTo) { state.modal = state.modal.returnTo; render(); return; }
       state.modal = null; state.error = ''; render(); return;
     }
+    if (act === 'privacy') { state.modal = { type: 'privacy', returnTo: state.modal || null }; render(); return; }
     if (act === 'menu') { state.screen = 'menu'; render(); bumpIdle(); return; }
     if (t.dataset.copy) { navigator.clipboard.writeText(t.dataset.copy).then(() => CB.toast('Kopiert.', 'success', 2000), () => CB.toast('Kopieren nicht möglich. Bitte markieren und kopieren.', 'error')); return; }
     if (act === 'member-enter') { state.modal = { type: 'member' }; state.memberError = ''; render(); setTimeout(() => { const i = document.getElementById('memberCode'); if (i) i.focus(); }, 50); return; }

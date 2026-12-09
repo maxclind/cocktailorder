@@ -117,7 +117,9 @@ const CB = (() => {
       try {
         await api('/api/health', { timeout: 4000 });
         if (online === false && es && es.readyState === EventSource.CLOSED) { es.close(); connect(); }
-        if (es && es.readyState === EventSource.OPEN) setStatus(true);
+        // Server erreichbar: als verbunden gelten, auch wenn der Live-Kanal gerade abgelehnt wird
+        // (z. B. Grenze für Live-Verbindungen). Die Abfrage hier hält die Ansicht dann aktuell.
+        setStatus(true);
         onChange && onChange({ topic: 'poll' });
       } catch {
         setStatus(false);
