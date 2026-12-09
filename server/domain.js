@@ -589,6 +589,7 @@ function emptyEvent(name) {
       idleResetSeconds: 120,
       mobileOrdering: false,
       mobileMaxActiveOrders: 1,
+      trackOnPhone: true, // iPad-Bestätigung zeigt QR-Code „Bestellung am Handy verfolgen“
       workflow: 'full', // full = Zubereitung, Abholbereit, Ausgegeben | simple = Fertig, Ausgegeben | direct = nur Ausgegeben
       monitorShowNames: false,
       monitorReadyMinutes: 10,
@@ -965,6 +966,8 @@ function publicEventView(event) {
     status: event.status,
     acceptingOrders: event.status !== 'closed' && s.acceptingOrders,
     mobileOrdering: s.mobileOrdering,
+    trackOnPhone: s.trackOnPhone !== false,
+    phoneUrl: (s.guestAccess && (s.guestAccess.publicUrl || s.guestAccess.localUrl)) || '',
     priority: (() => {
       const groups = priorityGroups(event).filter((g) => groupOn(event, g));
       const personal = groups.filter((g) => g.access === 'personal');

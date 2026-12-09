@@ -438,9 +438,13 @@
         <span class="sponsor-text">${l.sponsorText}</span>
       </div>`)}
       ${MODE === 'mobile' ? html`<p class="status-line ${o.status === 'ready' ? 'status-ready' : ''}">${statusText}</p>` : ''}
+      ${MODE === 'mobile' && ['new', 'in_progress'].includes(o.status) ? (soundOn()
+        ? html`<p class="small muted sound-note">🔔 Ton ist an. Lass diese Seite offen und den Bildschirm an, dann meldet sich dein Handy, sobald dein Drink abholbereit ist.</p>`
+        : html`<p class="sound-note"><button class="btn btn-lg" data-act="sound-on">🔔 Ton einschalten</button><span class="small muted" style="display:block;margin-top:.4rem">Dann meldet sich dein Handy mit einem Signalton, sobald dein Drink abholbereit ist. Seite bitte offen lassen.</span></p>`) : ''}
       <p class="muted" style="font-size:1.1rem">${e.texts.pickupHint}</p>
       ${o.member ? html`<p class="member-note">★ Mitgliederbestellung: Du bist an der Bar vorgezogen. Danke, dass du dabei bist!</p>` : ''}
       ${o.test ? html`<p class="pill pill-warn">Testbestellung</p>` : ''}
+      ${MODE === 'kiosk' && e.trackOnPhone && o.idempotencyKey && o.status !== 'cancelled' ? html`<div class="card offer track-phone" data-track="${trackLink(o)}" style="max-width:640px;margin:1.5rem auto 0;text-align:left"><img class="qr" src="${qrUrl(trackLink(o))}" alt="QR-Code: Bestellung am Handy verfolgen"><div><strong>📱 Bestellung am Handy verfolgen</strong><p class="small muted" style="margin:.3rem 0 0">Scannen und die Seite offen lassen: Dein Handy meldet sich mit einem Signalton, sobald ${o.number} abholbereit ist.</p></div></div>` : ''}
       ${o.status !== 'cancelled' ? renderDonation() : ''}
       ${offers.length ? html`<h3 style="margin-top:2rem">Magst du noch mehr erfahren? Ganz freiwillig:</h3>
         <div class="offers">${offers.map((of) => {
@@ -644,26 +648,87 @@
     render();
   }
 
+  // Handy: Bestellung vom iPad verfolgen (/m?bestellung=SCHLÜSSEL aus dem QR-Code der iPad-Bestätigung)
+  function takeTrackKeyFromUrl() {
+    if (MODE !== 'mobile') return;
+    const key = params.get('bestellung');
+    if (!key) return;
+    params.delete('bestellung');
+    const q = params.toString();
+    history.replaceState(null, '', location.pathname + (q ? `?${q}` : ''));
+    saveJson(MY_ORDERS_KEY, { key: key.slice(0, 100), eventId: null, number: '', tracked: true });
+  }
+  function trackLink(order) {
+    const e = ev();
+    const base = e.phoneUrl || `${location.origin}${location.pathname.replace(/kiosk\/?$/, 'm')}`;
+    return `${base}${base.includes('?') ? '&' : '?'}bestellung=${encodeURIComponent(order.idempotencyKey)}`;
+  }
+
+  // Signalton, wenn der Drink abholbereit ist. Browser erlauben Ton erst nach einem Antippen,
+  // deshalb wird der Ton beim ersten Tippen auf der Seite freigeschaltet (oder mit „Ton einschalten“).
+  let audioCtx = null;
+  function unlockAudio() {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return Promise.resolve(false);
+      if (!audioCtx) audioCtx = new Ctx();
+      const silent = audioCtx.createBuffer(1, 1, 22050);
+      const src = audioCtx.createBufferSource();
+      src.buffer = silent; src.connect(audioCtx.destination); src.start(0);
+      return (audioCtx.state === 'suspended' ? audioCtx.resume() : Promise.resolve()).then(() => audioCtx.state === 'running', () => false);
+    } catch { return Promise.resolve(false); }
+  }
+  const soundOn = () => !!audioCtx && audioCtx.state === 'running';
+  function playSignal(times = 2) {
+    if (!soundOn()) return;
+    const t0 = audioCtx.currentTime + 0.05;
+    for (let r = 0; r < times; r++) {
+      [[880, 0], [1175, 0.2], [1568, 0.4]].forEach(([freq, dt]) => {
+        const start = t0 + r * 1.2 + dt;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine'; osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.6, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.start(start); osc.stop(start + 0.25);
+      });
+    }
+  }
+  if (MODE === 'mobile') {
+    window.addEventListener('pointerdown', (e) => { if (!soundOn() && !(e.target.closest && e.target.closest('[data-act=sound-on]'))) unlockAudio().then((on) => { if (on && state.screen === 'confirm') render(); }); }, { passive: true });
+  }
+
   // Handy: eigene Bestellung merken und Status live anzeigen.
+  let seenKey = null; // Bestellung, deren Status diese Seite schon kennt
   function rememberMobileOrder(order) {
+    seenKey = order.idempotencyKey;
     saveJson(MY_ORDERS_KEY, { key: order.idempotencyKey, eventId: order.eventId, number: order.number });
   }
   function restoreMobileOrder() {
     const mine = loadJson(MY_ORDERS_KEY);
-    if (!mine || !ev() || mine.eventId !== ev().id) return false;
+    if (!mine || !ev() || (mine.eventId && mine.eventId !== ev().id)) return false;
     refreshMobileOrder();
     return false;
   }
   async function refreshMobileOrder() {
     const mine = loadJson(MY_ORDERS_KEY);
-    if (!mine || !ev() || mine.eventId !== ev().id) return;
+    if (!mine || !ev() || (mine.eventId && mine.eventId !== ev().id)) return;
     try {
-      const { order } = await api(`/api/guest/orders/by-key/${encodeURIComponent(mine.key)}?eventId=${encodeURIComponent(mine.eventId)}`);
-      const wasReady = state.order && state.order.status === 'ready';
+      const { order } = await api(`/api/guest/orders/by-key/${encodeURIComponent(mine.key)}?eventId=${encodeURIComponent(mine.eventId || ev().id)}`);
+      if (!mine.eventId) saveJson(MY_ORDERS_KEY, { ...mine, eventId: order.eventId, number: order.number });
+      const prev = state.order;
       if (['picked_up', 'cancelled'].includes(order.status) && state.screen !== 'confirm') return;
       state.order = order;
       if (state.screen !== 'pending' && !state.modal) state.screen = 'confirm';
-      if (order.status === 'ready' && !wasReady && navigator.vibrate) navigator.vibrate([200, 100, 200]);
+      // Signal nur beim Wechsel zu „abholbereit“, nicht wenn die Seite eine schon fertige Bestellung lädt
+      const known = seenKey === order.idempotencyKey && prev && prev.idempotencyKey === order.idempotencyKey;
+      if (order.status === 'ready' && known && prev.status !== 'ready') {
+        if (navigator.vibrate) navigator.vibrate([200, 100, 200, 100, 200]);
+        playSignal();
+      }
+      seenKey = order.idempotencyKey;
       render();
     } catch (err) {
       if (err.status === 404) saveJson(MY_ORDERS_KEY, null);
@@ -733,6 +798,7 @@
     if (act === 'choose') { state.modal = { type: 'summary', drinkId: state.modal.drinkId }; render(); setTimeout(() => { const i = document.getElementById('callName'); if (i && MODE === 'kiosk') i.focus(); }, 50); return; }
     if (act === 'back-detail') { state.modal = { type: 'detail', drinkId: state.modal.drinkId }; state.error = ''; render(); return; }
     if (act === 'done') { resetKiosk(); return; }
+    if (act === 'sound-on') { unlockAudio().then((on) => { if (on) playSignal(1); else CB.toast('Dein Browser erlaubt hier keinen Ton. Bitte schau auf die Anzeige.', 'error', 4000); render(); }); return; }
     if (act === 'more-time') { startCountdown((ev().kioskResetSeconds || 45) + 30); render(); return; }
     if (act === 'retry') { state.pendingMessage = 'Wir versuchen es erneut …'; render(); resolvePending(); return; }
     if (act === 'abandon') {
@@ -782,5 +848,6 @@
   setInterval(() => { if (state.pending && state.screen === 'pending') resolvePending(); }, 5000);
 
   if (MODE === 'kiosk') CB.hiddenStaffMenu('/kiosk');
+  takeTrackKeyFromUrl();
   loadEvent();
 })();
