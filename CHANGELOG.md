@@ -2,6 +2,12 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.10.0 – 2026-12-09
+- **Speicherung in SQLite** (`data/db.sqlite`), wie bei CocktailBerry, mit dem in Node.js eingebauten SQLite (ab Node 22.13, keine Installation). Beim ersten Start übernimmt der Server die bisherige `db.json` automatisch: vorher Kopie nach `backups/db-vor-sqlite-…json`, danach heißt die Datei `db.json.uebernommen-…`. Ältere Node-Versionen arbeiten wie bisher mit `db.json`.
+- Sicherungskopien alle 5 Minuten als vollständige Datenbank (`backups/db-….sqlite`), auch im laufenden Betrieb konsistent.
+- Lesehilfen `v_rezepte` (Zutaten mit ml, Alkohol, „von Hand“) und `v_bestellpositionen` (ohne Rufnamen) für Auswertungen und den Abgleich mit CocktailBerry, z. B. mit „DB Browser for SQLite“.
+- Neue Einstellung `STORAGE`: `auto` (Standard), `sqlite` oder `json`.
+
 ## 1.9.0 – 2026-12-09
 - **Handybestellung übers Internet, parallel zum Stand** (WireGuard + Caddy auf einem eigenen vServer, ohne externe Tunneldienste): Anleitung docs/INTERNET.md und fertige Beispielkonfigurationen in `deploy/` (Caddyfile mit HTTPS und Liste der Gäste-Pfade, WireGuard für vServer und Stand). Der Stand baut den Tunnel selbst auf, am Messe-WLAN muss nichts geöffnet werden; fällt das Internet aus, läuft der Stand lokal weiter.
 - Neue Einstellung `PUBLIC_PEERS`: Alles, was vom vServer durch den Tunnel kommt, gilt als öffentlich (nur Gästeseiten), egal welcher Host-Header mitkommt. Damit sperren Caddy und App Bar und Administration unabhängig voneinander.

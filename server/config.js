@@ -5,7 +5,7 @@
 //   PORT / --port                 Standard 8080
 //   HOST / --host                 Standard 0.0.0.0
 //   DATA_DIR / --data             Standard ./data
-//   STORAGE / --storage           json (derzeit einzige Möglichkeit)
+//   STORAGE / --storage           auto (Standard: SQLite ab Node 22.13, sonst JSON) | sqlite | json
 //   PUBLIC_HOSTS                  zusätzliche öffentliche Hostnamen (nur Gästeseiten), durch Komma getrennt
 //   PUBLIC_BASE_URL               öffentliche Basisadresse, z. B. https://drinks.example.org (Host zählt als öffentlich)
 //   TRUST_PROXY                   false (Standard) | true | loopback | Liste von IP-Adressen
@@ -82,7 +82,7 @@ function loadConfig({ argv = process.argv, env = process.env, overrides = {} } =
     port: Number(pick('port', 'PORT', 8080)),
     host: pick('host', 'HOST', '0.0.0.0'),
     dataDir: path.resolve(pick('data', 'DATA_DIR', path.join(__dirname, '..', 'data'))),
-    storage: String(pick('storage', 'STORAGE', 'json')).toLowerCase(),
+    storage: String(pick('storage', 'STORAGE', 'auto')).toLowerCase(),
     publicHosts: [...new Set(publicHosts)],
     publicBaseUrl,
     trustProxy: parseTrustProxy(pick('trust-proxy', 'TRUST_PROXY', '')),

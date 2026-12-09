@@ -106,6 +106,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   if (barPassword !== undefined) config.barPassword = barPassword;
   if (adminPassword !== undefined) config.adminPassword = adminPassword;
   const repo = createRepository({ storage: config.storage, dataDir: config.dataDir });
+  if (repo.importedFrom) log(`Daten aus ${repo.importedFrom} in die SQLite-Datenbank übernommen (Sicherung in data/backups/db-vor-sqlite-…json).`);
 
   // Passwörter: getrennt für Bar (Bar & Ausgabe) und Administration (alles). Gespeichert nur als scrypt-Hash.
   const generated = {};
@@ -1717,6 +1718,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     clearInterval(retentionTimer);
     limiter.close();
     for (const c of sseClients) c.end();
+    if (repo.close) repo.close();
   });
   return { server, repo, config, networkInfo, runRetention, closeStreams: () => { for (const c of sseClients) c.end(); sseClients.clear(); } };
 }
