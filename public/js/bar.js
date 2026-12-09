@@ -318,6 +318,7 @@
   });
   modal.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) modal.innerHTML = ''; });
 
+  CB.checkClock();
   CB.live({
     onStatus: (online) => { state.online = online; renderBanner(); },
     onChange: () => load(),

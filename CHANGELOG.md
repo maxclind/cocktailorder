@@ -2,6 +2,11 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.11.0 – 2026-12-09
+- **Raspberry Pi mit Autostart:** Anleitung docs/RASPBERRYPI.md und Installationsskript `deploy/raspberrypi/install.sh`. Es installiert bei Bedarf Node.js, richtet einen abgesicherten Dienst ein, der beim Einschalten startet und sich nach einem Absturz neu startet, fragt beim ersten Mal die Passwörter ab und sichert die Datenbank vor jedem Update. Optional Port 80 und Abholmonitor direkt am Pi.
+- Hinweis in Bar und Administration, wenn die Uhr des Servers mehr als 5 Minuten falsch geht (z. B. Pi ohne Internet und ohne Uhr-Batterie).
+- `node server/index.js --nur-passwoerter` speichert Admin- und Bar-Passwort aus `ADMIN_PASSWORD`/`BAR_PASSWORD`, ohne den Server zu starten.
+
 ## 1.10.0 – 2026-12-09
 - **Speicherung in SQLite** (`data/db.sqlite`), wie bei CocktailBerry, mit dem in Node.js eingebauten SQLite (ab Node 22.13, keine Installation). Beim ersten Start übernimmt der Server die bisherige `db.json` automatisch: vorher Kopie nach `backups/db-vor-sqlite-…json`, danach heißt die Datei `db.json.uebernommen-…`. Ältere Node-Versionen arbeiten wie bisher mit `db.json`.
 - Sicherungskopien alle 5 Minuten als vollständige Datenbank (`backups/db-….sqlite`), auch im laufenden Betrieb konsistent.

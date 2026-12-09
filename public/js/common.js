@@ -323,5 +323,19 @@ const CB = (() => {
     window.addEventListener('keydown', (e) => { if ((e.key === 'm' || e.key === 'M') && !/input|textarea/i.test((e.target.tagName || ''))) open(); });
   }
 
-  return { scope, page, pageUrl, exclusiveState, scopedApi, staffNav, hiddenStaffMenu, enterFullscreen, isFullscreen, esc, html, raw, uuid, api, ApiError, live, qrUrl, fmtTime, minutesSince, joinNames, fill, toast, statusLabel, channelLabel, connectionBadge };
+  // Uhrzeit des Servers prüfen (z. B. Raspberry Pi ohne Internet und ohne Uhr-Batterie): Weicht sie
+  // um mehr als 5 Minuten von diesem Gerät ab, gibt es einen Hinweis. Zeitstempel und Löschfrist
+  // hängen an der Serveruhr.
+  async function checkClock() {
+    try {
+      const h = await api('/api/health', { timeout: 4000 });
+      const diffMin = Math.round((Date.parse(h.time) - Date.now()) / 60000);
+      if (Number.isFinite(diffMin) && Math.abs(diffMin) >= 5) {
+        toast(`Die Uhr des Servers geht ${Math.abs(diffMin)} Minuten ${diffMin > 0 ? 'vor' : 'nach'}. Bestellzeiten stimmen dann nicht. Hilfe: „Wenn etwas hakt“.`, 'error', 20000);
+      }
+      return diffMin;
+    } catch { return null; }
+  }
+
+  return { checkClock, scope, page, pageUrl, exclusiveState, scopedApi, staffNav, hiddenStaffMenu, enterFullscreen, isFullscreen, esc, html, raw, uuid, api, ApiError, live, qrUrl, fmtTime, minutesSince, joinNames, fill, toast, statusLabel, channelLabel, connectionBadge };
 })();

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 // Startpunkt: node server/index.js [--port 8080] [--data ./data] [--admin-password …] [--bar-password …] [--seed]
+//             node server/index.js --nur-passwoerter [--seed]   setzt ADMIN_PASSWORD/BAR_PASSWORD (und legt ggf. die Beispielveranstaltung an), beendet sich dann
 // Alle Einstellungen: server/config.js (Kommandozeile oder Umgebungsvariablen).
 
 const { createApp } = require('./app');
@@ -21,6 +22,18 @@ const { loadConfig } = require('./config');
     const { seedDemoEvent } = require('./seed');
     await seedDemoEvent(app.repo);
     console.log('Beispielveranstaltung „Messestand verdigado eG & netzbegrünung e.V.“ angelegt.');
+  }
+
+  // Nur Passwörter speichern (aus ADMIN_PASSWORD / BAR_PASSWORD) und beenden, ohne Server zu starten.
+  if (process.argv.includes('--nur-passwoerter')) {
+    if (!config.adminPassword || !config.barPassword) {
+      console.error('Bitte ADMIN_PASSWORD und BAR_PASSWORD setzen.');
+      process.exit(1);
+    }
+    console.log('Passwörter gespeichert.');
+    app.closeStreams();
+    app.server.emit('close');
+    process.exit(0);
   }
 
   app.server.listen(config.port, config.host, () => {

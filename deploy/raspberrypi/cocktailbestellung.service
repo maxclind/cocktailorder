@@ -1,0 +1,47 @@
+# systemd-Dienst für die Cocktailbestellung auf dem Raspberry Pi (oder jedem Linux mit systemd).
+# install.sh legt ihn als /etc/systemd/system/cocktailbestellung.service an.
+# Eigene Einstellungen (z. B. PORT=80, PUBLIC_BASE_URL …) in /etc/cocktailbestellung.env eintragen,
+# danach: sudo systemctl restart cocktailbestellung
+
+[Unit]
+Description=Cocktailbestellung (Bestell-App für den Messestand)
+After=network-online.target time-sync.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cocktail
+Group=cocktail
+WorkingDirectory=/opt/cocktailbestellung
+Environment=NODE_ENV=production
+Environment=DATA_DIR=/var/lib/cocktailbestellung
+Environment=PORT=8080
+EnvironmentFile=-/etc/cocktailbestellung.env
+ExecStart=/usr/bin/node server/index.js
+Restart=always
+RestartSec=2
+# Server beendet sich sauber (SIGTERM), offene Live-Verbindungen werden geschlossen
+KillSignal=SIGTERM
+TimeoutStopSec=10
+
+# Darf Port 80 nutzen, wenn PORT=80 gesetzt ist (dann reicht http://cocktail.local ohne :8080)
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
+# Absicherung: Der Dienst darf nur in sein Datenverzeichnis schreiben
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/cocktailbestellung
+StateDirectory=cocktailbestellung
+StateDirectoryMode=0750
+
+[Install]
+WantedBy=multi-user.target
