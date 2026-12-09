@@ -9,6 +9,7 @@
 //   PUBLIC_HOSTS                  zusätzliche öffentliche Hostnamen (nur Gästeseiten), durch Komma getrennt
 //   PUBLIC_BASE_URL               öffentliche Basisadresse, z. B. https://drinks.example.org (Host zählt als öffentlich)
 //   TRUST_PROXY                   false (Standard) | true | loopback | Liste von IP-Adressen
+//   PUBLIC_PEERS                  IP-Adressen, deren Anfragen immer öffentlich sind (z. B. Tunnel-IP des vServers)
 //                                 Nur dann werden X-Forwarded-For / CF-Connecting-IP / X-Forwarded-Proto ausgewertet,
 //                                 und nur, wenn die Verbindung direkt von einem vertrauenswürdigen Proxy kommt.
 //   COOKIE_SECURE                 auto (Standard: Secure bei HTTPS) | true | false
@@ -85,6 +86,7 @@ function loadConfig({ argv = process.argv, env = process.env, overrides = {} } =
     publicHosts: [...new Set(publicHosts)],
     publicBaseUrl,
     trustProxy: parseTrustProxy(pick('trust-proxy', 'TRUST_PROXY', '')),
+    publicPeers: String(pick('public-peers', 'PUBLIC_PEERS', '') || '').split(',').map((x) => normalizeIp(x.trim())).filter(Boolean),
     cookieSecure,
     adminPassword: pick('admin-password', 'ADMIN_PASSWORD', undefined),
     barPassword: pick('bar-password', 'BAR_PASSWORD', undefined),

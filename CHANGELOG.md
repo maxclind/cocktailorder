@@ -2,6 +2,10 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.9.0 – 2026-12-09
+- **Handybestellung übers Internet, parallel zum Stand** (WireGuard + Caddy auf einem eigenen vServer, ohne externe Tunneldienste): Anleitung docs/INTERNET.md und fertige Beispielkonfigurationen in `deploy/` (Caddyfile mit HTTPS und Liste der Gäste-Pfade, WireGuard für vServer und Stand). Der Stand baut den Tunnel selbst auf, am Messe-WLAN muss nichts geöffnet werden; fällt das Internet aus, läuft der Stand lokal weiter.
+- Neue Einstellung `PUBLIC_PEERS`: Alles, was vom vServer durch den Tunnel kommt, gilt als öffentlich (nur Gästeseiten), egal welcher Host-Header mitkommt. Damit sperren Caddy und App Bar und Administration unabhängig voneinander.
+
 ## 1.8.0 – 2026-12-09
 - **Rezepte mit CocktailBerry austauschen** (Schalter in den Grunddaten): Zutaten mit Mengen in ml, Alkohol und „von Hand“ pro Drink, Mengentext für die Bar wird daraus erzeugt. Export und Import im Format der CocktailBerry-Schnittstelle; beim Import werden Drinks nach Namen ergänzt, neue kommen ausgeblendet dazu.
 
