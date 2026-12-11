@@ -68,9 +68,9 @@ Ohne Abholmonitor: Handys melden „abholbereit“ mit Signalton, solange die Be
 
 Unter „Grunddaten & Einstieg → Ablauf an der Bar“: *Ausführlich* (Übernehmen, Abholbereit, Ausgegeben), *Einfacher Ablauf* (Fertig ruft die Nummer auf, Ausgegeben) oder *Sehr einfach* (nur Ausgegeben, ohne Monitor-Aufruf).
 
-## Snacks und Bezahlung (vorbereitet)
+## Snacks und Bezahlung
 
-Artikel können Preis, MwSt., Verkäufer, Station, Höchstmenge, Anfangsbestand und Allergene haben (Administration, „Drinks & Kategorien“). Die Bezahlung ist standardmäßig **aus**; mit „Von Hand an der Bar bestätigen“ zeigt die Bar Betrag und die Knöpfe „Bezahlt“/„Erlassen“. Die Anbindung von SumUp-Kartenterminals ist vorbereitet, aber nicht gebaut. Details in docs/ANNAHMEN.md.
+Snacks werden wie Drinks angelegt (Art „Snack“). Ab 2 Artikeln pro Bestellung gibt es am iPad und Handy einen Warenkorb, „davon höchstens Drinks“ begrenzt die Getränke. Artikel können Preis, MwSt., Verkäufer, Station, Höchstmenge, Anfangsbestand und Allergene haben (Administration, „Drinks & Kategorien“). Die Bezahlung ist standardmäßig **aus**; mit „Von Hand an der Bar bestätigen“ zeigt die Bar Betrag und die Knöpfe „Bezahlt“/„Erlassen“. Die Anbindung von SumUp-Kartenterminals ist vorbereitet, aber nicht gebaut. Details in docs/ANNAHMEN.md.
 
 ## Cocktailmaschine (vorbereitet)
 
@@ -114,6 +114,7 @@ node test/e2e.spende.browser.js       # Spendenanzeige auf iPad, Handy und Monit
 node test/e2e.ehrengaeste.browser.js  # Ehrengäste und exklusive Zeitfenster
 node test/e2e.abholung.browser.js     # QR-Code „Bestellung am Handy verfolgen“ und Signalton
 node test/e2e.maschine.browser.js     # Cocktailmaschine (nachgebaut): Auswahl, Warteschlange, Flaschenwechsel, Rangliste
+node test/e2e.warenkorb.browser.js    # Warenkorb: Drink und Snack in einer Bestellung
 ```
 
 Der Browser-Durchlauf deckt Einrichten, Sponsor-Vorschau, Öffnen, iPad-Bestellung, Bar, Monitor, Ausgabe, Handybestellung mit Live-Status, Ausverkauft, Netzabbruch beim Absenden ohne Doppelbestellung, Annahmepause, Auswertung und Duplizieren ab.

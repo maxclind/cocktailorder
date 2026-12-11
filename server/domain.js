@@ -14,6 +14,9 @@ const DEFAULT_TEXTS = {
   // {drink} = Drinkname, {sponsoren} = Sponsornamen ("A", "A und B", "A, B und C"), {name} = Rufname
   menuSponsorLine: 'Ein Drink von {sponsoren}',
   confirmSponsorLine: 'Dein {drink} geht aufs Haus. Gesponsert von {sponsoren}.',
+  // Dasselbe für Snacks ({artikel} = Name des Snacks)
+  menuSponsorLineSnack: 'Spendiert von {sponsoren}',
+  confirmSponsorLineSnack: '{artikel} geht aufs Haus. Gesponsert von {sponsoren}.',
   pickupHint: 'Wir rufen deine Nummer an der Theke auf. Auf dem Monitor siehst du, wann dein Drink bereit ist.',
   confirmGreeting: 'Danke, {name}!',
   pauseMessage: 'Die Bar macht gerade eine kurze Pause. Bitte versuch es gleich noch einmal.',
@@ -190,6 +193,8 @@ function migrateItems(event) {
   if (!s.payment) { s.payment = { ...DEFAULT_PAYMENT }; changed = true; }
   if (!s.currency) { s.currency = 'EUR'; changed = true; }
   if (s.maxItemsPerOrder == null) { s.maxItemsPerOrder = 1; changed = true; }
+  if (s.maxDrinksPerOrder == null) { s.maxDrinksPerOrder = 1; changed = true; }
+  if (s.texts) for (const k of ['menuSponsorLineSnack', 'confirmSponsorLineSnack']) if (s.texts[k] == null) { s.texts[k] = DEFAULT_TEXTS[k]; changed = true; }
   for (const d of event.drinks || []) {
     if (!('priceCents' in d)) {
       d.priceCents = typeof d.price === 'number' && d.price > 0 ? Math.round(d.price * 100) : null;
@@ -639,6 +644,7 @@ function emptyEvent(name) {
       stations: DEFAULT_STATIONS.map((x) => ({ ...x })),
       currency: 'EUR',
       maxItemsPerOrder: 1, // Artikel je normaler Bestellung (Gruppen: drinksPerOrder)
+      maxDrinksPerOrder: 1, // davon Getränke je normaler Bestellung (Rest: Snacks)
       payment: { ...DEFAULT_PAYMENT, readers: [] },
       privacy: { retentionDays: DEFAULT_RETENTION_DAYS, text: '' }, // leer = Standardtext DEFAULT_PRIVACY_TEXT
       exclusiveWindows: [],
@@ -923,6 +929,7 @@ function validateEvent(event) {
   }
   if (s.privacy && s.privacy.retentionDays != null && !(Number.isInteger(Number(s.privacy.retentionDays)) && Number(s.privacy.retentionDays) >= 1 && Number(s.privacy.retentionDays) <= 365)) issues.push(issue('settings.privacy.retentionDays', 'Aufbewahrungsfrist: 1 bis 365 Tage.'));
   if (!(Number(s.maxItemsPerOrder || 1) >= 1 && Number(s.maxItemsPerOrder || 1) <= 10)) issues.push(issue('settings.maxItemsPerOrder', 'Artikel pro Bestellung: 1 bis 10.'));
+  if (!(Number(s.maxDrinksPerOrder || 1) >= 1 && Number(s.maxDrinksPerOrder || 1) <= 10)) issues.push(issue('settings.maxDrinksPerOrder', 'Getränke pro Bestellung: 1 bis 10.'));
   if (s.workflow && !WORKFLOWS.includes(s.workflow)) issues.push(issue('settings.workflow', 'Unbekannter Ablauf an der Bar.'));
   const groups = priorityGroups(event).filter((g) => groupOn(event, g));
   const noUrl = !s.guestAccess || (!s.guestAccess.localUrl && !s.guestAccess.publicUrl);
@@ -972,7 +979,7 @@ function validateEvent(event) {
   (event.drinks || []).forEach((d) => checkMedia(d.imageUrl, `Bild von „${d.name}“`));
   if (external.length) issues.push(issue('media', `Extern geladene Medien funktionieren ohne Internet nicht: ${external.join(', ')}. Besser hochladen.`, 'warning'));
   const texts = { ...DEFAULT_TEXTS, ...(s.texts || {}) };
-  for (const key of ['menuSponsorLine', 'confirmSponsorLine']) {
+  for (const key of ['menuSponsorLine', 'confirmSponsorLine', 'menuSponsorLineSnack', 'confirmSponsorLineSnack']) {
     if (!String(texts[key]).includes('{sponsoren}')) issues.push(issue(`settings.texts.${key}`, `Der Sponsortext „${key}“ muss den Platzhalter {sponsoren} enthalten, damit der Sponsor genannt wird.`));
   }
   if (s.mobileOrdering && !s.guestAccess.localUrl && !s.guestAccess.publicUrl) {
@@ -1025,6 +1032,7 @@ function publicEventView(event) {
     machine: mach ? { sizes: mach.sizes, strengths: mach.strengths, allowVirgin: mach.allowVirgin } : null,
     privacyText: privacyText(event),
     maxItemsPerOrder: Math.max(1, Number(s.maxItemsPerOrder) || 1),
+    maxDrinksPerOrder: Math.max(1, Math.min(Number(s.maxItemsPerOrder) || 1, Number(s.maxDrinksPerOrder) || 1)),
     currency: s.currency || 'EUR',
     kioskResetSeconds: s.kioskResetSeconds,
     idleResetSeconds: s.idleResetSeconds,
@@ -1056,7 +1064,7 @@ function publicEventView(event) {
           allergenCodes: d.allergenCodes || [],
           maxPerOrder: d.maxPerOrder || null,
           sponsors: sp.map((o) => ({ id: o.id, name: o.name, logoUrl: o.logoUrl })),
-          sponsorLine: sp.length ? sponsorLine(event, 'menuSponsorLine', d.name, sp.map((o) => o.name)) : !isPaidItem(d, event) ? '' : fillTemplate(({ ...DEFAULT_TEXTS, ...(s.texts || {}) }).priceLine, { artikel: d.name, drink: d.name, preis: formatPrice(d.priceCents, s.currency || 'EUR') }),
+          sponsorLine: sp.length ? sponsorLine(event, (d.kind || 'drink') === 'snack' ? 'menuSponsorLineSnack' : 'menuSponsorLine', d.name, sp.map((o) => o.name)) : !isPaidItem(d, event) ? '' : fillTemplate(({ ...DEFAULT_TEXTS, ...(s.texts || {}) }).priceLine, { artikel: d.name, drink: d.name, preis: formatPrice(d.priceCents, s.currency || 'EUR') }),
         };
       }),
     donation: publicDonation(event),

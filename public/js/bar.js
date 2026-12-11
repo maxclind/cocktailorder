@@ -178,7 +178,7 @@
     const lineBlock = (l, i) => {
       const recipe = l.recipe || {};
       return html`<div class="order-line ${o.lines.length > 1 ? 'multi' : ''}">
-      ${o.lines.length > 1 ? html`<div class="line-no">Drink ${i + 1} von ${o.lines.length}</div>` : ''}
+      ${o.lines.length > 1 ? html`<div class="line-no">Artikel ${i + 1} von ${o.lines.length}</div>` : ''}
       <div class="drinkname">${l.name} ${l.alcoholFree ? html`<span class="pill badge-af">alkoholfrei</span>` : ''}</div>
       ${l.choiceText ? html`<div class="choice-text"><strong>${l.choiceText}</strong></div>` : ''}
       ${machineBadge(o, l)}
@@ -193,7 +193,7 @@
     return html`<article class="order st-${o.status} ${late ? 'late' : ''} ${o.priority ? 'is-member' : ''}">
       <div class="row"><span class="num">${o.number}</span>${o.priority ? html`<span class="member-tag" title="Bevorzugt zubereiten${o.priorityGroupName ? ` · Gruppe ${o.priorityGroupName}` : ''}">★ ${prioLabel}${prioDetail ? html` · ${prioDetail}` : ''}</span>` : ''}<span class="spacer"></span><span class="pill ${o.status === 'ready' ? '' : 'pill-muted'}">${statusLabel(o.status)}</span></div>
       ${o.callName ? html`<div class="callname">Rufname: <strong>${o.callName}</strong></div>` : html`<div class="callname muted">ohne Rufnamen · Nummer aufrufen</div>`}
-      ${o.lines.length > 1 ? html`<div class="pill pill-warn" style="margin:.3rem 0">${o.lines.length} Drinks</div>` : ''}
+      ${o.lines.length > 1 ? html`<div class="pill pill-warn" style="margin:.3rem 0">${o.lines.length} Artikel</div>` : ''}
       ${o.lines.map(lineBlock)}
       ${paymentRow(o)}
       <div class="meta">${channelLabel(o.channel)} · bestellt ${fmtTime(o.createdAt)} (vor ${mins} min)${o.claimedBy ? html` · übernommen von ${o.claimedBy}` : ''}${o.test ? ' · TEST' : ''}${o.cancelReason ? html` · ${o.cancelReason}` : ''}</div>

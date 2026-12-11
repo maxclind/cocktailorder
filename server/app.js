@@ -423,9 +423,18 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     // Positionen: normal genau ein Drink. Mitglieder dürfen je nach Einstellung mehrere
     // Drinks in einer Bestellung aufgeben (z. B. einen für einen Gast am Stand).
     const itemIds = (Array.isArray(input.itemIds) && input.itemIds.length ? input.itemIds : [input.itemId]).map(String).slice(0, 10);
-    const perOrder = group ? Math.max(1, Math.min(4, Number(group.drinksPerOrder) || 1)) : Math.max(1, Math.min(10, Number(ev.settings.maxItemsPerOrder) || 1));
+    // Höchstmengen: Artikel insgesamt (Snacks und Getränke) und davon Getränke. Bevorzugte Gruppen
+    // dürfen so viele Getränke wie bei der Gruppe eingestellt, Snacks wie alle anderen.
+    const maxItems = Math.max(1, Math.min(10, Number(ev.settings.maxItemsPerOrder) || 1));
+    const maxDrinks = group ? Math.max(1, Math.min(4, Number(group.drinksPerOrder) || 1)) : Math.max(1, Math.min(maxItems, Number(ev.settings.maxDrinksPerOrder) || 1));
+    const perOrder = Math.max(maxItems, maxDrinks);
+    const kindOf = (id) => ((ev.drinks.find((d) => d.id === id) || {}).kind || 'drink');
     if (itemIds.length > perOrder) {
       throw new HttpError(409, perOrder === 1 ? 'Pro Bestellung gibt es einen Drink.' : `Pro Bestellung gibt es höchstens ${perOrder} Artikel.`, { code: 'too_many' });
+    }
+    const drinksWanted = itemIds.filter((id) => kindOf(id) === 'drink').length;
+    if (drinksWanted > maxDrinks) {
+      throw new HttpError(409, maxDrinks === 1 ? 'Pro Bestellung gibt es einen Drink.' : `Pro Bestellung gibt es höchstens ${maxDrinks} Drinks.`, { code: 'too_many' });
     }
     for (const id of new Set(itemIds)) {
       const it = ev.drinks.find((d) => d.id === id);
@@ -433,7 +442,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       if (it && it.maxPerOrder && n > it.maxPerOrder) throw new HttpError(409, `Von ${it.name} gibt es höchstens ${it.maxPerOrder} pro Bestellung.`, { code: 'too_many' });
     }
     // Kontingent der Gruppen zählt nur Getränke (Annahme, siehe ANNAHMEN.md)
-    const drinkCount = itemIds.filter((id) => ((ev.drinks.find((d) => d.id === id) || {}).kind || 'drink') === 'drink').length;
+    const drinkCount = drinksWanted;
     const quotaKey = group && !test ? (member && member.id ? { memberId: member.id } : group.access === 'link' && clientId ? { clientId, groupId: group.id } : null) : null;
     if (quotaKey) {
       const maxEvent = Number(group.maxDrinksPerEvent) || 0;
@@ -511,7 +520,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         recipe: { ...drink.recipe },
         ingredients: [...drink.ingredients],
         sponsors: snapshots[i],
-        sponsorText: snapshots[i].length ? D.sponsorLine(ev, 'confirmSponsorLine', drink.name, snapshots[i].map((s) => s.name), callName) : D.isPaidItem(drink, ev) ? D.fillTemplate(({ ...D.DEFAULT_TEXTS, ...(ev.settings.texts || {}) }).priceLine, { artikel: drink.name, drink: drink.name, preis: D.formatPrice(drink.priceCents, ev.settings.currency || 'EUR') }) : '',
+        sponsorText: snapshots[i].length ? D.sponsorLine(ev, (drink.kind || 'drink') === 'snack' ? 'confirmSponsorLineSnack' : 'confirmSponsorLine', drink.name, snapshots[i].map((s) => s.name), callName) : D.isPaidItem(drink, ev) ? D.fillTemplate(({ ...D.DEFAULT_TEXTS, ...(ev.settings.texts || {}) }).priceLine, { artikel: drink.name, drink: drink.name, preis: D.formatPrice(drink.priceCents, ev.settings.currency || 'EUR') }) : '',
         unitPriceCents: D.isPaidItem(drink, ev) ? drink.priceCents : 0,
         vatRate: D.isPaidItem(drink, ev) ? (drink.vatRate == null ? null : Number(drink.vatRate)) : null,
         sellerOrgId: D.isPaidItem(drink, ev) ? drink.sellerOrgId || null : null,
@@ -683,6 +692,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       next.settings.workflow = D.WORKFLOWS.includes(next.settings.workflow) ? next.settings.workflow : 'full';
       next.settings.currency = /^[A-Z]{3}$/.test(next.settings.currency || '') ? next.settings.currency : 'EUR';
       next.settings.maxItemsPerOrder = Math.max(1, Math.min(10, Math.floor(Number(next.settings.maxItemsPerOrder) || 1)));
+      next.settings.maxDrinksPerOrder = Math.max(1, Math.min(10, Math.floor(Number(next.settings.maxDrinksPerOrder) || 1)));
       const priv = next.settings.privacy || {};
       const days = Math.floor(Number(priv.retentionDays));
       next.settings.privacy = { retentionDays: Number.isFinite(days) ? Math.max(1, Math.min(365, days)) : D.DEFAULT_RETENTION_DAYS, text: String(priv.text || '').slice(0, 3000) };

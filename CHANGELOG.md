@@ -2,6 +2,11 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.13.0 – 2026-12-11
+- **Warenkorb für Snacks:** Ist unter „Drinks & Kategorien“ mehr als ein Artikel pro Bestellung erlaubt, sammeln Gäste am iPad und Handy Drinks und Snacks in einem Warenkorb und bestellen alles mit einer Nummer. Neue Einstellung „davon höchstens Drinks“ (Standard 1), damit es bei einem Drink pro Gast bleibt. Mit 1 Artikel pro Bestellung ändert sich nichts.
+- Snacks haben auf der Karte ein eigenes Symbol und eigene Sponsortexte („Spendiert von …“, „… geht aufs Haus“), einstellbar unter „Texte“.
+- Bar: Bestellungen mit mehreren Positionen zeigen „Artikel 1 von 2“.
+
 ## 1.12.1 – 2026-12-11
 - **SQLite-Datei immer vollständig:** Der Server überträgt den Schreibpuffer (`db.sqlite-wal`) spätestens nach einer Minute, beim Start und beim Beenden in `db.sqlite`, auch wenn das Serverfenster einfach geschlossen wird. Bisher konnten alle Daten im Puffer stehen und eine Kopie von `db.sqlite` allein war leer.
 
