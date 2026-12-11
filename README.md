@@ -72,6 +72,10 @@ Unter „Grunddaten & Einstieg → Ablauf an der Bar“: *Ausführlich* (Überne
 
 Artikel können Preis, MwSt., Verkäufer, Station, Höchstmenge, Anfangsbestand und Allergene haben (Administration, „Drinks & Kategorien“). Die Bezahlung ist standardmäßig **aus**; mit „Von Hand an der Bar bestätigen“ zeigt die Bar Betrag und die Knöpfe „Bezahlt“/„Erlassen“. Die Anbindung von SumUp-Kartenterminals ist vorbereitet, aber nicht gebaut. Details in docs/ANNAHMEN.md.
 
+## Cocktailmaschine (vorbereitet)
+
+Schalter „Cocktailmaschine und Zutatenbestand“ in den Grunddaten: Warteschlange für eine CocktailBerry-Maschine (oder eine nachgebaute zum Üben), Größe und Stärke für Gäste, Bestand pro Zutat mit Hinweis „Flasche wechseln“, Rangliste auf dem Monitor. Siehe [docs/MASCHINE.md](docs/MASCHINE.md).
+
 ## Hilfe und Änderungen
 
 * `/hilfe` erklärt alle Bereiche, verlinkt aus der Administration („? Hilfe zu diesem Bereich“) und dem Menü „Ansicht wechseln“.
@@ -109,6 +113,7 @@ node test/e2e.mitglieder.browser.js   # Mitgliederbestellung im Browser
 node test/e2e.spende.browser.js       # Spendenanzeige auf iPad, Handy und Monitor
 node test/e2e.ehrengaeste.browser.js  # Ehrengäste und exklusive Zeitfenster
 node test/e2e.abholung.browser.js     # QR-Code „Bestellung am Handy verfolgen“ und Signalton
+node test/e2e.maschine.browser.js     # Cocktailmaschine (nachgebaut): Auswahl, Warteschlange, Flaschenwechsel, Rangliste
 ```
 
 Der Browser-Durchlauf deckt Einrichten, Sponsor-Vorschau, Öffnen, iPad-Bestellung, Bar, Monitor, Ausgabe, Handybestellung mit Live-Status, Ausverkauft, Netzabbruch beim Absenden ohne Doppelbestellung, Annahmepause, Auswertung und Duplizieren ab.

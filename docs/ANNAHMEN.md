@@ -61,6 +61,14 @@ Die Übergabe ließ einige Produktdetails offen bzw. endete nach Abschnitt 4.4. 
 | GiroCode | Format EPC069-12 Version 002 (BIC optional), UTF-8. Ein Betragsvorschlag ist in der Banking-App änderbar. Am Handy kann man den eigenen Bildschirm nicht scannen, deshalb stehen dort zusätzlich Empfänger, IBAN und Verwendungszweck zum Kopieren. |
 | Spendenquittungen | Die App sammelt keine Adressen. Wer eine Zuwendungsbestätigung möchte, wendet sich an den Verein (ggf. im Text erwähnen). |
 
+## Cocktailmaschine (Version 1.12.0, von Max freigegeben, Anschlussweg offen)
+- Weg (Addon oder direkte Schnittstelle) bleibt offen, bis der CocktailBerry-Entwickler antwortet. Beide sind vorbereitet, dazu ein Simulator zum Üben.
+- Verfügbarkeit nach Gesamtbestand pro Zutat (Max 2026-12-11), nicht nach der Maschinenflasche. Die Maschinenflasche erzeugt nur „Flasche wechseln“.
+- Zutaten ohne Menge zählen als Portion. Größe 0 ml = Rezeptmenge. Alkoholfaktor nur auf alkoholische Zutaten, danach auf die Zielmenge skaliert.
+- Immer nur ein Auftrag bei der Maschine; Zeitüberschreitung 10 Minuten.
+- Nur eine Stelle kassiert (App oder Maschine), die Prüfung erzwingt das.
+- Anmeldung an der CocktailBerry-Schnittstelle (Header `x-master-key`) ist geraten und noch zu prüfen.
+
 ## CocktailBerry (Version 1.8.0)
 
 Max wollte Rezepte mit [CocktailBerry](https://github.com/AndreWohnsland/CocktailBerry) austauschen. CocktailBerry hat kein eigenes Austauschformat; Rezepte liegen in einer SQLite-Datei (SQLAlchemy) und laufen über die API (`/api/cocktails`, `/api/ingredients`). Wir nutzen deshalb die Form der API: Zutat `{ id, name, alcohol, hand, unit }`, Cocktail `{ name, enabled, virgin_available, price_per_100_ml, ingredients: [{ id, name, amount (ml), recipe_order, alcohol, hand }] }`. Gemeinsame Datenbank haben wir bewusst nicht gewählt (zwei Geräte, deren Schema ändert sich mit Updates, gleichzeitige Schreibzugriffe). Bei uns liegt das Rezept strukturiert in `drink.recipe.items: [{ name, amountMl, alcohol, hand }]`, `recipe.amounts` wird daraus erzeugt. Abgleich beim Import nach Namen (ohne Groß/Klein). Nicht übertragen: Preis, alkoholfreie Variante, Bilder, Flaschen. Die Abbildung steckt in `public/js/cocktailberry.js` (Browser und Node). Ein Direktabgleich mit der Maschine über deren API ist der nächste Schritt, falls gewünscht.

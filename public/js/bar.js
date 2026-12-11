@@ -93,6 +93,62 @@
     return html`<div class="row pay-row ${open ? 'pay-open' : ''}"><strong>${money(p.amountCents, p.currency)}</strong><span class="pill ${open ? 'pill-warn' : ''}">${PAY_LABEL[p.status] || p.status}</span><span class="spacer"></span>${open && o.status !== 'cancelled' ? html`<button class="btn btn-sm btn-primary" data-pay="paid" data-id="${o.id}" ${dis}>Bezahlt</button><button class="btn btn-sm btn-ghost" data-pay="waived" data-id="${o.id}" ${dis}>Erlassen</button>` : ''}${!open && p.status !== 'refunded' ? html`<button class="btn btn-sm btn-ghost" data-pay="open" data-id="${o.id}" ${dis}>Zurück auf offen</button>` : ''}</div>`;
   }
 
+  // --- Cocktailmaschine
+  const mach = () => (state.event && state.event.machine) || null;
+  const MACHINE_STATE = { queued: 'wartet auf Maschine', sent: 'an Maschine gesendet', preparing: 'Maschine mixt', done: 'Maschine fertig', error: 'Maschine: Fehler', manual: 'von Hand' };
+  function machineBadge(o, l) {
+    const m = l.machine;
+    if (!m) return '';
+    const active = ['new', 'in_progress'].includes(o.status);
+    const dis = state.busy.has(o.id) ? 'disabled' : '';
+    const pct = m.state === 'preparing' ? ` ${Math.round(m.progress || 0)} %` : '';
+    const cls = m.state === 'error' ? 'pill-danger' : m.state === 'done' ? '' : m.state === 'manual' ? 'pill-muted' : 'pill-warn';
+    let btns = '';
+    if (active && m.state === 'error') btns = html`<button class="btn btn-sm btn-primary" data-job="retry" data-id="${o.id}" data-line="${l.lineId}" ${dis}>Nochmal an Maschine</button><button class="btn btn-sm" data-job="manual" data-id="${o.id}" data-line="${l.lineId}" ${dis}>Von Hand mixen</button>`;
+    else if (active && m.state === 'queued') btns = html`<button class="btn btn-sm btn-ghost" data-job="manual" data-id="${o.id}" data-line="${l.lineId}" ${dis}>Von Hand mixen</button>`;
+    else if (active && ['sent', 'preparing'].includes(m.state)) btns = html`<button class="btn btn-sm btn-ghost" data-job="stop" data-id="${o.id}" data-line="${l.lineId}" ${dis}>Maschine stoppen</button>`;
+    else if (active && m.state === 'manual') btns = html`<button class="btn btn-sm btn-ghost" data-job="retry" data-id="${o.id}" data-line="${l.lineId}" ${dis}>Doch an Maschine</button>`;
+    return html`<div class="row machine-row"><span class="pill ${cls}" data-machine-state="${m.state}">⚙ ${MACHINE_STATE[m.state] || m.state}${pct}</span>${m.state === 'preparing' ? html`<progress max="100" value="${m.progress || 0}"></progress>` : ''}${m.error && m.state === 'error' ? html`<span class="small">${m.error}</span>` : ''}<span class="spacer"></span>${btns}</div>`;
+  }
+
+  function machinePanel() {
+    const m = mach();
+    if (!m || (!m.on && !(m.alerts || []).length)) return '';
+    const MODE = { simulator: 'Nachgebaute Maschine', addon: 'CocktailBerry (Addon)', api: 'CocktailBerry (direkt)' };
+    const alerts = m.alerts || [];
+    const status = !m.on ? '' : !m.online ? html`<span class="pill pill-danger">offline</span>` : m.busy ? html`<span class="pill pill-warn">mixt gerade</span>` : html`<span class="pill">bereit</span>`;
+    return html`<section class="card stack machine-panel" style="margin:1rem">
+      ${m.on ? html`<div class="row"><strong>⚙ ${MODE[m.mode] || 'Maschine'}</strong>${status}${m.glass === false ? html`<span class="pill pill-warn">kein Glas</span>` : ''}<span class="spacer"></span>
+        ${m.mode === 'simulator' ? html`<span class="small muted">Testen:</span><button class="btn btn-sm" data-sim="glass" data-value="${m.glass === false ? '1' : '0'}">${m.glass === false ? 'Glas hinstellen' : 'Glas wegnehmen'}</button><button class="btn btn-sm" data-sim="online" data-value="${m.online ? '0' : '1'}">${m.online ? 'Ausfall' : 'Wieder an'}</button><button class="btn btn-sm" data-sim="fail">Nächster Drink scheitert</button>` : ''}
+      </div>` : ''}
+      ${m.mode === 'addon' && !m.tokenSet ? html`<div class="small">Maschinen-Schlüssel fehlt (MACHINE_TOKEN). Das Addon kann keine Aufträge abholen.</div>` : ''}
+      ${alerts.map((a) => html`<div class="row alert-${a.kind}"><span class="pill ${a.kind === 'out' ? 'pill-danger' : 'pill-warn'}">${a.kind === 'swap' ? 'Flasche wechseln' : a.kind === 'out' ? 'leer' : 'knapp'}</span><span>${a.text}</span><span class="spacer"></span>
+        ${a.kind === 'swap' ? (a.canSwap ? html`<button class="btn btn-sm btn-primary" data-swap="${a.name}">Flasche gewechselt</button>` : html`<span class="small">Keine volle Flasche mehr im Lager</span>`) : ''}
+        <button class="btn btn-sm" data-addbottle="${a.name}">+1 Flasche ins Lager</button></div>`)}
+    </section>`;
+  }
+
+  function stockTable() {
+    const m = mach();
+    const list = (m && m.stock) || [];
+    if (!list.length) return '';
+    const unit = (s) => (s.unit === 'portion' ? 'Port.' : 'ml');
+    return html`<section class="card stack"><h3 style="margin:0">Zutatenbestand</h3>
+      <p class="small muted" style="margin:0">Gezählt wird alles: Lager, angebrochene Flaschen an der Bar und die Flasche in der Maschine. Mengen in der Administration genauer einstellen.</p>
+      <div style="overflow-x:auto"><table class="table"><thead><tr><th>Zutat</th><th>Volle Flaschen</th><th>Angebrochen</th><th>Maschine</th><th></th></tr></thead><tbody>
+      ${list.map((s) => html`<tr><td>${s.name}</td><td>${s.fullBottles}</td><td>${Math.round(s.openMl)} ${unit(s)}</td><td>${s.inMachine ? html`${Math.round(s.machineMl)} ml` : '–'}</td>
+        <td class="row" style="gap:.3rem"><button class="btn btn-sm" data-addbottle="${s.name}">+1</button><button class="btn btn-sm btn-ghost" data-addbottle="${s.name}" data-value="-1">−1</button>${s.inMachine && s.fullBottles > 0 ? html`<button class="btn btn-sm" data-swap="${s.name}">Flasche gewechselt</button>` : ''}</td></tr>`)}
+      </tbody></table></div></section>`;
+  }
+
+  async function stockCall(body, okText) {
+    try {
+      await api('/api/bar/stock', { method: 'POST', body: { eventId: state.event.id, ...body } });
+      if (okText) CB.toast(okText, 'ok');
+      await load();
+    } catch (err) { CB.toast(err.message, 'error', 6000); }
+  }
+
   function orderCard(o) {
     const mins = minutesSince(o.createdAt);
     const late = (o.status === 'new' || o.status === 'in_progress') && mins >= 10;
@@ -124,6 +180,8 @@
       return html`<div class="order-line ${o.lines.length > 1 ? 'multi' : ''}">
       ${o.lines.length > 1 ? html`<div class="line-no">Drink ${i + 1} von ${o.lines.length}</div>` : ''}
       <div class="drinkname">${l.name} ${l.alcoholFree ? html`<span class="pill badge-af">alkoholfrei</span>` : ''}</div>
+      ${l.choiceText ? html`<div class="choice-text"><strong>${l.choiceText}</strong></div>` : ''}
+      ${machineBadge(o, l)}
       <div class="handover"><div class="say">Bei der Übergabe sagen · so sah es der Gast</div><div class="text">${l.sponsorText}</div></div>
       ${showRecipe && (recipe.amounts || recipe.steps || recipe.garnish || recipe.glass) ? html`<details ${o.status === 'in_progress' ? 'open' : ''}><summary>Rezept</summary><div class="recipe">${recipe.glass ? html`<div><strong>Glas:</strong> ${recipe.glass}</div>` : ''}${recipe.amounts ? html`<div><strong>Mengen:</strong> ${recipe.amounts}</div>` : ''}${recipe.steps ? html`<div><strong>Zubereitung:</strong> ${recipe.steps}</div>` : ''}${recipe.garnish ? html`<div><strong>Garnitur:</strong> ${recipe.garnish}</div>` : ''}</div></details>` : ''}
       ${showRecipe ? html`<div class="small muted">Zutaten: ${l.ingredients.join(', ')}</div>` : ''}
@@ -154,13 +212,14 @@
         <label class="switch"><input type="checkbox" data-toggle="sound" ${state.sound ? 'checked' : ''}> Ton bei neuer Bestellung</label>
       </div>
       <div class="avail">${e.drinks.filter((d) => d.status === 'published').map((d) => html`<div class="card stack">
-        <div class="row"><strong style="font-size:1.2rem">${d.name}</strong><span class="spacer"></span>${d.soldOut || d.stock === 0 ? html`<span class="pill pill-danger">ausverkauft</span>` : html`<span class="pill">verfügbar</span>`}</div>
+        <div class="row"><strong style="font-size:1.2rem">${d.name}</strong><span class="spacer"></span>${d.soldOut || d.stock === 0 ? html`<span class="pill pill-danger">ausverkauft</span>` : d.noStock ? html`<span class="pill pill-danger">Zutat fehlt</span>` : html`<span class="pill">verfügbar</span>`}</div>
         <div class="small muted">${d.sponsors.join(' & ')}</div>
         <div class="row">
           <button class="btn ${d.soldOut ? 'btn-primary' : 'btn-danger'}" data-soldout="${d.id}" data-value="${d.soldOut ? '0' : '1'}">${d.soldOut ? 'Wieder verfügbar' : 'Ausverkauft'}</button>
           <label class="small">Bestand <input type="number" min="0" style="width:5rem" class="btn btn-sm" data-stock="${d.id}" value="${d.stock == null ? '' : d.stock}" placeholder="∞"></label>
         </div>
       </div>`)}</div>
+      ${stockTable()}
       ${e.drinks.some((d) => d.status !== 'published') ? html`<p class="small muted">Ausgeblendete Drinks werden in der Administration veröffentlicht.</p>` : ''}
     </section>`;
   }
@@ -198,8 +257,8 @@
     if (state.tab === 'pickup') { list = readyOrders(); empty = 'Gerade ist nichts abholbereit.'; }
     if (state.tab === 'all') { list = [...prepOrders(), ...readyOrders()]; empty = 'Keine offenen Bestellungen.'; }
     if (state.tab === 'history') { list = doneOrders().slice(0, 60); empty = 'Noch nichts ausgegeben.'; }
-    if (state.tab === 'avail') { main.innerHTML = String(renderAvailability()); return; }
-    main.innerHTML = String(list.length ? html`<div class="orders">${list.map(orderCard)}</div>` : html`<p class="empty">${empty}</p>`);
+    if (state.tab === 'avail') { main.innerHTML = String(html`${machinePanel()}${renderAvailability()}`); return; }
+    main.innerHTML = String(html`${machinePanel()}${list.length ? html`<div class="orders">${list.map(orderCard)}</div>` : html`<p class="empty">${empty}</p>`}`);
   }
 
   async function setStatus(id, status, reason) {
@@ -221,8 +280,22 @@
   }
 
   main.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-do],[data-soldout],[data-pay]');
+    const b = e.target.closest('[data-do],[data-soldout],[data-pay],[data-job],[data-sim],[data-swap],[data-addbottle]');
     if (!b) return;
+    if (b.dataset.job) {
+      const id = b.dataset.id;
+      state.busy.add(id); render();
+      try { await api(`/api/bar/machine/jobs/${id}/${b.dataset.line}`, { method: 'POST', body: { action: b.dataset.job } }); await load(); } catch (err) { CB.toast(err.message, 'error', 5000); }
+      state.busy.delete(id); render();
+      return;
+    }
+    if (b.dataset.sim) {
+      const body = b.dataset.sim === 'fail' ? { failNext: 'Test: Pumpe meldet Fehler' } : { [b.dataset.sim]: b.dataset.value === '1' };
+      try { await api('/api/bar/machine/simulator', { method: 'POST', body }); await load(); } catch (err) { CB.toast(err.message, 'error'); }
+      return;
+    }
+    if (b.dataset.swap) return stockCall({ swap: b.dataset.swap }, `${b.dataset.swap}: neue Flasche in der Maschine.`);
+    if (b.dataset.addbottle) return stockCall({ patch: [{ name: b.dataset.addbottle, addBottles: Number(b.dataset.value || 1) }] });
     if (b.dataset.pay) {
       const id = b.dataset.id;
       state.busy.add(id);

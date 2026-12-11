@@ -11,6 +11,8 @@ const { createRepository } = require('./repository');
 const { createRateLimiter } = require('./ratelimit');
 const { loadConfig, peerIsTrustedProxy, normalizeIp } = require('./config');
 const D = require('./domain');
+const M = require('./machine');
+const { createMachineAdapter } = require('./machine-adapters');
 const CBY = require('../public/js/cocktailberry');
 const qrcode = require('./vendor/qrcode-generator');
 
@@ -370,7 +372,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       readyAt: order.readyAt,
       pickedUpAt: order.pickedUpAt,
       idempotencyKey: order.idempotencyKey,
-      lines: order.lines.map((l) => ({ itemId: l.itemId, name: l.name, kind: l.kind, quantity: l.quantity, sponsors: l.sponsors.map((s) => ({ orgId: s.orgId, name: s.name, logoUrl: s.logoUrl })), sponsorText: l.sponsorText })),
+      lines: order.lines.map((l) => ({ itemId: l.itemId, name: l.name, kind: l.kind, quantity: l.quantity, sponsors: l.sponsors.map((s) => ({ orgId: s.orgId, name: s.name, logoUrl: s.logoUrl })), sponsorText: l.sponsorText, choiceText: l.choiceText || '', machineState: l.machine ? l.machine.state : null })),
     };
   }
 
@@ -446,9 +448,12 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const drinks = itemIds.map((id) => {
       const drink = ev.drinks.find((d) => d.id === id);
       if (!drink || drink.status !== 'published') throw new HttpError(409, 'Dieser Drink ist gerade nicht auf der Karte.', { code: 'unavailable' });
-      if (drink.soldOut || drink.stock === 0) throw new HttpError(409, `${drink.name} ist leider gerade ausverkauft.`, { code: 'sold_out' });
+      if (drink.soldOut || drink.stock === 0 || M.unavailableDrinkIds(ev).has(drink.id)) throw new HttpError(409, `${drink.name} ist leider gerade ausverkauft.`, { code: 'sold_out' });
       return drink;
     });
+    // Wahl am Gast-Gerät (Größe, Stärke, ohne Alkohol), je Position oder eine für alle
+    const choiceInputs = Array.isArray(input.choices) ? input.choices : [];
+    const choices = drinks.map((drink, i) => M.resolveChoice(ev, drink, choiceInputs[i] || input.choice || {}));
     for (const drink of new Set(drinks)) {
       const want = drinks.filter((d) => d === drink).length;
       if (typeof drink.stock === 'number' && drink.stock < want) throw new HttpError(409, `Von ${drink.name} sind nur noch ${drink.stock} da.`, { code: 'sold_out' });
@@ -510,17 +515,25 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         unitPriceCents: D.isPaidItem(drink, ev) ? drink.priceCents : 0,
         vatRate: D.isPaidItem(drink, ev) ? (drink.vatRate == null ? null : Number(drink.vatRate)) : null,
         sellerOrgId: D.isPaidItem(drink, ev) ? drink.sellerOrgId || null : null,
+        choice: choices[i],
+        choiceText: M.choiceText(choices[i]),
+        // Auftrag an die Cocktailmaschine (Warteschlange, siehe pumpMachine)
+        machine: M.viaMachine(ev, drink) ? { state: 'queued', jobId: D.newId('job'), progress: 0, error: '', updatedAt: now } : null,
       })),
     };
-    if (!test && drinks.some((d) => typeof d.stock === 'number' && d.stock > 0)) {
+    const usesIngredients = !test && (ev.ingredientStock || []).length > 0;
+    if (!test && (usesIngredients || drinks.some((d) => typeof d.stock === 'number' && d.stock > 0))) {
       const fresh = await repo.getEvent(ev.id);
-      for (const drink of drinks) {
+      drinks.forEach((drink, i) => {
         const fd = fresh.drinks.find((d) => d.id === drink.id);
         if (fd && typeof fd.stock === 'number' && fd.stock > 0) fd.stock -= 1;
-      }
+        if (usesIngredients) order.lines[i].stockUse = M.consume(fresh, drink, choices[i], { machine: !!order.lines[i].machine });
+      });
       await repo.saveEvent(fresh);
+      if (usesIngredients) broadcast('event', ev.id);
     }
     await repo.insertOrder(order);
+    if (order.lines.some((l) => l.machine)) setImmediate(() => pumpMachine().catch(() => {}));
     return { order, replay: false };
   }
 
@@ -684,6 +697,10 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       const pay = D.paymentSettings(next, { raw: true });
       if (!next.settings.features || typeof next.settings.features !== 'object') D.migrateFeatures(next); // ältere Clients/Importe
       next.settings.features = Object.fromEntries(D.FEATURE_KEYS.map((k) => [k, !!next.settings.features[k]]));
+      {
+        const mm = M.machineSettings({ settings: { machine: next.settings.machine || {} } }, { raw: true });
+        next.settings.machine = { mode: mm.mode, url: mm.url.slice(0, 200), autoReady: mm.autoReady, requireGlass: mm.requireGlass, swapWarnDrinks: mm.swapWarnDrinks, lowWarnDrinks: mm.lowWarnDrinks, sizes: mm.sizes, strengths: mm.strengths, allowVirgin: mm.allowVirgin, leaderboard: mm.leaderboard, leaderboardHours: mm.leaderboardHours, paymentAt: mm.paymentAt };
+      }
       next.settings.payment = {
         mode: pay.mode,
         timing: pay.timing,
@@ -697,6 +714,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       const cur = currentDrinks.get(d.id);
       if (cur) { base.soldOut = cur.soldOut; base.stock = cur.stock; }
       base.ingredients = (base.ingredients || []).map((x) => String(x).trim()).filter(Boolean);
+      base.viaMachine = base.viaMachine !== false;
       base.sponsorOrgIds = [...new Set(base.sponsorOrgIds || [])];
       base.recipe = { amounts: '', steps: '', garnish: '', glass: '', ...(base.recipe || {}) };
       base.recipe.items = CBY.normalizeItems(base.recipe.items).slice(0, 30);
@@ -737,6 +755,8 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       personalOrderCount: orders.filter((o) => o.callName || o.clientId || o.memberId || o.memberName).length,
       privacyDefaultText: D.DEFAULT_PRIVACY_TEXT,
       effectiveSponsors: Object.fromEntries(ev.drinks.map((d) => [d.id, D.resolveSponsors(ev, d).map((o) => o.id)])),
+      machineTokenSet: !!(config.machine && config.machine.token),
+      stockBlocked: stockBlocked(ev),
     };
   }
 
@@ -947,6 +967,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     send(res, 200, {
       event: { id: ev.id, slug: ev.slug, name: ev.name, status: ev.status, acceptingOrders: ev.settings.acceptingOrders, hostLabel: ev.settings.hostLabel, pauseMessage: ev.settings.texts.pauseMessage, readyMinutes: ev.settings.monitorReadyMinutes, monitor: D.monitorSettings(ev), donation: D.monitorDonation(ev), exclusiveWindows: D.publicExclusiveWindows(ev), organizations: ev.organizations.map((o) => ({ name: o.name, logoUrl: o.logoUrl })) },
       orders,
+      leaderboard: M.machineOn(ev) && M.machineSettings(ev).leaderboard ? M.leaderboard(ev, await repo.listOrders({ eventId: ev.id }), { hours: M.machineSettings(ev).leaderboardHours }).slice(0, 6) : null,
       serverTime: D.nowIso(),
     });
   });
@@ -984,6 +1005,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     if (!ev) return send(res, 200, { event: null, orders: [] });
     const since = Date.now() - 6 * 3600 * 1000;
     const orders = (await repo.listOrders({ eventId: ev.id })).filter((o) => D.ACTIVE_ORDER_STATUSES.includes(o.status) || Date.parse(o.pickedUpAt || o.cancelledAt || o.createdAt) > since);
+    const noStock = M.unavailableDrinkIds(ev);
     send(res, 200, {
       event: {
         id: ev.id,
@@ -996,8 +1018,9 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         stations: D.stations(ev),
         payment: { mode: D.paymentSettings(ev).mode, timing: D.paymentSettings(ev).timing },
         priorityGroups: D.priorityGroups(ev).filter((g) => D.groupOn(ev, g)).map((g) => ({ id: g.id, name: g.name, label: g.label, access: g.access, state: D.groupState(g), window: g.window, from: g.from, until: g.until })),
-        drinks: ev.drinks.map((d) => ({ id: d.id, name: d.name, status: d.status, soldOut: d.soldOut, stock: d.stock, stationId: D.itemStation(ev, d), priceCents: D.isPaidItem(d, ev) ? d.priceCents : null, kind: d.kind, recipe: d.recipe, sponsors: D.resolveSponsors(ev, d).map((o) => o.name) })),
+        drinks: ev.drinks.map((d) => ({ id: d.id, name: d.name, status: d.status, soldOut: d.soldOut, noStock: noStock.has(d.id), stock: d.stock, stationId: D.itemStation(ev, d), priceCents: D.isPaidItem(d, ev) ? d.priceCents : null, kind: d.kind, recipe: d.recipe, sponsors: D.resolveSponsors(ev, d).map((o) => o.name) })),
         categories: ev.categories,
+        machine: machineView(ev),
       },
       orders,
       serverTime: D.nowIso(),
@@ -1017,6 +1040,8 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     if (changeStatus(order, body.status, String(body.station || '').slice(0, 30), body.reason, ev)) {
       await repo.updateOrder(order);
       if (!order.test && ev && (order.status === 'cancelled' || before === 'cancelled')) await adjustStock(ev, order, order.status === 'cancelled' ? +1 : -1);
+      const running = machineRt.adapter && machineRt.adapter.state().jobId;
+      if (order.status === 'cancelled' && running && order.lines.some((l) => l.machine && l.machine.jobId === running)) await machineRt.adapter.stop();
     }
     broadcast('orders', order.eventId);
     send(res, 200, { order });
@@ -1031,9 +1056,340 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         d.stock = Math.max(0, d.stock + dir * (l.quantity || 1));
         changed = true;
       }
+      if (l.stockUse && dir > 0) { M.restore(ev, l.stockUse); changed = true; }
+      if (l.stockUse && dir < 0 && d) { l.stockUse = M.consume(ev, d, l.choice, { machine: !!l.machine }); changed = true; }
     }
+    if (dir < 0 && order.lines.some((l) => l.stockUse)) await repo.updateOrder(order);
     if (changed) { await repo.saveEvent(ev); broadcast('event', ev.id); }
   }
+
+
+  // -------------------------------------------------------------------------
+  // Cocktailmaschine: Warteschlange und Live-Status
+  //
+  // Jede Position eines Maschinen-Drinks ist ein Auftrag (line.machine). Es läuft immer genau einer.
+  // Simulator und direkte API werden von hier aus angestoßen (pumpMachine), ein Addon auf der
+  // Maschine holt Aufträge selbst über /api/machine/next ab. Beides nutzt dieselbe Auswahl und
+  // dieselbe Statusverarbeitung (updateJob).
+
+  const machineRt = { adapter: null, key: '', pumping: false, lastDone: [] };
+  const JOB_TIMEOUT_MS = 10 * 60 * 1000;
+
+  async function machineEvent() {
+    const ev = await repo.getActiveEvent();
+    return ev && M.machineSettings(ev).mode !== 'off' ? ev : null;
+  }
+
+  function ensureAdapter(ev) {
+    const m = ev ? M.machineSettings(ev) : { mode: 'off', url: '' };
+    const key = ['simulator', 'api'].includes(m.mode) ? `${m.mode}|${m.url}` : '';
+    if (key === machineRt.key) return machineRt.adapter;
+    if (machineRt.adapter) machineRt.adapter.close();
+    machineRt.key = key;
+    machineRt.adapter = key ? createMachineAdapter(m.mode, { simMs: config.machine.simMs, url: m.url, password: config.machine.password, authHeader: config.machine.authHeader }) : null;
+    const a = machineRt.adapter;
+    if (a) {
+      a.on('progress', (e) => updateJob(e.jobId, { state: 'preparing', progress: e.progress }).catch(() => {}));
+      a.on('done', (e) => updateJob(e.jobId, { state: 'done', progress: 100 }).catch(() => {}));
+      a.on('error', (e) => updateJob(e.jobId, { state: 'error', error: e.message, code: e.code }).catch(() => {}));
+      a.on('levels', (levels) => applyLevels(levels).catch(() => {}));
+    }
+    return a;
+  }
+
+  async function applyLevels(levels) {
+    const ev = await machineEvent();
+    if (!ev) return;
+    M.applyMachineLevels(ev, levels);
+    await repo.saveEvent(ev);
+    broadcast('event', ev.id);
+  }
+
+  const isRunning = (l) => l.machine && ['sent', 'preparing'].includes(l.machine.state);
+
+  async function machineOrders(ev) {
+    return (await repo.listOrders({ eventId: ev.id, statuses: ['new', 'in_progress'] })).filter((o) => o.lines.some((l) => l.machine));
+  }
+
+  // Nächster Auftrag: bevorzugte Gruppen zuerst, dann nach Eingang. Offene Zahlung vor der Zubereitung sperrt.
+  function nextJob(ev, orders) {
+    const pay = D.paymentSettings(ev);
+    const sorted = [...orders].sort((a, b) => (b.priorityGroupId ? 1 : 0) - (a.priorityGroupId ? 1 : 0) || Date.parse(a.createdAt) - Date.parse(b.createdAt));
+    for (const o of sorted) {
+      if (pay.mode !== 'none' && pay.timing === 'before_preparation' && o.payment && !D.PAYMENT_SETTLED.includes(o.payment.status)) continue;
+      const line = o.lines.find((l) => l.machine && l.machine.state === 'queued');
+      if (line) return { order: o, line };
+    }
+    return null;
+  }
+
+  function jobFor(ev, order, line) {
+    const drink = ev.drinks.find((d) => d.id === line.itemId) || { name: line.name, recipe: line.recipe };
+    const m = M.machineSettings(ev);
+    const choice = line.choice || M.resolveChoice(ev, drink, {}) || { volumeMl: M.recipeVolume(drink), alcoholFactor: 1, virgin: false };
+    return {
+      jobId: line.machine.jobId,
+      orderNumber: order.number,
+      cocktailName: line.name,
+      volumeMl: choice.volumeMl,
+      alcoholFactor: choice.alcoholFactor,
+      virgin: !!choice.virgin,
+      requireGlass: m.requireGlass,
+      team: (line.sponsors || []).map((sp) => sp.shortName || sp.name).join(' & ') || null,
+      ingredients: M.recipeUse(drink, choice).map((u) => ({ name: u.name, ml: u.ml, hand: u.hand })),
+    };
+  }
+
+  // Auftrag als „gesendet“ markieren; Bestellung wechselt dabei auf „in Zubereitung“.
+  async function claimJob(ev) {
+    return repo.withLock(async () => {
+      const orders = await machineOrders(ev);
+      if (orders.some((o) => o.lines.some(isRunning))) return null; // es läuft schon einer
+      const next = nextJob(ev, orders);
+      if (!next) return null;
+      const { order, line } = next;
+      line.machine = { ...line.machine, state: 'sent', progress: 0, error: '', updatedAt: D.nowIso() };
+      if (order.status === 'new') changeStatus(order, 'in_progress', 'Maschine', '', ev);
+      line.status = 'in_progress';
+      await repo.updateOrder(order);
+      broadcast('orders', ev.id);
+      return jobFor(ev, order, line);
+    });
+  }
+
+  async function findJob(jobId) {
+    const ev = await repo.getActiveEvent();
+    if (!ev) return null;
+    for (const o of await repo.listOrders({ eventId: ev.id })) {
+      const line = o.lines.find((l) => l.machine && l.machine.jobId === jobId);
+      if (line) return { ev, order: o, line };
+    }
+    return null;
+  }
+
+  async function updateJob(jobId, patch) {
+    const result = await repo.withLock(async () => {
+      const hit = await findJob(jobId);
+      if (!hit) return null;
+      const { ev, order, line } = hit;
+      if (['done', 'manual'].includes(line.machine.state) && patch.state !== 'queued') return order; // schon erledigt
+      const state = M.JOB_STATES.includes(patch.state) ? patch.state : line.machine.state;
+      line.machine = {
+        ...line.machine,
+        state,
+        progress: Number.isFinite(Number(patch.progress)) ? Math.max(0, Math.min(100, Math.round(Number(patch.progress)))) : line.machine.progress,
+        error: state === 'error' ? String(patch.error || 'Fehler an der Maschine').slice(0, 200) : '',
+        code: state === 'error' ? String(patch.code || '') : '',
+        updatedAt: D.nowIso(),
+      };
+      if (state === 'done') machineRt.lastDone.push({ name: M.normName(line.name), at: Date.now() });
+      const m = M.machineSettings(ev);
+      const machineLinesDone = order.lines.filter((l) => l.machine).every((l) => ['done', 'manual'].includes(l.machine.state));
+      const handLinesOpen = order.lines.some((l) => !l.machine && !['ready', 'picked_up', 'cancelled'].includes(l.status));
+      if (state === 'done' && machineLinesDone && !handLinesOpen && m.autoReady && ['new', 'in_progress'].includes(order.status)) {
+        const wf = D.WORKFLOWS.includes(ev.settings.workflow) ? ev.settings.workflow : 'full';
+        if (wf !== 'direct') { try { changeStatus(order, 'ready', 'Maschine', '', ev); } catch { /* z. B. Zahlung offen */ } }
+      }
+      await repo.updateOrder(order);
+      broadcast('orders', ev.id);
+      return order;
+    });
+    if (patch.state === 'done' || patch.state === 'error') setImmediate(() => pumpMachine().catch(() => {}));
+    return result;
+  }
+
+  // Simulator/API: nächsten Auftrag senden, sobald die Maschine frei ist. Hängende Aufträge laufen ab.
+  async function pumpMachine() {
+    if (machineRt.pumping) return;
+    machineRt.pumping = true;
+    try {
+      const ev = await machineEvent();
+      const adapter = ensureAdapter(ev);
+      if (!ev) return;
+      for (const o of await machineOrders(ev)) {
+        for (const l of o.lines) {
+          if (isRunning(l) && Date.now() - Date.parse(l.machine.updatedAt) > JOB_TIMEOUT_MS) await updateJob(l.machine.jobId, { state: 'error', error: 'Keine Rückmeldung der Maschine.', code: 'timeout' });
+        }
+      }
+      if (!adapter || adapter.state().busy || !adapter.state().online) return;
+      const job = await claimJob(ev);
+      if (!job) return;
+      try {
+        await adapter.prepare(job);
+      } catch (err) {
+        if (err.code === 'busy') await updateJob(job.jobId, { state: 'queued', progress: 0 });
+        else await updateJob(job.jobId, { state: 'error', error: err.message, code: err.code });
+      }
+    } finally {
+      machineRt.pumping = false;
+    }
+  }
+  const machineTimer = setInterval(() => pumpMachine().catch(() => {}), 1000);
+  machineTimer.unref();
+
+  // Zugang für Addon und Webhook: Authorization: Bearer <MACHINE_TOKEN>
+  function requireMachineToken(req) {
+    const token = config.machine.token;
+    if (!token) throw new HttpError(503, 'Für die Maschine ist kein Schlüssel eingerichtet (MACHINE_TOKEN).', { code: 'no_token' });
+    const given = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const a = Buffer.from(given);
+    const b = Buffer.from(token);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) throw new HttpError(401, 'Falscher Maschinen-Schlüssel.');
+    if (isPublicHost(req)) throw new HttpError(404, 'Nicht gefunden');
+  }
+
+  // Drinks, die wegen des Zutatenbestands nicht bestellbar sind, mit der fehlenden Zutat
+  function stockBlocked(ev) {
+    const ids = M.unavailableDrinkIds(ev);
+    return ev.drinks.filter((d) => ids.has(d.id)).map((d) => ({ name: d.name, missing: M.missingFor(ev, d) }));
+  }
+
+  function machineView(ev) {
+    const m = M.machineSettings(ev);
+    const a = m.mode === 'addon' ? null : machineRt.adapter;
+    const st = a ? a.state() : null;
+    return {
+      on: M.machineOn(ev),
+      mode: m.mode,
+      online: m.mode === 'addon' ? (machineRt.addonSeen ? Date.now() - machineRt.addonSeen < 30000 : false) : !!(st && st.online),
+      busy: !!(st && st.busy),
+      glass: st ? st.glass : null,
+      tokenSet: !!config.machine.token,
+      alerts: M.stockAlerts(ev),
+      stock: ev.ingredientStock || [],
+      missingStock: M.missingStockEntries(ev).map((x) => x.name),
+      unavailable: stockBlocked(ev),
+    };
+  }
+
+  // --- Addon auf der Maschine (Weg B)
+  route('GET', '/api/machine/next', async (req, res) => {
+    requireMachineToken(req);
+    machineRt.addonSeen = Date.now();
+    const ev = await machineEvent();
+    if (!ev || M.machineSettings(ev).mode !== 'addon') return send(res, 200, { job: null, reason: 'off' });
+    send(res, 200, { job: await claimJob(ev) });
+  });
+
+  route('POST', '/api/machine/jobs/:jobId', async (req, res, { params }) => {
+    requireMachineToken(req);
+    machineRt.addonSeen = Date.now();
+    const body = await readJson(req);
+    if (!['preparing', 'done', 'error'].includes(body.state)) throw new HttpError(400, 'state muss preparing, done oder error sein.');
+    const order = await updateJob(String(params.jobId), { state: body.state, progress: body.progress, error: body.message, code: body.code });
+    if (!order) throw new HttpError(404, 'Auftrag nicht gefunden');
+    send(res, 200, { ok: true, orderStatus: order.status });
+  }, { lock: false });
+
+  route('POST', '/api/machine/levels', async (req, res) => {
+    requireMachineToken(req);
+    machineRt.addonSeen = Date.now();
+    const body = await readJson(req);
+    await applyLevels(body.bottles);
+    send(res, 200, { ok: true });
+  });
+
+  // --- Webhook (Weg C): Cocktails, die direkt an der Maschine gewählt wurden, zählen mit
+  route('POST', '/api/machine/cocktails', async (req, res) => {
+    requireMachineToken(req);
+    const body = await readJson(req);
+    const name = String(body.name || body.cocktail || '').trim().slice(0, 80);
+    if (!name) throw new HttpError(400, 'Name des Cocktails fehlt.');
+    // Selbst ausgelöste Aufträge meldet die Maschine auch: die zählen schon, nicht doppelt buchen.
+    machineRt.lastDone = machineRt.lastDone.filter((x) => Date.now() - x.at < 5 * 60 * 1000);
+    const own = machineRt.lastDone.findIndex((x) => x.name === M.normName(name));
+    if (own >= 0) { machineRt.lastDone.splice(own, 1); return send(res, 200, { ok: true, counted: false, reason: 'own_job' }); }
+    const ev = await repo.getActiveEvent();
+    if (!ev || !M.machineOn(ev)) return send(res, 200, { ok: true, counted: false, reason: 'off' });
+    const order = await repo.withLock(async () => {
+      const fresh = await repo.getEvent(ev.id);
+      const drink = fresh.drinks.find((d) => M.normName(d.name) === M.normName(name)) || null;
+      const volume = Number(body.volume || body.volumeMl) || 0;
+      const choice = drink && M.recipeVolume(drink) > 0 ? { ...M.resolveChoice(fresh, drink, {}), volumeMl: volume || M.recipeVolume(drink) } : null;
+      const seq = await repo.nextSequence(fresh.id, 'nextMachineSeq');
+      const now = D.nowIso();
+      const o = {
+        id: D.newId('ord'), eventId: fresh.id, number: D.formatOrderNumber('MA', seq), test: false, priorityGroupId: null, priorityGroupName: '', priorityLabel: '',
+        idempotencyKey: `machine-${D.newId('k')}`, channel: 'machine', clientId: null, callName: '', status: 'picked_up', createdAt: now,
+        startedAt: now, readyAt: now, pickedUpAt: now, cancelledAt: null, cancelReason: '', claimedBy: 'Maschine', history: [{ status: 'picked_up', at: now, by: 'Maschine' }],
+        payment: { status: 'free', amountCents: 0, currency: fresh.settings.currency || 'EUR', method: null, clientTransactionId: null, transactionCode: null, readerId: null, paidAt: null, paidBy: '', attempts: [] },
+        lines: [{ lineId: D.newId('lin'), itemId: drink ? drink.id : null, kind: 'drink', stationId: 'bar', status: 'picked_up', name: drink ? drink.name : name, quantity: 1, categoryId: drink ? drink.categoryId : null, alcoholFree: drink ? !!drink.alcoholFree : false, recipe: drink ? { ...drink.recipe } : {}, ingredients: drink ? [...drink.ingredients] : [], sponsors: drink ? D.sponsorSnapshot(fresh, drink) : [], sponsorText: '', unitPriceCents: 0, vatRate: null, sellerOrgId: null, choice, choiceText: '', machine: { state: 'done', jobId: D.newId('job'), progress: 100, error: '', updatedAt: now } }],
+      };
+      if (drink && (fresh.ingredientStock || []).length) { o.lines[0].stockUse = M.consume(fresh, drink, choice, { machine: true }); await repo.saveEvent(fresh); }
+      await repo.insertOrder(o);
+      return o;
+    });
+    broadcast('orders', ev.id);
+    broadcast('event', ev.id);
+    send(res, 201, { ok: true, counted: true, number: order.number });
+  }, { lock: false });
+
+  // --- Bar: Maschine und Zutatenbestand
+  route('POST', '/api/bar/machine/jobs/:orderId/:lineId', async (req, res, { params }) => {
+    requireStaff(req);
+    const body = await readJson(req);
+    const order = await repo.getOrder(params.orderId);
+    const line = order && order.lines.find((l) => l.lineId === params.lineId);
+    if (!line || !line.machine) throw new HttpError(404, 'Auftrag nicht gefunden');
+    if (body.action === 'retry') await updateJob(line.machine.jobId, { state: 'queued', progress: 0 });
+    else if (body.action === 'manual') await updateJob(line.machine.jobId, { state: 'manual', progress: 0 });
+    else if (body.action === 'stop' && machineRt.adapter) await machineRt.adapter.stop();
+    else throw new HttpError(400, 'Unbekannte Aktion');
+    setImmediate(() => pumpMachine().catch(() => {}));
+    send(res, 200, { order: await repo.getOrder(params.orderId) });
+  }, { lock: false });
+
+  route('POST', '/api/bar/machine/simulator', async (req, res) => {
+    requireStaff(req);
+    const body = await readJson(req);
+    const a = machineRt.adapter;
+    if (!a || a.kind !== 'simulator') throw new HttpError(409, 'Die nachgebaute Maschine ist nicht eingeschaltet.');
+    if ('glass' in body) a.glass = !!body.glass;
+    if ('online' in body) a.online = !!body.online;
+    if (body.failNext) a.failNext = String(body.failNext).slice(0, 120);
+    broadcast('orders', null);
+    send(res, 200, { state: a.state() });
+  });
+
+  // Zutatenbestand bearbeiten (Administration: ganze Liste; Bar: einzelne Werte). Mengen, die nicht
+  // mitgeschickt werden, bleiben, damit gleichzeitige Bestellungen nichts verlieren.
+  route('POST', '/api/bar/stock', async (req, res, { query }) => {
+    requireStaff(req);
+    const body = await readJson(req);
+    const ev = await resolveEvent({ query, body });
+    if (!ev) throw new HttpError(404, 'Veranstaltung nicht gefunden');
+    const out = await repo.withLock(async () => {
+      const fresh = await repo.getEvent(ev.id);
+      const cur = fresh.ingredientStock || [];
+      if (Array.isArray(body.replace)) {
+        requireStaff(req, 'admin');
+        const byName = new Map(cur.map((x) => [M.normName(x.name), x]));
+        fresh.ingredientStock = M.normalizeStock(body.replace.map((x) => ({ ...(byName.get(M.normName(x.name)) || {}), ...x })));
+      }
+      if (body.addMissing) fresh.ingredientStock = [...(fresh.ingredientStock || []), ...M.missingStockEntries(fresh)];
+      for (const p of Array.isArray(body.patch) ? body.patch : []) {
+        const s = M.findStock(fresh, p.name);
+        if (!s) continue;
+        for (const k of ['fullBottles', 'openMl', 'machineMl']) if (k in p) s[k] = Math.max(0, Number(p[k]) || 0);
+        if ('addBottles' in p) s.fullBottles = Math.max(0, s.fullBottles + Math.round(Number(p.addBottles) || 0));
+      }
+      let swapped = null;
+      if (body.swap) {
+        const r = M.swapBottle(fresh, body.swap);
+        if (!r.ok) throw new HttpError(409, { unknown: 'Diese Zutat gibt es nicht im Bestand.', not_in_machine: 'Diese Zutat steckt nicht in der Maschine.', no_bottle: 'Im Lager ist keine volle Flasche mehr. Erst Flaschen nachtragen.' }[r.reason], { code: r.reason });
+        swapped = r.stock.name;
+      }
+      fresh.ingredientStock = M.normalizeStock(fresh.ingredientStock);
+      await repo.saveEvent(fresh);
+      return { ev: fresh, swapped };
+    });
+    // Nach dem Wechsel: Maschine meldet ihre Flasche wieder voll (API: Nachfüllen)
+    if (out.swapped && machineRt.adapter && machineRt.adapter.kind === 'api') {
+      machineRt.adapter.call('POST', '/api/bottles/refill', [out.swapped]).catch(() => {});
+    }
+    broadcast('event', ev.id);
+    send(res, 200, { machine: machineView(out.ev) });
+  }, { lock: false });
 
   // Status einer Position (Bestellungen über mehrere Stationen); Bestellstatus wird abgeleitet
   route('POST', '/api/bar/orders/:id/lines/:lineId/status', async (req, res, { params }) => {
@@ -1716,6 +2072,8 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   server.on('close', () => {
     clearInterval(heartbeat);
     clearInterval(retentionTimer);
+    clearInterval(machineTimer);
+    if (machineRt.adapter) machineRt.adapter.close();
     limiter.close();
     for (const c of sseClients) c.end();
     if (repo.close) repo.close();

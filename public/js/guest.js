@@ -367,6 +367,45 @@
     </div></div>`;
   }
 
+  // Größe, Stärke, ohne Alkohol (nur mit Cocktailmaschine und Drinks mit Mengen)
+  function choiceOptions(d) {
+    const m = ev().machine;
+    if (!m || !d.choices) return null;
+    const sizes = m.sizes || []; const strengths = m.strengths || [];
+    const virgin = !d.alcoholFree && d.choices.virgin;
+    if (sizes.length < 2 && strengths.length < 2 && !virgin) return null;
+    return { sizes, strengths, virgin };
+  }
+  function currentChoice(d) {
+    const o = choiceOptions(d);
+    if (!o) return null;
+    const c = state.choice || {};
+    const size = o.sizes.find((x) => x.id === c.sizeId) || o.sizes[0];
+    const strength = o.strengths.find((x) => x.id === c.strengthId) || o.strengths[0];
+    return { sizeId: size && size.id, strengthId: strength && strength.id, virgin: !!(o.virgin && c.virgin), size, strength };
+  }
+  function choiceLabel(d) {
+    const c = currentChoice(d);
+    if (!c) return '';
+    const o = choiceOptions(d);
+    const parts = [];
+    if (o.sizes.length > 1 && c.size) parts.push(c.size.label);
+    if (c.virgin) parts.push('ohne Alkohol');
+    else if (o.strengths.length > 1 && c.strength) parts.push(c.strength.label);
+    return parts.join(' · ');
+  }
+  function renderChoices(d) {
+    const o = choiceOptions(d);
+    if (!o) return '';
+    const c = currentChoice(d);
+    const seg = (kind, list) => html`<div class="choice-seg" role="radiogroup">${list.map((x) => html`<button type="button" class="btn ${c[kind] === x.id && !(kind === 'strengthId' && c.virgin) ? 'btn-primary' : ''}" data-act="choice" data-kind="${kind}" data-value="${x.id}" aria-pressed="${c[kind] === x.id}">${x.label}${x.volumeMl ? html` <small>${x.volumeMl} ml</small>` : ''}</button>`)}</div>`;
+    return html`<div class="choices stack" style="margin-top:1rem">
+      ${o.sizes.length > 1 ? html`<div><h3 style="margin:.25rem 0">Größe</h3>${seg('sizeId', o.sizes)}</div>` : ''}
+      ${o.strengths.length > 1 || o.virgin ? html`<div><h3 style="margin:.25rem 0">Stärke</h3>${o.strengths.length > 1 ? seg('strengthId', o.strengths) : ''}
+        ${o.virgin ? html`<button type="button" class="btn ${c.virgin ? 'btn-primary' : ''}" data-act="choice" data-kind="virgin" aria-pressed="${c.virgin}" style="margin-top:.4rem">ohne Alkohol</button>` : ''}</div>` : ''}
+    </div>`;
+  }
+
   function renderModal() {
     if (!state.modal) return '';
     if (state.modal.type === 'member') return renderMemberModal();
@@ -385,6 +424,7 @@
         <p>${d.alcoholFree ? html`<strong>Alkoholfrei.</strong> ${d.alcoholNote}` : html`<strong>Enthält Alkohol.</strong> ${d.alcoholNote}`}</p>
         ${d.allergens ? html`<p><strong>Hinweise zu Allergenen:</strong> ${d.allergens}</p>` : ''}
         ${d.story ? html`<h3>Warum gibt es diesen Drink bei uns?</h3><p class="story">${d.story}</p>` : ''}
+        ${!d.soldOut ? renderChoices(d) : ''}
         ${d.soldOut ? html`<p class="banner banner-danger">Leider gerade ausverkauft. Schau gleich noch einmal vorbei.</p>` : ''}
         <div class="sheet-actions">
           <button class="btn btn-lg" data-act="close-modal">Zurück zur Karte</button>
@@ -395,6 +435,7 @@
     return html`<div class="sheet-backdrop" data-act="close-modal"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
       <h2 id="dlgTitle">Deine Bestellung</h2>
       <p style="font-size:1.6rem;font-weight:800;margin:.25rem 0">${d.name}</p>
+      ${choiceLabel(d) ? html`<p class="choice-text" style="font-size:1.2rem;margin:0 0 .5rem">${choiceLabel(d)}</p>` : ''}
       ${sponsorBlock(d, { big: true })}
       ${privileged() ? html`<p class="member-note">★ ${accGroup().name}: Wir bereiten deine Bestellung bevorzugt zu.</p>${renderExtraDrinks(d)}` : ''}
       <form id="orderForm" class="stack" style="margin-top:1.25rem" autocomplete="off">
@@ -445,7 +486,7 @@
     return html`${topBar()}<main class="guest-main"><div class="confirm">
       <p style="font-size:1.4rem;margin:0">${greeting} Deine Bestellnummer:</p>
       <div class="number" aria-label="Bestellnummer ${o.number}">${o.number}</div>
-      ${o.lines.map((l) => html`<p style="font-size:1.6rem;font-weight:800;margin:.25rem 0">${l.name}</p>
+      ${o.lines.map((l) => html`<p style="font-size:1.6rem;font-weight:800;margin:.25rem 0">${l.name}</p>${l.choiceText ? html`<p class="choice-text" style="margin:0">${l.choiceText}</p>` : ''}
       <div class="sponsor sponsor-box" style="justify-content:center;max-width:640px;margin:.5rem auto 1rem">
         ${l.sponsors.some((s) => s.logoUrl) ? html`<span class="sponsor-logos">${l.sponsors.filter((s) => s.logoUrl).map((s) => html`<img src="${s.logoUrl}" alt="">`)}</span>` : ''}
         <span class="sponsor-text">${l.sponsorText}</span>
@@ -563,6 +604,7 @@
       itemId: d.id,
       itemName: [d.name, ...state.extraItems.slice(0, extraSlots()).filter(Boolean).map((id) => (drinkById(id) || {}).name)].join(' + '),
       itemIds: [d.id, ...state.extraItems.slice(0, extraSlots()).filter(Boolean)],
+      choice: (() => { const c = currentChoice(d); return c ? { sizeId: c.sizeId, strengthId: c.strengthId, virgin: c.virgin } : undefined; })(),
       callName: state.callName.trim(),
       memberCode: acc() === state.member && state.member ? state.member.code : undefined,
       groupCode: acc() === state.group && state.group ? state.group.code : undefined,
@@ -579,7 +621,7 @@
       const { order } = await api('/api/guest/orders', {
         method: 'POST',
         timeout: 10000,
-        body: { eventId: attempt.eventId, itemId: attempt.itemId, itemIds: attempt.itemIds, callName: attempt.callName, memberCode: attempt.memberCode, groupCode: attempt.groupCode, idempotencyKey: attempt.key, channel: MODE, clientId: MODE === 'mobile' ? clientId() : undefined },
+        body: { eventId: attempt.eventId, itemId: attempt.itemId, itemIds: attempt.itemIds, choices: attempt.choice ? [attempt.choice] : undefined, callName: attempt.callName, memberCode: attempt.memberCode, groupCode: attempt.groupCode, idempotencyKey: attempt.key, channel: MODE, clientId: MODE === 'mobile' ? clientId() : undefined },
       });
       onOrderConfirmed(order);
     } catch (err) {
@@ -795,7 +837,7 @@
     const t = e.target.closest('[data-act],[data-drink],[data-cat],[data-copy]');
     if (!t) return;
     if (t.dataset.cat) { state.category = t.dataset.cat; render(); return; }
-    if (t.dataset.drink) { state.modal = { type: 'detail', drinkId: t.dataset.drink }; state.error = ''; state.extraItems = []; render(); return; }
+    if (t.dataset.drink) { state.modal = { type: 'detail', drinkId: t.dataset.drink }; state.error = ''; state.extraItems = []; state.choice = {}; render(); return; }
     const act = t.dataset.act;
     if (act === 'close-modal') {
       if (e.target !== t) return; // nur Klick direkt auf Hintergrund bzw. Knopf
@@ -810,6 +852,12 @@
     if (act === 'member-logout') { state.member = null; saveJson(MEMBER_KEY, null); state.callName = ''; render(); return; }
     if (act === 'intro') { resetKiosk(); return; }
     if (act === 'play') { const v = document.getElementById('introVideo'); if (v) { v.play().catch(() => {}); t.parentElement.classList.add('hidden'); } return; }
+    if (act === 'choice') {
+      state.choice = state.choice || {};
+      if (t.dataset.kind === 'virgin') state.choice.virgin = !state.choice.virgin;
+      else { state.choice[t.dataset.kind] = t.dataset.value; if (t.dataset.kind === 'strengthId') state.choice.virgin = false; }
+      render(); return;
+    }
     if (act === 'choose') { state.modal = { type: 'summary', drinkId: state.modal.drinkId }; render(); setTimeout(() => { const i = document.getElementById('callName'); if (i && MODE === 'kiosk') i.focus(); }, 50); return; }
     if (act === 'back-detail') { state.modal = { type: 'detail', drinkId: state.modal.drinkId }; state.error = ''; render(); return; }
     if (act === 'done') { resetKiosk(); return; }

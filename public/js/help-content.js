@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.11.0',
+    version: '1.12.0',
     topics: [
       {
         id: 'start',
@@ -206,6 +206,36 @@ Ist die Bezahlung eingeschaltet, zeigt jede kostenpflichtige Bestellung Betrag u
 
 ## Auswertung
 Zusätzlich Anzahl Snacks und Einnahmen pro Verkäufer (bezahlt und offen). Der CSV-Export hat Spalten für Summe, Zahlstatus, Zahlart und Verkäufer.`,
+      },
+      {
+        id: 'maschine',
+        title: 'Cocktailmaschine und Zutatenbestand',
+        sections: ['machine'],
+        covers: ['machine'],
+        text: `Mit dem Schalter **Cocktailmaschine und Zutatenbestand** in den Grunddaten erscheint der Bereich „Maschine & Zutaten“. Er bereitet die Anbindung einer CocktailBerry-Maschine vor und funktioniert auch ohne Maschine: Bestand pro Zutat, Größe und Stärke für Gäste und die Rangliste.
+
+## Anbindung
+- **Keine Maschine:** Die Bar mixt von Hand.
+- **Nachgebaute Maschine:** Ein Simulator im Server mixt jeden Auftrag in einigen Sekunden. Damit lassen sich Warteschlange, Glaserkennung und Fehler am Stand üben. An der Bar gibt es Knöpfe „Glas wegnehmen“, „Ausfall“ und „Nächster Drink scheitert“.
+- **CocktailBerry-Addon:** Ein kleines Programm auf der Maschine holt Aufträge hier ab und meldet den Fortschritt. Es braucht den Schlüssel MACHINE_TOKEN (Einrichtung in docs/MASCHINE.md).
+- **Direkt:** Die App spricht die Schnittstelle der Maschine an (Adresse eintragen, Passwort als COCKTAILBERRY_PASSWORD). Noch nicht mit echter Maschine geprüft.
+
+## Warteschlange
+Die App schickt immer nur einen Drink an die Maschine, bevorzugte Gruppen zuerst. Ist der Drink fertig, wird die Bestellung automatisch „abholbereit“ (abschaltbar). Mit **Glaserkennung** wartet die Maschine, bis ein Glas steht. An der Bar zeigt jede Position den Stand: wartet, mixt mit Prozent, fertig oder Fehler. Bei einem Fehler: **Nochmal an Maschine** oder **Von Hand mixen**. Pro Drink lässt sich im Drink-Editor abschalten, dass die Maschine ihn mixt.
+
+## Größe, Stärke, ohne Alkohol
+Gäste wählen am iPad und Handy Größe und Stärke, wenn mehr als ein Eintrag angelegt ist. Menge 0 heißt „wie im Rezept“. Der Alkoholfaktor ändert nur die alkoholischen Zutaten, danach wird auf die Menge aufgefüllt. „Ohne Alkohol“ gibt es nur bei Drinks, die auch alkoholfreie Zutaten haben. Die Bar sieht die Wahl fett unter dem Drinknamen.
+
+## Zutatenbestand
+- Verfügbar ist ein Drink, solange der **Gesamtbestand** reicht: volle Flaschen im Lager, angebrochene an der Bar und die Flasche in der Maschine. Die Flasche in der Maschine allein macht nichts „ausverkauft“.
+- Jede Bestellung bucht nach Rezept ab (Maschinen-Drinks zuerst aus der Maschinenflasche), ein Storno gibt zurück. Testbestellungen buchen nichts ab.
+- **Zutaten aus Rezepten übernehmen** legt für jede Zutat eine Zeile an. Zutaten ohne Menge zählen in Portionen.
+- Hinweise an der Bar: **Flasche wechseln**, wenn die Maschinenflasche nur noch für wenige Drinks reicht, **wird knapp**, wenn der Gesamtbestand knapp wird, und **leer**. Mit **Flasche gewechselt** wandert der Rest der alten Flasche zu „angebrochen“ und eine volle aus dem Lager in die Maschine. **+1** trägt Nachschub ein.
+- Ohne Einträge im Bestand sind alle Drinks unbegrenzt verfügbar.
+
+## Rangliste und Bezahlung
+- **Rangliste:** Der Abholmonitor zeigt, wessen gesponserte Drinks am häufigsten bestellt wurden (Zeitraum einstellbar, 0 = ganze Veranstaltung).
+- **Wer kassiert?** CocktailBerry kann selbst kassieren (NFC-Guthaben, SumUp). Damit niemand doppelt zahlt, darf nur eine Stelle kassieren. Die Prüfung vor dem Öffnen meldet, wenn beide eingeschaltet sind.`,
       },
       {
         id: 'auswertung',
