@@ -2,6 +2,11 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.14.0 – 2026-12-11
+- **Kartenzahlung mit SumUp Solo:** Terminals in der Administration koppeln (Kopplungscode) oder von SumUp übernehmen, Zustand und Akku prüfen. An der Bar „💳 Karte am Terminal“: Betrag erscheint auf dem Solo, die Bestellung steht nach der Zahlung von selbst auf „bezahlt“. Abgelehnt, abgebrochen oder ohne Karte nach 2,5 Minuten → „fehlgeschlagen“ mit Grund. Der Server fragt das Ergebnis selbst ab und braucht keine öffentliche Adresse. Von Hand kassieren geht immer.
+- Zugang nur über Umgebungsvariablen (`SUMUP_API_KEY`, `SUMUP_MERCHANT_CODE` oder `SUMUP_ACCOUNTS` je Verkäufer), nie in der Datenbank. Anleitung docs/SUMUP.md.
+- Prüfung vor dem Öffnen: Hinweis, wenn kein Terminal gekoppelt ist oder ein Verkäufer keins hat.
+
 ## 1.13.0 – 2026-12-11
 - **Warenkorb für Snacks:** Ist unter „Drinks & Kategorien“ mehr als ein Artikel pro Bestellung erlaubt, sammeln Gäste am iPad und Handy Drinks und Snacks in einem Warenkorb und bestellen alles mit einer Nummer. Neue Einstellung „davon höchstens Drinks“ (Standard 1), damit es bei einem Drink pro Gast bleibt. Mit 1 Artikel pro Bestellung ändert sich nichts.
 - Snacks haben auf der Karte ein eigenes Symbol und eigene Sponsortexte („Spendiert von …“, „… geht aufs Haus“), einstellbar unter „Texte“.

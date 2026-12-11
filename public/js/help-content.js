@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.13.0',
+    version: '1.14.0',
     topics: [
       {
         id: 'start',
@@ -205,8 +205,15 @@ Preise, Verkäufer und Bezahlung erscheinen erst, wenn unter „Grunddaten“ **
 ## Stationen, Mengen und Bezahlung
 - **Stationen:** wo Artikel zubereitet bzw. ausgegeben werden. Ab zwei Stationen gibt es an der Bar einen Stationsfilter.
 - **Artikel pro Bestellung:** wie viele Artikel Gäste ohne bevorzugte Gruppe auf einmal bestellen dürfen (1 bis 10).
-- **Bezahlung:** von Hand an der Bar bestätigen oder später SumUp-Kartenterminal. Zeitpunkt: vor der Zubereitung oder bei der Ausgabe. Mit „vor der Zubereitung“ lässt sich eine unbezahlte Bestellung nicht weiterschalten.
+- **Bezahlung:** von Hand an der Bar bestätigen oder mit SumUp-Kartenterminal (Solo, siehe unten). Zeitpunkt: vor der Zubereitung oder bei der Ausgabe. Mit „vor der Zubereitung“ lässt sich eine unbezahlte Bestellung nicht weiterschalten.
 - **Währung** ist Euro.
+
+## Kartenzahlung mit SumUp Solo
+- Der SumUp-Zugang wird beim Start des Servers gesetzt (SUMUP_API_KEY und SUMUP_MERCHANT_CODE, oder SUMUP_ACCOUNTS je Verkäufer), nie in der Administration. Anleitung: docs/SUMUP.md.
+- Terminal koppeln: Am Solo Menü → Verbindungen → API → Verbinden, den Code unter „Kartenterminals (SumUp Solo)“ eintragen. Jedes Terminal kassiert für einen Verkäufer (oder alle) und optional eine Station.
+- An der Bar: **💳 Karte am Terminal**, der Betrag erscheint auf dem Solo. Nach der Zahlung steht die Bestellung von selbst auf „bezahlt“. Abgelehnt oder ohne Karte nach 2,5 Minuten: „fehlgeschlagen“, neu starten oder **Bar bezahlt**.
+- Server und Terminal brauchen Internet. Ohne Internet kassiert die Bar von Hand.
+- Artikel verschiedener Verkäufer in einer Bestellung kassiert die Bar von Hand.
 
 ## An der Bar
 Ist die Bezahlung eingeschaltet, zeigt jede kostenpflichtige Bestellung Betrag und Zahlstatus mit den Knöpfen **Bezahlt** und **Erlassen**. Storniert die Bar eine Bestellung, geht der Bestand wieder hoch.

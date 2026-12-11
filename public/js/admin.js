@@ -549,16 +549,17 @@
           ${state.dirty ? html`<span class="small muted">Der Export enthält den gespeicherten Stand.</span>` : ''}</div>
       </section>` : ''}
       <section class="card stack" style="margin-top:1.5rem"><h3 style="margin:0">${[fe.stations ? 'Stationen' : '', 'Mengen', fe.paid ? 'Bezahlung' : ''].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' und $1')}</h3>
-        <p class="small muted" style="margin:0">${fe.paid ? 'Die Anbindung an SumUp-Kartenterminals ist vorbereitet, aber noch nicht gebaut. ' : ''}Weitere Möglichkeiten (kostenpflichtige Artikel, mehrere Stationen) schaltest du unter <a href="#" data-section-jump="basics">Grunddaten</a> ein.</p>
+        <p class="small muted" style="margin:0">Weitere Möglichkeiten (kostenpflichtige Artikel, mehrere Stationen) schaltest du unter <a href="#" data-section-jump="basics">Grunddaten</a> ein.</p>
         ${fe.stations ? html`<div class="f wide"><span>Stationen</span><div class="row">${d.settings.stations.map((st) => html`<span class="org-chip"><input type="text" data-bind="settings.stations.#${st.id}.name" value="${st.name}" style="border:0;width:9rem;font-weight:600">${d.settings.stations.length > 1 ? html`<button class="btn btn-sm btn-ghost" data-stationremove="${st.id}" aria-label="Station entfernen">✕</button>` : ''}</span>`)}
           <button class="btn btn-sm" data-act="add-station">+ Station</button></div></div>` : ''}
         <div class="form-grid">
           ${f('Artikel pro Bestellung', num('settings.maxItemsPerOrder', 'min="1" max="10" data-rerender'), 'Standard 1. Ab 2 sammeln Gäste ihre Auswahl in einem Warenkorb, z. B. ein Drink und ein Snack.')}
           ${(d.settings.maxItemsPerOrder || 1) > 1 ? f('davon höchstens Drinks', num('settings.maxDrinksPerOrder', `min="1" max="${d.settings.maxItemsPerOrder}"`), fe.groups ? 'Standard 1. Bevorzugte Gruppen haben ihre eigene Drink-Zahl, Snacks wie alle.' : 'Standard 1. Der Rest sind Snacks.') : ''}
-          ${fe.paid ? f('Bezahlung', select('settings.payment.mode', [{ value: 'manual', label: 'Von Hand an der Bar bestätigen' }, { value: 'sumup_cloud', label: 'SumUp-Kartenterminal (noch nicht verfügbar)' }], { empty: false })) : ''}
+          ${fe.paid ? f('Bezahlung', select('settings.payment.mode', [{ value: 'manual', label: 'Von Hand an der Bar bestätigen' }, { value: 'sumup_cloud', label: 'SumUp-Kartenterminal (Solo)' }], { empty: false, rerender: true })) : ''}
           ${fe.paid ? f('Wann bezahlen?', select('settings.payment.timing', [{ value: 'at_pickup', label: 'Bei der Ausgabe' }, { value: 'before_preparation', label: 'Vor der Zubereitung' }], { empty: false }), 'Offene Zahlungen sperren den entsprechenden Schritt an der Bar.') : ''}
         </div>
-      </section>`;
+      </section>
+      ${fe.paid && d.settings.payment.mode === 'sumup_cloud' ? viewTerminals() : ''}`;
   }
 
   function viewOffers() {
@@ -1032,6 +1033,44 @@ Bis bald am Stand!`;
       </section>`;
   }
 
+  // SumUp-Kartenterminals: Konten (nur aus der Umgebung), gekoppelte Terminals, Kopplung
+  function viewTerminals() {
+    const d = state.draft;
+    const info = (state.sumupInfo && state.sumupInfo.eventId === d.id ? state.sumupInfo : null) || (state.saved && state.saved.sumup) || { sellers: [], configured: false };
+    const live = (state.sumupInfo && state.sumupInfo.readers) || [];
+    const readers = d.settings.payment.readers || [];
+    const orgOpts = d.organizations.map((o) => ({ value: o.id, label: o.name }));
+    const stationOpts = (d.settings.stations || []).map((st) => ({ value: st.id, label: st.name }));
+    const sellers = info.sellers.filter((x) => x.sells);
+    const pf = state.pairForm || {};
+    return html`<section class="card stack" style="margin-top:1.5rem"><h3 style="margin:0">Kartenterminals (SumUp Solo)</h3>
+      <p class="small muted" style="margin:0">Die Bar tippt „Karte am Terminal“, der Betrag erscheint auf dem Solo, der Gast zahlt, die Bestellung steht danach auf „bezahlt“. Server und Terminal brauchen dafür Internet. Fällt das aus, kassiert die Bar wie bisher von Hand („Bar bezahlt“).</p>
+      ${info.configError ? html`<div class="banner banner-danger" style="margin:0">${info.configError}</div>` : ''}
+      ${!info.configured ? html`<div class="banner banner-warn" style="margin:0"><strong>Noch kein SumUp-Zugang eingerichtet.</strong> Den Schlüssel trägt man nicht hier ein, sondern beim Start des Servers: <code>SUMUP_API_KEY</code> und <code>SUMUP_MERCHANT_CODE</code> (ein Konto) oder <code>SUMUP_ACCOUNTS</code> (je Verkäufer). Anleitung in docs/SUMUP.md.</div>`
+        : html`<div class="row" style="flex-wrap:wrap">${(sellers.length ? sellers : info.sellers).map((x) => html`<span class="pill ${x.account ? '' : 'pill-danger'}">${x.name}: ${x.account ? 'SumUp-Konto eingerichtet' : 'kein SumUp-Konto'}</span>`)}</div>`}
+      ${readers.length ? html`<div style="overflow-x:auto"><table class="table"><thead><tr><th>Terminal</th><th>Kassiert für</th>${stationOpts.length > 1 ? html`<th>Station</th>` : ''}<th>Zustand</th><th></th></tr></thead><tbody>
+        ${readers.map((r) => { const st = live.find((x) => x.id === r.id); return html`<tr>
+          <td><input type="text" data-bind="settings.payment.readers.#${r.id}.name" value="${r.name}" style="width:10rem"></td>
+          <td>${select(`settings.payment.readers.#${r.id}.sellerOrgId`, orgOpts, { empty: 'alle Verkäufer' })}</td>
+          ${stationOpts.length > 1 ? html`<td>${select(`settings.payment.readers.#${r.id}.stationId`, stationOpts, { empty: 'alle Stationen' })}</td>` : ''}
+          <td class="small">${st ? (st.error ? html`<span style="color:var(--danger)">${st.error}</span>` : st.online ? `online${st.battery != null ? ` · Akku ${st.battery} %` : ''}` : 'offline') : html`<span class="muted">–</span>`}</td>
+          <td><button class="btn btn-sm btn-ghost" data-readerremove="${r.id}" aria-label="Terminal entfernen">✕</button></td></tr>`; })}
+      </tbody></table></div>` : html`<p class="muted" style="margin:0">Noch kein Terminal gekoppelt.</p>`}
+      <div class="row" style="flex-wrap:wrap">${readers.length ? html`<button class="btn btn-sm" data-act="sumup-status">Zustand prüfen</button>` : ''}${info.configured ? html`<button class="btn btn-sm" data-act="sumup-import">Bei SumUp gekoppelte Terminals übernehmen</button>` : ''}</div>
+      ${info.configured ? html`<form class="form-grid" id="pairForm" style="margin-top:.5rem">
+        <div class="f wide"><span><strong>Neues Terminal koppeln</strong></span><small>Am Solo: Menü → Verbindungen → API → Verbinden. Der angezeigte Code gilt 5 Minuten.</small></div>
+        <label class="f"><span>Kopplungscode</span><input name="pairingCode" required maxlength="20" autocapitalize="characters" spellcheck="false" value="${pf.pairingCode || ''}"></label>
+        <label class="f"><span>Name</span><input name="name" maxlength="40" placeholder="z. B. Solo Bar" value="${pf.name || ''}"></label>
+        <label class="f"><span>Kassiert für</span><select name="sellerOrgId"><option value="">alle Verkäufer (ein Konto)</option>${d.organizations.map((o) => html`<option value="${o.id}" ${pf.sellerOrgId === o.id ? 'selected' : ''}>${o.name}</option>`)}</select></label>
+        <div class="f" style="align-self:end"><button class="btn btn-primary">Koppeln</button></div>
+      </form>` : ''}
+    </section>`;
+  }
+
+  async function loadSumupInfo() {
+    try { state.sumupInfo = { ...(await api(`/api/admin/sumup?eventId=${encodeURIComponent(state.draft.id)}`)), eventId: state.draft.id }; } catch (err) { CB.toast(err.message, 'error', 6000); }
+  }
+
   function viewPrivacy() {
     const d = state.draft;
     const saved = state.saved || d;
@@ -1372,6 +1411,19 @@ Bis bald am Stand!`;
 
   main.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (e.target.id === 'pairForm') {
+      if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return; }
+      const fd = new FormData(e.target);
+      state.pairForm = { pairingCode: fd.get('pairingCode'), name: fd.get('name'), sellerOrgId: fd.get('sellerOrgId') };
+      try {
+        const r = await api('/api/admin/sumup/readers', { method: 'POST', body: { eventId: state.draft.id, ...state.pairForm, sellerOrgId: state.pairForm.sellerOrgId || null } });
+        state.saved = r.event; state.draft = clone(r.event); state.pairForm = null;
+        CB.toast('Terminal gekoppelt.', 'ok');
+        await loadSumupInfo();
+      } catch (err) { CB.toast(err.message, 'error', 7000); }
+      render();
+      return;
+    }
     if (e.target.id === 'newEvent') {
       if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return; }
       const name = new FormData(e.target).get('name');
@@ -1424,6 +1476,7 @@ Bis bald am Stand!`;
       if (ds.act === 'member-qr-close') { state.memberQr = null; render(); return; }
       if (ds.act === 'member-print') { window.print(); return; }
       if (ds.choiceremove) { const [kind, id] = ds.choiceremove.split(':'); const m = state.draft.settings.machine; m[kind] = m[kind].filter((x) => x.id !== id); changed({ rerender: true }); return; }
+      if (ds.readerremove) { state.draft.settings.payment.readers = state.draft.settings.payment.readers.filter((r) => r.id !== ds.readerremove); changed({ rerender: true }); return; }
       if (ds.stockremove) { await stockReplace((list) => { const i = list.findIndex((x) => x.name === ds.stockremove); if (i >= 0) list.splice(i, 1); }); return; }
       if (ds.copy) { try { await navigator.clipboard.writeText(ds.copy); CB.toast('Link kopiert.', 'ok'); } catch { CB.toast('Kopieren nicht möglich. Bitte den Link markieren und kopieren.', 'error'); } return; }
       if (ds.memberactive) { await api(`/api/admin/members/${ds.memberactive}`, { method: 'PATCH', body: { active: ds.value === '1' } }); await loadMembers(); render(); CB.toast(ds.value === '1' ? 'Code wieder aktiv.' : 'Code gesperrt. Er funktioniert ab sofort nicht mehr.', 'ok'); return; }
@@ -1517,6 +1570,14 @@ Bis bald am Stand!`;
         case 'add-size': d.settings.machine.sizes.push({ id: `size_${CB.uuid().replace(/-/g, '').slice(0, 8)}`, label: 'Groß', volumeMl: 300 }); changed({ rerender: true }); break;
         case 'add-strength': d.settings.machine.strengths.push({ id: `str_${CB.uuid().replace(/-/g, '').slice(0, 8)}`, label: 'Stark', factor: 1.5 }); changed({ rerender: true }); break;
         case 'stock-add-missing': await stockCall({ addMissing: true }); break;
+        case 'sumup-status': await loadSumupInfo(); render(); break;
+        case 'sumup-import': {
+          if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); break; }
+          const r = await api('/api/admin/sumup/readers', { method: 'POST', body: { eventId: d.id } });
+          state.saved = r.event; state.draft = clone(r.event);
+          CB.toast(r.added.length ? `${r.added.length} Terminal${r.added.length === 1 ? '' : 's'} übernommen.` : 'Keine neuen Terminals bei SumUp gefunden.', 'ok', 5000);
+          render(); break;
+        }
         case 'add-org': d.organizations.push({ id: `org_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: '', shortName: '', logoUrl: '', description: '', website: '' }); changed({ rerender: true }); break;
         case 'cancel-orgremove': state.orgRemoval = null; render(); break;
         case 'add-cat': d.categories.push({ id: `cat_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: 'Neue Kategorie' }); changed({ rerender: true }); break;

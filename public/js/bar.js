@@ -85,12 +85,34 @@
   const money = (cents, cur) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: cur || 'EUR' }).format((cents || 0) / 100);
 
   // Bezahlzeile: nur bei kostenpflichtigen Bestellungen und eingeschaltetem Bezahlmodus
+  // Terminals, die für diese Bestellung in Frage kommen (Verkäufer und Station passen)
+  function terminalsFor(o) {
+    const all = (state.event && state.event.payment && state.event.payment.readers) || [];
+    const sellers = [...new Set(o.lines.filter((l) => (l.unitPriceCents || 0) > 0).map((l) => l.sellerOrgId || null))];
+    if (sellers.length !== 1) return [];
+    const st = new Set(o.lines.map((l) => l.stationId || 'bar'));
+    const bySeller = all.filter((r) => !r.sellerOrgId || r.sellerOrgId === sellers[0]);
+    const atStation = bySeller.filter((r) => !r.stationId || st.has(r.stationId));
+    return atStation.length ? atStation : bySeller;
+  }
+
   function paymentRow(o) {
     const p = o.payment;
     if (payMode() === 'none' || !p || !p.amountCents) return '';
     const open = !['paid', 'waived', 'free', 'refunded'].includes(p.status);
     const dis = state.busy.has(o.id) ? 'disabled' : '';
-    return html`<div class="row pay-row ${open ? 'pay-open' : ''}"><strong>${money(p.amountCents, p.currency)}</strong><span class="pill ${open ? 'pill-warn' : ''}">${PAY_LABEL[p.status] || p.status}</span><span class="spacer"></span>${open && o.status !== 'cancelled' ? html`<button class="btn btn-sm btn-primary" data-pay="paid" data-id="${o.id}" ${dis}>Bezahlt</button><button class="btn btn-sm btn-ghost" data-pay="waived" data-id="${o.id}" ${dis}>Erlassen</button>` : ''}${!open && p.status !== 'refunded' ? html`<button class="btn btn-sm btn-ghost" data-pay="open" data-id="${o.id}" ${dis}>Zurück auf offen</button>` : ''}</div>`;
+    const active = o.status !== 'cancelled';
+    let terminal = '';
+    if (payMode() === 'sumup_cloud' && active) {
+      if (p.status === 'pending') terminal = html`<span class="small pay-wait">💳 Terminal wartet auf die Karte …</span><button class="btn btn-sm" data-terminal-cancel="${o.id}" ${dis}>Abbrechen</button>`;
+      else if (open) {
+        const ts = terminalsFor(o);
+        terminal = ts.length ? ts.map((r) => html`<button class="btn btn-sm btn-primary" data-terminal="${o.id}" data-reader="${r.id}" ${dis}>💳 ${ts.length > 1 ? r.name : 'Karte am Terminal'}</button>`) : '';
+      }
+    }
+    const manual = open && active && p.status !== 'pending';
+    return html`<div class="row pay-row ${open ? 'pay-open' : ''}"><strong>${money(p.amountCents, p.currency)}</strong><span class="pill ${open ? 'pill-warn' : ''}">${PAY_LABEL[p.status] || p.status}</span>${p.method === 'sumup_cloud' && p.status === 'paid' ? html`<span class="small muted">Karte</span>` : ''}<span class="spacer"></span>${terminal}${manual ? html`<button class="btn btn-sm ${payMode() === 'sumup_cloud' ? '' : 'btn-primary'}" data-pay="paid" data-id="${o.id}" ${dis}>${payMode() === 'sumup_cloud' ? 'Bar bezahlt' : 'Bezahlt'}</button><button class="btn btn-sm btn-ghost" data-pay="waived" data-id="${o.id}" ${dis}>Erlassen</button>` : ''}${!open && p.status !== 'refunded' ? html`<button class="btn btn-sm btn-ghost" data-pay="open" data-id="${o.id}" ${dis}>Zurück auf offen</button>` : ''}</div>
+      ${p.error && open ? html`<div class="small pay-error">${p.error}</div>` : ''}`;
   }
 
   // --- Cocktailmaschine
@@ -280,8 +302,20 @@
   }
 
   main.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-do],[data-soldout],[data-pay],[data-job],[data-sim],[data-swap],[data-addbottle]');
+    const b = e.target.closest('[data-do],[data-soldout],[data-pay],[data-job],[data-sim],[data-swap],[data-addbottle],[data-terminal],[data-terminal-cancel]');
     if (!b) return;
+    if (b.dataset.terminal || b.dataset.terminalCancel) {
+      const id = b.dataset.terminal || b.dataset.terminalCancel;
+      state.busy.add(id); render();
+      try {
+        const url = b.dataset.terminal ? `/api/bar/orders/${id}/terminal` : `/api/bar/orders/${id}/terminal/cancel`;
+        const { order } = await api(url, { method: 'POST', body: { readerId: b.dataset.reader, station: stationInput.value.trim() } });
+        Object.assign(state.orders.find((o) => o.id === id) || {}, order);
+        if (b.dataset.terminal) CB.toast('Betrag ist am Terminal. Gast hält die Karte hin.', 'ok', 4000);
+      } catch (err) { CB.toast(err.message, 'error', 7000); await load(); }
+      state.busy.delete(id); render();
+      return;
+    }
     if (b.dataset.job) {
       const id = b.dataset.id;
       state.busy.add(id); render();

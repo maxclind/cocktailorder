@@ -13,6 +13,7 @@ const { loadConfig, peerIsTrustedProxy, normalizeIp } = require('./config');
 const D = require('./domain');
 const M = require('./machine');
 const { createMachineAdapter } = require('./machine-adapters');
+const { createSumUp, sumupAccountsFrom } = require('./sumup');
 const CBY = require('../public/js/cocktailberry');
 const qrcode = require('./vendor/qrcode-generator');
 
@@ -767,6 +768,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       effectiveSponsors: Object.fromEntries(ev.drinks.map((d) => [d.id, D.resolveSponsors(ev, d).map((o) => o.id)])),
       machineTokenSet: !!(config.machine && config.machine.token),
       stockBlocked: stockBlocked(ev),
+      sumup: sumupView(ev),
     };
   }
 
@@ -1026,7 +1028,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         mobileOrdering: ev.settings.mobileOrdering,
         workflow: D.WORKFLOWS.includes(ev.settings.workflow) ? ev.settings.workflow : 'full',
         stations: D.stations(ev),
-        payment: { mode: D.paymentSettings(ev).mode, timing: D.paymentSettings(ev).timing },
+        payment: { mode: D.paymentSettings(ev).mode, timing: D.paymentSettings(ev).timing, readers: D.paymentSettings(ev).readers.map((r) => ({ id: r.id, name: r.name, stationId: r.stationId, sellerOrgId: r.sellerOrgId })), sumupReady: sumup.configured() },
         priorityGroups: D.priorityGroups(ev).filter((g) => D.groupOn(ev, g)).map((g) => ({ id: g.id, name: g.name, label: g.label, access: g.access, state: D.groupState(g), window: g.window, from: g.from, until: g.until })),
         drinks: ev.drinks.map((d) => ({ id: d.id, name: d.name, status: d.status, soldOut: d.soldOut, noStock: noStock.has(d.id), stock: d.stock, stationId: D.itemStation(ev, d), priceCents: D.isPaidItem(d, ev) ? d.priceCents : null, kind: d.kind, recipe: d.recipe, sponsors: D.resolveSponsors(ev, d).map((o) => o.name) })),
         categories: ev.categories,
@@ -1399,6 +1401,199 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     }
     broadcast('event', ev.id);
     send(res, 200, { machine: machineView(out.ev) });
+  }, { lock: false });
+
+  // -------------------------------------------------------------------------
+  // SumUp-Kartenterminals (Bezahlart „sumup_cloud“). Zugangsdaten nur aus der Umgebung.
+
+  let sumupAccounts = {};
+  let sumupConfigError = '';
+  try { sumupAccounts = sumupAccountsFrom({ json: config.sumup.accountsJson, file: config.sumup.accountsFile }); } catch (err) { sumupConfigError = `SUMUP_ACCOUNTS ist kein gültiges JSON: ${err.message}`; log(sumupConfigError); }
+  const sumup = createSumUp({ ...config.sumup, accounts: sumupAccounts });
+  const PAY_WAIT_MS = 150 * 1000; // so lange wartet die Bar auf die Karte
+  const PAY_LATE_MS = 10 * 60 * 1000; // so lange wird nach einem Ergebnis gesucht (auch nach Abbruch)
+
+  // Verkäufer einer Bestellung: genau eine Organisation, sonst kann ein Terminal nicht kassieren
+  function orderSeller(ev, order) {
+    const ids = [...new Set(order.lines.filter((l) => (l.unitPriceCents || 0) > 0).map((l) => l.sellerOrgId || null))];
+    if (ids.length !== 1) return { error: ids.length ? 'Diese Bestellung hat Artikel von mehreren Verkäufern. Bitte von Hand kassieren.' : 'Nichts zu bezahlen.' };
+    return { org: ev.organizations.find((o) => o.id === ids[0]) || null, orgId: ids[0] };
+  }
+  function readersFor(ev, order, sellerOrgId) {
+    const all = D.paymentSettings(ev).readers;
+    const stationIds = new Set(order.lines.map((l) => l.stationId || 'bar'));
+    const bySeller = all.filter((r) => !r.sellerOrgId || r.sellerOrgId === sellerOrgId);
+    const atStation = bySeller.filter((r) => !r.stationId || stationIds.has(r.stationId));
+    return atStation.length ? atStation : bySeller;
+  }
+
+  async function setPayment(orderId, mutate) {
+    return repo.withLock(async () => {
+      const order = await repo.getOrder(orderId);
+      if (!order) return null;
+      const changedIt = mutate(order.payment || {}, order);
+      if (changedIt === false) return order;
+      await repo.updateOrder(order);
+      return order;
+    });
+  }
+
+  // Zahlung am Terminal starten
+  route('POST', '/api/bar/orders/:id/terminal', async (req, res, { params }) => {
+    requireStaff(req);
+    const body = await readJson(req);
+    const order = await repo.getOrder(params.id);
+    if (!order) throw new HttpError(404, 'Bestellung nicht gefunden');
+    const ev = await repo.getEvent(order.eventId);
+    if (D.paymentSettings(ev).mode !== 'sumup_cloud') throw new HttpError(409, 'Kartenzahlung per SumUp ist für diese Veranstaltung nicht eingeschaltet.');
+    const p = order.payment || {};
+    if (!p.amountCents) throw new HttpError(409, 'Diese Bestellung ist kostenlos.', { code: 'free' });
+    if (D.PAYMENT_SETTLED.includes(p.status)) throw new HttpError(409, 'Diese Bestellung ist schon bezahlt.', { code: 'settled' });
+    if (p.status === 'pending') throw new HttpError(409, 'Am Terminal läuft schon eine Zahlung für diese Bestellung.', { code: 'pending' });
+    const seller = orderSeller(ev, order);
+    if (seller.error) throw new HttpError(409, seller.error, { code: 'mixed_sellers' });
+    const readers = readersFor(ev, order, seller.orgId);
+    const reader = body.readerId ? readers.find((r) => r.id === body.readerId) : readers[0];
+    if (!reader) throw new HttpError(409, 'Für diesen Verkäufer ist kein Terminal gekoppelt (Administration, „Drinks & Kategorien“, Bezahlung).', { code: 'no_reader' });
+    const acc = sumup.accountFor(seller.org);
+    let clientTransactionId;
+    try {
+      clientTransactionId = await sumup.checkout(acc, reader.id, { amountCents: p.amountCents, currency: p.currency || 'EUR', description: `${ev.name} · ${order.number}` });
+    } catch (err) {
+      await setPayment(order.id, (pp) => { pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'failed', method: 'sumup_cloud', readerId: reader.id, error: err.message }]; });
+      broadcast('orders', order.eventId);
+      throw new HttpError(409, err.message, { code: err.code || 'sumup' });
+    }
+    const updated = await setPayment(order.id, (pp) => {
+      pp.status = 'pending';
+      pp.method = 'sumup_cloud';
+      pp.readerId = reader.id;
+      pp.clientTransactionId = clientTransactionId;
+      pp.error = '';
+      pp.paidBy = String(body.station || '').slice(0, 30);
+      pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'pending', method: 'sumup_cloud', readerId: reader.id, clientTransactionId }];
+    });
+    broadcast('orders', order.eventId);
+    send(res, 200, { order: updated });
+  }, { lock: false });
+
+  // Laufende Zahlung am Terminal abbrechen. Kommt danach doch noch ein Ergebnis, zählt es.
+  route('POST', '/api/bar/orders/:id/terminal/cancel', async (req, res, { params }) => {
+    requireStaff(req);
+    const order = await repo.getOrder(params.id);
+    if (!order) throw new HttpError(404, 'Bestellung nicht gefunden');
+    const ev = await repo.getEvent(order.eventId);
+    const p = order.payment || {};
+    if (p.status !== 'pending') throw new HttpError(409, 'Am Terminal läuft gerade keine Zahlung.');
+    const seller = orderSeller(ev, order);
+    try { await sumup.terminate(sumup.accountFor(seller.org), p.readerId); } catch { /* Terminal evtl. schon fertig, das Ergebnis kommt über die Abfrage */ }
+    const updated = await setPayment(order.id, (pp) => {
+      if (pp.status !== 'pending') return false;
+      pp.status = 'open';
+      pp.error = 'Am Terminal abgebrochen.';
+      pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'cancelled', method: 'sumup_cloud', readerId: pp.readerId, clientTransactionId: pp.clientTransactionId }];
+    });
+    broadcast('orders', order.eventId);
+    send(res, 200, { order: updated });
+  }, { lock: false });
+
+  // Ergebnisse abfragen: laufende Zahlungen und kürzlich abgebrochene (falls doch bezahlt wurde)
+  let sumupPolling = false;
+  async function pollSumUp() {
+    if (sumupPolling || !sumup.configured()) return;
+    sumupPolling = true;
+    try {
+      const ev = await repo.getActiveEvent();
+      if (!ev || D.paymentSettings(ev).mode !== 'sumup_cloud') return;
+      const now = Date.now();
+      const orders = (await repo.listOrders({ eventId: ev.id })).filter((o) => o.payment && o.payment.clientTransactionId && !D.PAYMENT_SETTLED.includes(o.payment.status)
+        && (o.payment.attempts || []).some((a) => a.clientTransactionId === o.payment.clientTransactionId && now - Date.parse(a.at) < PAY_LATE_MS));
+      let any = false;
+      for (const o of orders) {
+        const seller = orderSeller(ev, o);
+        const acc = sumup.accountFor(seller.org);
+        let t = null;
+        try { t = await sumup.transaction(acc, o.payment.clientTransactionId); } catch { continue; }
+        const started = Date.parse(((o.payment.attempts || []).find((a) => a.clientTransactionId === o.payment.clientTransactionId) || {}).at || 0);
+        const updated = await setPayment(o.id, (pp) => {
+          if (pp.clientTransactionId !== o.payment.clientTransactionId || D.PAYMENT_SETTLED.includes(pp.status)) return false;
+          if (t && t.status === 'SUCCESSFUL') {
+            pp.status = 'paid';
+            pp.paidAt = D.nowIso();
+            pp.transactionCode = t.transactionCode;
+            pp.error = '';
+            pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'paid', method: 'sumup_cloud', clientTransactionId: pp.clientTransactionId, transactionCode: t.transactionCode }];
+            return true;
+          }
+          if (pp.status !== 'pending') return false;
+          if (t && (t.status === 'FAILED' || t.status === 'CANCELLED')) {
+            pp.status = 'failed';
+            pp.error = t.status === 'CANCELLED' ? 'Am Terminal abgebrochen.' : 'Karte abgelehnt oder Zahlung fehlgeschlagen.';
+          } else if (now - started > PAY_WAIT_MS) {
+            pp.status = 'failed';
+            pp.error = 'Keine Karte innerhalb von 2,5 Minuten.';
+          } else return false;
+          pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'failed', method: 'sumup_cloud', clientTransactionId: pp.clientTransactionId, error: pp.error }];
+          return true;
+        });
+        if (updated) any = true;
+      }
+      if (any) broadcast('orders', ev.id);
+    } catch (err) {
+      log(`SumUp-Abfrage: ${err.message}`);
+    } finally {
+      sumupPolling = false;
+    }
+  }
+  const sumupTimer = setInterval(() => { pollSumUp().catch(() => {}); }, 3000);
+  sumupTimer.unref();
+
+  // Administration: Konten prüfen, Terminals koppeln oder von SumUp übernehmen
+  function sumupView(ev) {
+    const sellers = [...new Set(ev.drinks.filter((d) => D.isPaidItem(d, ev)).map((d) => d.sellerOrgId).filter(Boolean))];
+    return {
+      configured: sumup.configured(),
+      configError: sumupConfigError,
+      sellers: ev.organizations.map((o) => ({ orgId: o.id, name: o.name, sells: sellers.includes(o.id), account: !!sumup.accountFor(o) })),
+    };
+  }
+  route('GET', '/api/admin/sumup', async (req, res, { query }) => {
+    requireStaff(req, 'admin');
+    const ev = await resolveEvent({ query });
+    if (!ev) throw new HttpError(404, 'Veranstaltung nicht gefunden');
+    const view = sumupView(ev);
+    const readers = [];
+    for (const r of D.paymentSettings(ev, { raw: true }).readers) {
+      const org = ev.organizations.find((o) => o.id === r.sellerOrgId);
+      let status = null;
+      try { status = await sumup.readerStatus(sumup.accountFor(org), r.id); } catch (err) { status = { online: false, error: err.message }; }
+      readers.push({ id: r.id, ...status });
+    }
+    send(res, 200, { ...view, readers });
+  });
+  route('POST', '/api/admin/sumup/readers', async (req, res) => {
+    requireStaff(req, 'admin');
+    const body = await readJson(req);
+    const ev = await getEventOr404(String(body.eventId || ''));
+    const org = ev.organizations.find((o) => o.id === body.sellerOrgId) || null;
+    const acc = sumup.accountFor(org);
+    let found = [];
+    try {
+      if (body.pairingCode) found = [await sumup.pairReader(acc, body.pairingCode, body.name || 'Terminal')];
+      else found = await sumup.listReaders(acc);
+    } catch (err) { throw new HttpError(409, err.message, { code: err.code || 'sumup' }); }
+    const out = await repo.withLock(async () => {
+      const fresh = await repo.getEvent(ev.id);
+      const pay = D.paymentSettings(fresh, { raw: true });
+      const known = new Set(pay.readers.map((r) => r.id));
+      const added = found.filter((r) => r.id && !known.has(r.id)).map((r) => ({ id: r.id, name: String(body.name || r.name || 'Terminal').slice(0, 40), stationId: body.stationId || null, sellerOrgId: org ? org.id : null }));
+      fresh.settings.payment = { ...pay, readers: [...pay.readers, ...added].slice(0, 20) };
+      touch(fresh);
+      await repo.saveEvent(fresh);
+      return { ev: fresh, added };
+    });
+    broadcast('event', ev.id);
+    send(res, 200, { added: out.added, event: await adminEventView(out.ev) });
   }, { lock: false });
 
   // Status einer Position (Bestellungen über mehrere Stationen); Bestellstatus wird abgeleitet
@@ -2083,6 +2278,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     clearInterval(heartbeat);
     clearInterval(retentionTimer);
     clearInterval(machineTimer);
+    clearInterval(sumupTimer);
     if (machineRt.adapter) machineRt.adapter.close();
     limiter.close();
     for (const c of sseClients) c.end();

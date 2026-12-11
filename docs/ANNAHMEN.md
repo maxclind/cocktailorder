@@ -101,4 +101,5 @@ Max wollte das Datenmodell komplett vorbereitet, die Bezahlung selbst ist **nich
 * Kontingente bevorzugter Gruppen zählen nur Drinks, keine Snacks.
 * Storno gibt den Bestand zurück, „Storno zurücknehmen“ zieht ihn wieder ab (nicht bei Testbestellungen).
 * SumUp-Schlüssel (API-Key, Merchant-Code) gehören später in `config`/Umgebungsvariablen, nie in die Datenbank (`db.sqlite`/`db.json`). In `readers[]` stehen nur Gerätename, Reader-ID und Verkäufer.
-* Noch offen für die echte Bezahlung: SumUp-Cloud-API-Anbindung, Webhook bzw. Abfrage des Zahlstatus, Erstattung, Gästeoberfläche für mehrere Artikel pro Bestellung.
+* Seit 1.14.0: SumUp Cloud API mit Abfrage des Zahlstatus (kein Webhook), siehe docs/SUMUP.md. Warenkorb seit 1.13.0. Weiter offen: Erstattung über die App, Trinkgeld.
+* Ein Terminal kassiert nur Bestellungen mit genau einem Verkäufer (ein Solo gehört zu einem SumUp-Konto); gemischte Bestellungen kassiert die Bar von Hand. Zeitlimit für die Karte 2,5 Minuten, nach Abbruch wird noch 10 Minuten nach einem späten Erfolg gesucht.
