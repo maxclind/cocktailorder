@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.12.0',
+    version: '1.12.1',
     topics: [
       {
         id: 'start',
@@ -262,7 +262,7 @@ Unter „Passwörter & Netzwerk“ stehen die Adressen dieses Laptops für iPads
 ## Wenn etwas hakt
 - **Gerät zeigt „Verbindung unterbrochen“:** WLAN prüfen, die Seite verbindet sich von selbst neu. Bestellungen gehen nicht verloren, eine unklare Bestellung wird mit demselben Schlüssel erneut geprüft.
 - **Hinweis „Die Uhr des Servers geht … vor/nach“:** Der Rechner mit der App hat eine falsche Uhrzeit, meist ein Raspberry Pi ohne Internet. Kurz mit dem Internet verbinden (Handy-Hotspot reicht) oder die Zeit setzen, siehe docs/RASPBERRYPI.md.
-- **Daten sichern:** Die Daten liegen in data/db.sqlite. Alle 5 Minuten entsteht eine vollständige Kopie in data/backups/ (db-…sqlite). Für eine eigene Sicherung im laufenden Betrieb die neueste Datei aus backups/ nehmen, dazu den Ordner media/ (Bilder, Videos). Den ganzen Ordner data/ am besten nur kopieren, wenn der Server aus ist.
+- **Daten sichern:** Die Daten liegen in data/db.sqlite. Alle 5 Minuten entsteht eine vollständige Kopie in data/backups/ (db-…sqlite). Für eine eigene Sicherung im laufenden Betrieb die neueste Datei aus backups/ nehmen, dazu den Ordner media/ (Bilder, Videos). Der Server schreibt Änderungen spätestens nach einer Minute und beim Beenden vollständig in db.sqlite, so reicht diese eine Datei als Kopie. Den ganzen Ordner data/ am besten trotzdem nur kopieren, wenn der Server aus ist.
 - **Nach einem Update** stellt der Server ein älteres Speicherformat beim Start selbst um und legt vorher eine Kopie in backups/ an (db-vor-schema-…json bzw. db-vor-sqlite-…json beim Wechsel auf SQLite).
 - **„Zu viele Live-Verbindungen“ oder „Anfrage zu groß“:** Schutzgrenzen für den Onlinebetrieb. Lokal sind sie großzügig; wer sie ändern muss, findet die Einstellungen in docs/BETRIEB.md.`,
       },

@@ -29,6 +29,9 @@ const sqliteAvailable = () => !!sqlite;
 const clone = (x) => (x === undefined ? undefined : structuredClone(x));
 const parse = (row) => (row ? JSON.parse(row.data) : null);
 const BACKUP_EVERY_MS = 5 * 60 * 1000;
+// Änderungen aus dem Schreibpuffer (db.sqlite-wal) spätestens nach dieser Zeit in db.sqlite übertragen,
+// damit db.sqlite allein eine vollständige Kopie ist.
+const CHECKPOINT_EVERY_MS = 60 * 1000;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -87,6 +90,22 @@ class SqliteRepository {
       throw new Error(`Die Datenbank ${this.file} stammt von einer neueren Programmversion (Speicherformat ${v}, dieses Programm kennt ${SCHEMA_VERSION}). Bitte das Programm aktualisieren.`);
     }
     if (isNew || !v) this.#init();
+    this.checkpoint();
+    this.dirty = false;
+    this.checkpointTimer = setInterval(() => { if (this.dirty) this.checkpoint(); }, CHECKPOINT_EVERY_MS);
+    this.checkpointTimer.unref();
+  }
+
+  // Schreibpuffer in die Hauptdatei übertragen und leeren
+  checkpoint() {
+    try {
+      this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+      this.dirty = false;
+      return true;
+    } catch (err) {
+      console.error('Übertragen in db.sqlite fehlgeschlagen:', err.message);
+      return false;
+    }
   }
 
   // Vorbereitete Abfragen werden einmal erzeugt und wiederverwendet.
@@ -168,6 +187,7 @@ class SqliteRepository {
 
   // Sicherungskopie höchstens alle 5 Minuten nach einer Änderung (VACUUM INTO: konsistente Kopie im laufenden Betrieb).
   #afterWrite() {
+    this.dirty = true;
     const now = Date.now();
     if (now - this.lastBackup < BACKUP_EVERY_MS) return;
     this.lastBackup = now;
@@ -190,7 +210,11 @@ class SqliteRepository {
     for (const f of files.slice(0, Math.max(0, files.length - keep))) fs.unlinkSync(path.join(this.backupDir, f));
   }
 
-  close() { try { this.db.close(); } catch { /* schon zu */ } }
+  close() {
+    clearInterval(this.checkpointTimer);
+    if (this.db.isOpen !== false) this.checkpoint();
+    try { this.db.close(); } catch { /* schon zu */ }
+  }
 
   withLock(fn) {
     const run = this._queue.then(() => fn());
