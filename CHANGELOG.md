@@ -2,6 +2,9 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.12.1 – 2026-12-11
+- **SQLite-Datei immer vollständig:** Der Server überträgt den Schreibpuffer (`db.sqlite-wal`) spätestens nach einer Minute, beim Start und beim Beenden in `db.sqlite`, auch wenn das Serverfenster einfach geschlossen wird. Bisher konnten alle Daten im Puffer stehen und eine Kopie von `db.sqlite` allein war leer.
+
 ## 1.12.0 – 2026-12-11
 - **Cocktailmaschine vorbereitet** (Schalter „Cocktailmaschine und Zutatenbestand“ in den Grunddaten, neuer Bereich „Maschine & Zutaten“): Warteschlange, die immer nur einen Drink an die Maschine schickt (bevorzugte Gruppen zuerst), Live-Stand an der Bar (wartet, mixt mit Prozent, fertig, Fehler) mit „Nochmal an Maschine“, „Von Hand mixen“ und „Maschine stoppen“, automatisch „abholbereit“, sobald die Maschine fertig meldet. Drei Anschlusswege: nachgebaute Maschine zum Üben, CocktailBerry-Addon, das Aufträge abholt (`/api/machine/…`, Schlüssel `MACHINE_TOKEN`), und direkte Anbindung an die CocktailBerry-Schnittstelle (Gerüst, noch ohne echte Maschine geprüft). Webhook zum Mitzählen von Drinks, die direkt an der Maschine gewählt wurden. Details docs/MASCHINE.md.
 - **Größe, Stärke und „ohne Alkohol“** am iPad und Handy, sichtbar an der Bar und in der Bestätigung.

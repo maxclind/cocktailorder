@@ -57,12 +57,20 @@ const { loadConfig } = require('./config');
     }
   });
 
+  let stopping = false;
   function shutdown() {
+    if (stopping) return;
+    stopping = true;
     console.log('Beende Server …');
+    // Daten sofort vollständig in die Hauptdatei schreiben, bevor das Fenster verschwindet
+    if (app.repo.checkpoint) app.repo.checkpoint();
     app.closeStreams();
     app.server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 2000).unref();
   }
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+  // Windows: Fenster schließen (SIGHUP) bzw. Strg+Pause (SIGBREAK)
+  process.on('SIGHUP', shutdown);
+  if (process.platform === 'win32') process.on('SIGBREAK', shutdown);
 })();

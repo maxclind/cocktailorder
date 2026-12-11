@@ -229,3 +229,25 @@ test('SQLite: Lesehilfen v_rezepte und v_bestellpositionen', async () => {
   repo.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('SQLite: Daten landen in db.sqlite, nicht nur im Schreibpuffer', async () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-repo-'));
+  const repo = createRepository({ storage: 'sqlite', dataDir: dir });
+  await repo.insertEvent({ ...D.emptyEvent('Puffer'), id: 'e' });
+  await repo.insertOrder({ id: 'o1', eventId: 'e', status: 'new', lines: [] });
+  assert.equal(repo.checkpoint(), true);
+  const wal = path.join(dir, 'db.sqlite-wal');
+  assert.equal(fs.existsSync(wal) ? fs.statSync(wal).size : 0, 0, 'Schreibpuffer ist nach dem Übertragen leer');
+  // Nur db.sqlite kopieren (ohne -wal): die Kopie enthält trotzdem alles
+  const copy = path.join(dir, 'kopie.sqlite');
+  fs.copyFileSync(path.join(dir, 'db.sqlite'), copy);
+  const db = new DatabaseSync(copy);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM orders').get().n, 1);
+  db.close();
+  // Beim Schließen wird ebenfalls übertragen
+  await repo.insertOrder({ id: 'o2', eventId: 'e', status: 'new', lines: [] });
+  repo.close();
+  assert.equal(fs.existsSync(wal) ? fs.statSync(wal).size : 0, 0);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
