@@ -22,6 +22,9 @@
 //   MACHINE_TOKEN                 Schlüssel für das Maschinen-Addon bzw. den Webhook (Authorization: Bearer …)
 //   MACHINE_SIM_MS                Dauer eines Cocktails in der nachgebauten Maschine in ms, Standard 8000
 //   COCKTAILBERRY_PASSWORD        Passwort der CocktailBerry-API (Weg „api“), COCKTAILBERRY_AUTH_HEADER Header-Name
+//   SUMUP_API_KEY, SUMUP_MERCHANT_CODE  SumUp-Konto für Kartenterminals (alle Verkäufer)
+//   SUMUP_ACCOUNTS / SUMUP_ACCOUNTS_FILE eigene Konten je Verkäufer als JSON, siehe server/sumup.js
+//   SUMUP_API_URL, SUMUP_APP_ID, SUMUP_AFFILIATE_KEY  optional
 //   RATE_LIMIT_FACTOR             Faktor auf alle Ratenbegrenzungen (z. B. 0.5 = strenger), Standard 1
 
 const path = require('node:path');
@@ -96,6 +99,15 @@ function loadConfig({ argv = process.argv, env = process.env, overrides = {} } =
       simMs: Math.round(num('machine-sim-ms', 'MACHINE_SIM_MS', 8000, 10, 600000)),
       password: String(pick('cocktailberry-password', 'COCKTAILBERRY_PASSWORD', '') || ''),
       authHeader: String(pick('cocktailberry-auth-header', 'COCKTAILBERRY_AUTH_HEADER', 'x-master-key')),
+    },
+    sumup: {
+      apiUrl: String(pick('sumup-api-url', 'SUMUP_API_URL', 'https://api.sumup.com')),
+      apiKey: String(pick('sumup-api-key', 'SUMUP_API_KEY', '') || ''),
+      merchantCode: String(pick('sumup-merchant-code', 'SUMUP_MERCHANT_CODE', '') || ''),
+      accountsJson: String(pick('sumup-accounts', 'SUMUP_ACCOUNTS', '') || ''),
+      accountsFile: String(pick('sumup-accounts-file', 'SUMUP_ACCOUNTS_FILE', '') || ''),
+      appId: String(pick('sumup-app-id', 'SUMUP_APP_ID', '') || ''),
+      affiliateKey: String(pick('sumup-affiliate-key', 'SUMUP_AFFILIATE_KEY', '') || ''),
     },
     adminPassword: pick('admin-password', 'ADMIN_PASSWORD', undefined),
     barPassword: pick('bar-password', 'BAR_PASSWORD', undefined),

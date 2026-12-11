@@ -76,7 +76,7 @@ const GROUP_ACCESS = ['personal', 'link'];
 const ITEM_KINDS = ['drink', 'snack'];
 const PAYMENT_MODES = ['none', 'manual', 'sumup_cloud'];
 const PAYMENT_TIMINGS = ['at_pickup', 'before_preparation'];
-const PAYMENT_STATUSES = ['free', 'open', 'paid', 'failed', 'waived', 'refunded'];
+const PAYMENT_STATUSES = ['free', 'open', 'pending', 'paid', 'failed', 'waived', 'refunded'];
 const PAYMENT_SETTLED = ['free', 'paid', 'waived'];
 const DEFAULT_PAYMENT = { mode: 'none', timing: 'at_pickup', readers: [] };
 const DEFAULT_STATIONS = [{ id: 'bar', name: 'Bar' }];
@@ -926,6 +926,12 @@ function validateEvent(event) {
       if (pay.mode === 'none') issues.push(issue(`settings.payment.mode`, `Artikel ${label} hat einen Preis, aber die Bezahlung ist aus. Bitte Bezahlart wählen oder den Preis entfernen.`));
     }
     if ((d.allergenCodes || []).some((c) => !ALLERGEN_IDS.includes(c))) issues.push(issue(`drinks.${d.id}.allergenCodes`, `Artikel ${label}: Unbekanntes Allergen.`));
+  }
+  if (pay.mode === 'sumup_cloud') {
+    const paidSellers = new Set(published.filter((d) => isPaidItem(d, event) && d.sellerOrgId).map((d) => d.sellerOrgId));
+    if (paidSellers.size && !pay.readers.length) issues.push(issue('settings.payment.readers', 'Kartenzahlung per SumUp: Es ist noch kein Terminal gekoppelt. Bis dahin kassiert die Bar von Hand.', 'warning'));
+    for (const id of paidSellers) if (pay.readers.length && !pay.readers.some((r) => !r.sellerOrgId || r.sellerOrgId === id)) issues.push(issue('settings.payment.readers', `Kartenzahlung: Für ${(orgs.find((o) => o.id === id) || {}).name || 'einen Verkäufer'} ist kein Terminal gekoppelt.`, 'warning'));
+    if (paidSellers.size > 1 && Number(s.maxItemsPerOrder || 1) > 1) issues.push(issue('settings.payment.readers', 'Mehrere Verkäufer und Warenkorb: Bestellungen mit Artikeln verschiedener Verkäufer kassiert die Bar von Hand, weil ein Terminal nur für ein Konto kassiert.', 'warning'));
   }
   if (s.privacy && s.privacy.retentionDays != null && !(Number.isInteger(Number(s.privacy.retentionDays)) && Number(s.privacy.retentionDays) >= 1 && Number(s.privacy.retentionDays) <= 365)) issues.push(issue('settings.privacy.retentionDays', 'Aufbewahrungsfrist: 1 bis 365 Tage.'));
   if (!(Number(s.maxItemsPerOrder || 1) >= 1 && Number(s.maxItemsPerOrder || 1) <= 10)) issues.push(issue('settings.maxItemsPerOrder', 'Artikel pro Bestellung: 1 bis 10.'));

@@ -1,0 +1,133 @@
+'use strict';
+// SumUp-Kartenterminals (Solo) über die Cloud API. Ohne npm-Abhängigkeiten, nur fetch.
+//
+// Ablauf: Die Bar startet eine Zahlung auf einem gekoppelten Terminal (checkout), der Gast hält die
+// Karte hin, der Server fragt das Ergebnis über die Transaktionsliste ab (client_transaction_id).
+// So braucht der Stand-Server keine aus dem Internet erreichbare Adresse (return_url).
+//
+// Zugangsdaten nur aus der Umgebung (server/config.js), nie in der Datenbank:
+//   SUMUP_API_KEY + SUMUP_MERCHANT_CODE      ein Konto für alle Verkäufer
+//   SUMUP_ACCOUNTS (JSON) bzw. SUMUP_ACCOUNTS_FILE
+//     {"verdigado": {"apiKey": "sup_sk_…", "merchantCode": "M…"}, "netzbegrünung": {…}}
+//     Schlüssel = ID, Kurzname oder Name der Organisation (Groß-/Kleinschreibung egal)
+//   SUMUP_API_URL                             Standard https://api.sumup.com (für Tests umstellbar)
+//   SUMUP_APP_ID, SUMUP_AFFILIATE_KEY         optional, Zuordnung der Zahlungen zu dieser App
+
+class SumUpError extends Error {
+  constructor(message, { code = '', status = 0 } = {}) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+}
+
+const MESSAGES = {
+  READER_OFFLINE: 'Das Terminal ist offline. Bitte einschalten und mit dem Internet verbinden, oder von Hand kassieren.',
+  READER_BUSY: 'Das Terminal ist gerade mit einer anderen Zahlung beschäftigt.',
+  READER_ACTION_TIMEOUT: 'Das Terminal hat nicht rechtzeitig geantwortet.',
+  READER_ACTION_FAILED: 'Das Terminal konnte die Zahlung nicht starten.',
+  UNAUTHORIZED: 'SumUp lehnt den Zugangsschlüssel ab. Bitte SUMUP_API_KEY prüfen.',
+  NOT_FOUND: 'Terminal bei SumUp nicht gefunden. Bitte neu koppeln.',
+  NETWORK: 'SumUp ist nicht erreichbar. Hat der Server Internet?',
+  INVALID_PAIRING_CODE: 'Der Kopplungscode passt nicht oder ist abgelaufen (gilt 5 Minuten).',
+};
+
+const norm = (s) => String(s || '').trim().toLowerCase();
+
+function createSumUp({ apiUrl = 'https://api.sumup.com', apiKey = '', merchantCode = '', accounts = {}, appId = '', affiliateKey = '', fetchImpl = globalThis.fetch, timeoutMs = 15000 } = {}) {
+  const table = new Map(Object.entries(accounts || {}).map(([k, v]) => [norm(k), { apiKey: String(v.apiKey || v.api_key || ''), merchantCode: String(v.merchantCode || v.merchant_code || '') }]));
+  const fallback = apiKey && merchantCode ? { apiKey, merchantCode } : null;
+
+  // Konto eines Verkäufers (Organisation); sonst das allgemeine Konto
+  function accountFor(org) {
+    if (org) for (const key of [org.id, org.shortName, org.name]) {
+      const a = key && table.get(norm(key));
+      if (a && a.apiKey && a.merchantCode) return a;
+    }
+    return fallback;
+  }
+  const configured = () => !!fallback || [...table.values()].some((a) => a.apiKey && a.merchantCode);
+
+  async function call(acc, method, p, body) {
+    if (!acc) throw new SumUpError('Für diesen Verkäufer ist kein SumUp-Konto eingerichtet (SUMUP_API_KEY / SUMUP_ACCOUNTS).', { code: 'NO_ACCOUNT' });
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), timeoutMs);
+    let res;
+    try {
+      res = await fetchImpl(apiUrl.replace(/\/$/, '') + p, {
+        method,
+        headers: { Authorization: `Bearer ${acc.apiKey}`, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: ctrl.signal,
+      });
+    } catch {
+      throw new SumUpError(MESSAGES.NETWORK, { code: 'NETWORK' });
+    } finally {
+      clearTimeout(t);
+    }
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+    if (res.ok) return data;
+    const errs = data && data.errors;
+    const code = (errs && (errs.type || errs.code || errs.detail)) || (data && (data.error_code || data.code || data.type)) || (res.status === 401 ? 'UNAUTHORIZED' : res.status === 404 ? 'NOT_FOUND' : `HTTP_${res.status}`);
+    const known = Object.keys(MESSAGES).find((k) => String(code).toUpperCase().includes(k));
+    const detail = (errs && (errs.detail || errs.message)) || (data && (data.message || data.detail)) || '';
+    throw new SumUpError(known ? MESSAGES[known] : `SumUp meldet einen Fehler (${res.status}${detail ? `: ${detail}` : ''}).`, { code: known || String(code), status: res.status });
+  }
+
+  const m = (acc) => `/v0.1/merchants/${encodeURIComponent(acc.merchantCode)}`;
+
+  return {
+    configured,
+    accountFor,
+    async listReaders(acc) {
+      const d = await call(acc, 'GET', `${m(acc)}/readers`);
+      return ((d && d.items) || []).map((r) => ({ id: r.id, name: r.name || '', status: r.status || '' }));
+    },
+    async pairReader(acc, pairingCode, name) {
+      const r = await call(acc, 'POST', `${m(acc)}/readers`, { pairing_code: String(pairingCode || '').trim().toUpperCase(), name: String(name || 'Terminal').slice(0, 40) });
+      return { id: r.id, name: r.name || name, status: r.status || '' };
+    },
+    async readerStatus(acc, readerId) {
+      const d = await call(acc, 'GET', `${m(acc)}/readers/${encodeURIComponent(readerId)}/status`);
+      const s = (d && d.data) || {};
+      return { online: String(s.status || '').toUpperCase() === 'ONLINE', state: s.state || '', battery: s.battery_level ?? null };
+    },
+    // Betrag in Cent; liefert die client_transaction_id zum Nachschauen
+    async checkout(acc, readerId, { amountCents, currency = 'EUR', description = '' }) {
+      const body = { total_amount: { currency, minor_unit: 2, value: Math.round(amountCents) }, description: String(description).slice(0, 100) };
+      if (appId && affiliateKey) body.affiliate = { app_id: appId, key: affiliateKey };
+      const d = await call(acc, 'POST', `${m(acc)}/readers/${encodeURIComponent(readerId)}/checkout`, body);
+      const id = d && d.data && d.data.client_transaction_id;
+      if (!id) throw new SumUpError('SumUp hat die Zahlung ohne Kennung angenommen. Bitte am Terminal prüfen.', { code: 'NO_ID' });
+      return id;
+    },
+    async terminate(acc, readerId) {
+      await call(acc, 'POST', `${m(acc)}/readers/${encodeURIComponent(readerId)}/terminate`);
+    },
+    // Ergebnis: { status: SUCCESSFUL|FAILED|CANCELLED|PENDING, transactionCode } oder null (noch keine Transaktion)
+    async transaction(acc, clientTransactionId) {
+      try {
+        const t = await call(acc, 'GET', `/v2.1/merchants/${encodeURIComponent(acc.merchantCode)}/transactions?client_transaction_id=${encodeURIComponent(clientTransactionId)}`);
+        if (!t) return null;
+        return { status: String(t.status || '').toUpperCase(), transactionCode: t.transaction_code || '' };
+      } catch (err) {
+        if (err.status === 404) return null;
+        throw err;
+      }
+    },
+  };
+}
+
+// Zugangsdaten aus der Umgebung lesen (Datei oder JSON); Fehler deutlich melden, nicht abstürzen
+function sumupAccountsFrom({ json = '', file = '' } = {}) {
+  let raw = json;
+  if (!raw && file) raw = require('node:fs').readFileSync(file, 'utf8');
+  if (!raw) return {};
+  const parsed = JSON.parse(raw);
+  if (!parsed || typeof parsed !== 'object') throw new Error('SUMUP_ACCOUNTS muss ein JSON-Objekt sein.');
+  return parsed;
+}
+
+module.exports = { createSumUp, SumUpError, sumupAccountsFrom };

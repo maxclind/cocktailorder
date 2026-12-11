@@ -1,0 +1,54 @@
+# Kartenzahlung mit SumUp-Terminals (Solo)
+
+Stand 1.14.0. Die Bar startet die Zahlung aus der App: Der Betrag erscheint auf dem SumUp Solo, der Gast hält die Karte hin, die Bestellung steht danach von selbst auf „bezahlt“. Grundlage ist die SumUp Cloud API ([Dokumentation](https://developer.sumup.com/terminal-payments/cloud-api)).
+
+Voraussetzungen: „Auch kostenpflichtige Artikel“ in den Grunddaten, Artikel mit Preis und Verkäufer, unter „Drinks & Kategorien“ die Bezahlung „SumUp-Kartenterminal (Solo)“. **Server und Terminal brauchen Internet.** Ohne Internet kassiert die Bar wie bisher von Hand („Bar bezahlt“).
+
+## 1. Zugang einrichten (einmalig)
+
+Im SumUp-Händlerkonto unter Entwickler bzw. „API-Schlüssel“ einen geheimen Schlüssel (`sup_sk_…`) anlegen und den Händlercode (Merchant Code, beginnt mit `M`) notieren. Die Schlüssel stehen **nie** in der Datenbank, sie werden beim Start gesetzt.
+
+Ein Konto für alle Verkäufer:
+
+```
+set SUMUP_API_KEY=sup_sk_...
+set SUMUP_MERCHANT_CODE=MXXXXXXX
+node server\index.js
+```
+
+Eigenes Konto je Verkäufer (Schlüssel = ID, Kurzname oder Name der Organisation):
+
+```
+SUMUP_ACCOUNTS={"verdigado": {"apiKey": "sup_sk_...", "merchantCode": "M..."}, "netzbegrünung": {"apiKey": "sup_sk_...", "merchantCode": "M..."}}
+```
+
+oder dasselbe JSON in einer Datei außerhalb von `data/` und `SUMUP_ACCOUNTS_FILE=C:\pfad\sumup.json`. Ein Verkäufer ohne eigenes Konto nutzt `SUMUP_API_KEY`/`SUMUP_MERCHANT_CODE`, falls gesetzt.
+
+Zum Testen ohne echtes Geld: SumUp-Sandbox-Konto mit dem virtuellen Solo (virtual-solo.sumup.com).
+
+Optional: `SUMUP_APP_ID` und `SUMUP_AFFILIATE_KEY` (Zuordnung der Zahlungen zu dieser App), `SUMUP_API_URL` (Standard `https://api.sumup.com`).
+
+## 2. Terminal koppeln
+
+Administration → „Drinks & Kategorien“ → „Kartenterminals (SumUp Solo)“:
+
+- Am Solo: Menü → Verbindungen → API → Verbinden. Der Code gilt 5 Minuten.
+- Code, Name und „Kassiert für“ eintragen, „Koppeln“.
+- Schon bei SumUp gekoppelte Terminals holt „Bei SumUp gekoppelte Terminals übernehmen“.
+- „Zustand prüfen“ zeigt online/offline und Akku.
+
+Mit mehreren Stationen lässt sich jedes Terminal einer Station zuordnen.
+
+## 3. An der Bar
+
+- Offene Zahlung: **💳 Karte am Terminal** (bei mehreren passenden Terminals ein Knopf je Terminal). Die Karte zeigt „Terminal wartet auf die Karte …“ mit **Abbrechen**.
+- Ergebnis: Der Server fragt alle 3 Sekunden bei SumUp nach (`client_transaction_id`). Erfolgreich → „bezahlt“; abgelehnt, am Terminal abgebrochen oder nach 2,5 Minuten ohne Karte → „fehlgeschlagen“ mit Grund, dann erneut starten oder von Hand kassieren.
+- Bricht die Bar ab und der Gast zahlt trotzdem noch, zählt die Zahlung (es wird 10 Minuten nachgeschaut).
+- Terminal offline oder kein Internet: klare Meldung, die Bestellung bleibt offen. **Bar bezahlt** und **Erlassen** gehen immer.
+- Bestellungen mit Artikeln verschiedener Verkäufer kann ein Terminal nicht kassieren (ein Terminal gehört zu einem Konto). Die Bar kassiert sie von Hand; die Prüfung weist darauf hin.
+
+Der Stand-Server braucht keine aus dem Internet erreichbare Adresse: Er fragt das Ergebnis selbst ab, statt auf einen Rückruf (`return_url`) zu warten.
+
+## Noch nicht enthalten
+
+Erstattungen (in der SumUp-App möglich, in der App dann „Zurück auf offen“), Trinkgeld, Belege per E-Mail.
