@@ -23,10 +23,10 @@
   // Grundentscheidungen der Veranstaltung (Grunddaten, ganz oben). Spende nutzt settings.donation.enabled.
   const feat = (d = state.draft) => {
     const f0 = (d && d.settings && d.settings.features) || {};
-    return { paid: !!f0.paid, groups: !!f0.groups, stations: !!f0.stations, cocktailberry: !!f0.cocktailberry, donation: !!(d && d.settings && d.settings.donation && d.settings.donation.enabled) };
+    return { paid: !!f0.paid, groups: !!f0.groups, stations: !!f0.stations, cocktailberry: !!f0.cocktailberry, machine: !!f0.machine, donation: !!(d && d.settings && d.settings.donation && d.settings.donation.enabled) };
   };
   // Bereiche, die nur bei eingeschalteter Grundentscheidung in der Navigation stehen
-  const SECTION_FEATURE = { groups: 'groups', donation: 'donation' };
+  const SECTION_FEATURE = { groups: 'groups', donation: 'donation', machine: 'machine' };
 
   const SECTIONS = [
     { id: 'overview', label: 'Übersicht & Öffnen' },
@@ -34,6 +34,7 @@
     { id: 'orgs', label: '1. Organisationen' },
     { id: 'sponsor', label: '2. Sponsorregel' },
     { id: 'drinks', label: 'Drinks & Kategorien' },
+    { id: 'machine', label: 'Maschine & Zutaten' },
     { id: 'offers', label: 'Anschlussangebote' },
     { id: 'donation', label: 'Freiwillige Spende' },
     { id: 'access', label: 'Gästezugang & QR-Codes' },
@@ -120,6 +121,8 @@
     const { event } = await api(`/api/admin/events/${id}`);
     state.saved = event;
     state.draft = clone(event);
+    state.stock = null;
+    state.stockBlocked = null;
     state.dirty = false;
     state.sponsorPreview = null;
     state.orgRemoval = null;
@@ -215,7 +218,7 @@
     [/^organizations/, 'orgs'], [/^sponsorRule/, 'sponsor'], [/^(drinks|categories|media|settings\.(stations|payment|maxItemsPerOrder|currency))/, 'drinks'], [/^offers/, 'offers'],
     [/^settings\.donation/, 'donation'], [/^settings\.(priorityGroups|exclusiveWindows)/, 'groups'],
     [/^settings\.(guestAccess|mobileOrdering|mobileMaxActiveOrders|trackOnPhone)/, 'access'],
-    [/^settings\.monitor/, 'monitor'], [/^settings\.texts/, 'texts'], [/^settings\.privacy/, 'privacy'],
+    [/^(settings\.machine|ingredientStock)/, 'machine'], [/^settings\.monitor/, 'monitor'], [/^settings\.texts/, 'texts'], [/^settings\.privacy/, 'privacy'],
   ];
   const issueSection = (path) => (ISSUE_SECTIONS.find(([re]) => re.test(path || '')) || [])[1] || null;
   const issueLink = (i) => (issueSection(i.path) ? html` <button type="button" class="issue-go" data-issuego="${i.path}">Zur Stelle →</button>` : '');
@@ -324,7 +327,7 @@
     const w = state.previewOrientation === 'landscape' ? 1024 : 768;
     const h = state.previewOrientation === 'landscape' ? 768 : 1024;
     const scale = 0.55;
-    d.settings.features = { paid: false, groups: false, stations: false, cocktailberry: false, ...(d.settings.features || {}) };
+    d.settings.features = { paid: false, groups: false, stations: false, cocktailberry: false, machine: false, ...(d.settings.features || {}) };
     if (!d.settings.donation) d.settings.donation = { enabled: false, options: [] };
     if (d.settings.features.paid && d.settings.payment && d.settings.payment.mode === 'none') d.settings.payment.mode = 'manual';
     return html`<h2>Grunddaten & Einstieg</h2>
@@ -335,6 +338,7 @@
           <label class="check"><input type="checkbox" data-bind="settings.features.groups" data-rerender ${d.settings.features.groups ? 'checked' : ''}> <span><strong>★ Bevorzugte Gruppen</strong> <small class="muted">Mitglieder mit persönlichem Code, Ehrengäste mit Gruppenlink, Zeitfenster.</small></span></label>
           <label class="check"><input type="checkbox" data-bind="settings.donation.enabled" data-rerender ${d.settings.donation.enabled ? 'checked' : ''}> <span><strong>Freiwillige Spende</strong> <small class="muted">Spendenmöglichkeiten nach der Bestellung.</small></span></label>
           <label class="check"><input type="checkbox" data-bind="settings.features.cocktailberry" data-rerender ${d.settings.features.cocktailberry ? 'checked' : ''}> <span><strong>Rezepte mit CocktailBerry austauschen</strong> <small class="muted">Zutaten mit Mengen in ml, Import und Export für Cocktailmaschinen mit CocktailBerry.</small></span></label>
+          <label class="check"><input type="checkbox" data-bind="settings.features.machine" data-rerender ${d.settings.features.machine ? 'checked' : ''}> <span><strong>Cocktailmaschine und Zutatenbestand</strong> <small class="muted">Warteschlange für eine CocktailBerry-Maschine (oder eine nachgebaute zum Testen), Größe und Stärke für Gäste, Bestand pro Zutat mit Hinweis „Flasche wechseln“.</small></span></label>
           <label class="check"><input type="checkbox" data-bind="settings.features.stations" data-rerender ${d.settings.features.stations ? 'checked' : ''}> <span><strong>Mehrere Ausgabestationen</strong> <small class="muted">z. B. Bar und Snacktheke, mit Stationsfilter an der Bar.</small></span></label>
         </div>
       </section>
@@ -529,6 +533,7 @@
             ${fe.paid ? f('Mehrwertsteuer', select(`drinks.#${dr.id}.vatRate`, [{ value: '19', label: '19 %' }, { value: '7', label: '7 %' }, { value: '0', label: '0 %' }], { empty: '– nicht angegeben –' })) : ''}
             ${fe.paid ? f('Verkäufer (bei Preis Pflicht)', select(`drinks.#${dr.id}.sellerOrgId`, orgOptions(), { empty: '– keiner –' })) : ''}
             ${fe.stations ? f('Station', select(`drinks.#${dr.id}.stationId`, stationOpts, { empty: false }), 'Wo der Artikel zubereitet bzw. ausgegeben wird.') : ''}
+            ${fe.machine && (dr.kind || 'drink') === 'drink' ? html`<div class="f"><label class="check"><input type="checkbox" data-bind="drinks.#${dr.id}.viaMachine" ${dr.viaMachine !== false ? 'checked' : ''}> Mixt die Maschine</label><small>Nur mit Zutaten und Mengen. Aus: die Bar mixt von Hand.</small></div>` : ''}
             ${f('Höchstens pro Bestellung', num(`drinks.#${dr.id}.maxPerOrder`, 'min="1" placeholder="ohne Grenze"'))}
             ${f('Startbestand für neue Veranstaltungen', num(`drinks.#${dr.id}.initialStock`, 'min="0" placeholder="unbegrenzt"'), 'Wird beim Duplizieren als Bestand gesetzt.')}
             <div class="f wide"><span>Allergene (LMIV, zusätzlich zum Freitext)</span><div class="row" style="flex-wrap:wrap;gap:.2rem .9rem">${ALLERGENS.map((a) => html`<label class="check"><input type="checkbox" data-allergen="${dr.id}" value="${a.id}" ${(dr.allergenCodes || []).includes(a.id) ? 'checked' : ''}> ${a.name}</label>`)}</div></div>
@@ -958,6 +963,74 @@ Bis bald am Stand!`;
     if (fr && fr.contentWindow) fr.contentWindow.postMessage({ type: 'cb-monitor-preview', monitor: { ...state.draft.settings.monitor } }, location.origin);
   }
 
+  // Cocktailmaschine und Zutatenbestand (Grundentscheidung „Cocktailmaschine“)
+  function viewMachine() {
+    const d = state.draft;
+    const m = d.settings.machine = { mode: 'off', url: '', autoReady: true, requireGlass: true, swapWarnDrinks: 3, lowWarnDrinks: 10, allowVirgin: true, leaderboard: false, leaderboardHours: 24, paymentAt: 'app', ...(d.settings.machine || {}) };
+    m.sizes = m.sizes && m.sizes.length ? m.sizes : [{ id: 'normal', label: 'Normal', volumeMl: 0 }];
+    m.strengths = m.strengths && m.strengths.length ? m.strengths : [{ id: 'normal', label: 'Normal', factor: 1 }];
+    const stock = state.stock || (state.saved && state.saved.ingredientStock) || [];
+    const blocked = state.stockBlocked || (state.saved && state.saved.stockBlocked) || [];
+    const recipeNames = new Set(d.drinks.flatMap((dr) => ((dr.recipe && dr.recipe.items) || []).map((x) => String(x.name || '').trim().toLowerCase())).filter(Boolean));
+    const missing = [...recipeNames].filter((n) => !stock.some((s) => s.name.toLowerCase() === n));
+    const modeHelp = {
+      off: 'Die Bar mixt von Hand. Größen, Stärken, Bestand und Rangliste funktionieren trotzdem.',
+      simulator: 'Eine nachgebaute Maschine im Server mixt jeden Auftrag in wenigen Sekunden. Zum Ausprobieren der Abläufe ohne echte Maschine; an der Bar lassen sich Glas und Ausfall simulieren.',
+      addon: 'Ein kleines Addon auf der CocktailBerry-Maschine holt Aufträge hier ab und meldet den Fortschritt. Die Maschine braucht dafür den Schlüssel MACHINE_TOKEN (siehe docs/MASCHINE.md).',
+      api: 'Die App spricht die CocktailBerry-API direkt an. Noch nicht mit einer echten Maschine geprüft, siehe docs/MASCHINE.md.',
+    };
+    const choiceRow = (kind, x) => html`<span class="org-chip"><input type="text" data-bind="settings.machine.${kind}.#${x.id}.label" value="${x.label}" style="border:0;width:7rem;font-weight:600" aria-label="Bezeichnung">
+      ${kind === 'sizes' ? html`<input type="number" data-bind="settings.machine.sizes.#${x.id}.volumeMl" data-type="number" value="${x.volumeMl || 0}" min="0" max="1000" style="width:5rem" aria-label="Menge in ml"> ml` : html`× <input type="number" data-bind="settings.machine.strengths.#${x.id}.factor" data-type="number" value="${x.factor}" min="0" max="3" step="0.25" style="width:4.5rem" aria-label="Alkoholfaktor">`}
+      ${m[kind].length > 1 ? html`<button class="btn btn-sm btn-ghost" data-choiceremove="${kind}:${x.id}" aria-label="Entfernen">✕</button>` : ''}</span>`;
+    const stockRow = (s) => html`<tr>
+      <td><strong>${s.name}</strong></td>
+      <td><select data-stock="${s.name}" data-field="unit"><option value="ml" ${s.unit === 'ml' ? 'selected' : ''}>Flaschen (ml)</option><option value="portion" ${s.unit === 'portion' ? 'selected' : ''}>Portionen</option></select></td>
+      <td>${s.unit === 'ml' ? html`<input type="number" data-stock="${s.name}" data-field="bottleMl" value="${s.bottleMl}" min="0" style="width:5.5rem"> ml` : '–'}</td>
+      <td><input type="number" data-stock="${s.name}" data-field="fullBottles" value="${s.fullBottles}" min="0" style="width:4.5rem"></td>
+      <td><input type="number" data-stock="${s.name}" data-field="openMl" value="${s.openMl}" min="0" style="width:5.5rem"> ${s.unit === 'ml' ? 'ml' : ''}</td>
+      <td>${s.unit === 'ml' ? html`<label class="check"><input type="checkbox" data-stock="${s.name}" data-field="inMachine" ${s.inMachine ? 'checked' : ''}> ja</label>${s.inMachine ? html` <input type="number" data-stock="${s.name}" data-field="machineMl" value="${s.machineMl}" min="0" style="width:5.5rem"> ml` : ''}` : '–'}</td>
+      <td><button class="btn btn-sm btn-ghost" data-stockremove="${s.name}" aria-label="Zutat entfernen">✕</button></td></tr>`;
+    return html`<h2>Maschine & Zutaten</h2>
+      <section class="card stack"><h3 style="margin:0">Cocktailmaschine</h3>
+        <div class="form-grid">
+          ${f('Anbindung', select('settings.machine.mode', [
+            { value: 'off', label: 'Keine Maschine (von Hand)' },
+            { value: 'simulator', label: 'Nachgebaute Maschine (zum Testen)' },
+            { value: 'addon', label: 'CocktailBerry-Addon holt Aufträge ab' },
+            { value: 'api', label: 'App spricht CocktailBerry direkt an' },
+          ], { empty: false, rerender: true }), modeHelp[m.mode] || '', true)}
+          ${m.mode === 'api' ? f('Adresse der Maschine', text('settings.machine.url', 'placeholder="http://cocktailberry.local"'), 'Passwort der Maschine als Umgebungsvariable COCKTAILBERRY_PASSWORD, nicht hier.') : ''}
+          ${m.mode === 'addon' ? html`<p class="small ${state.saved && state.saved.machineTokenSet ? 'muted' : ''}" style="margin:0">${state.saved && state.saved.machineTokenSet ? 'Maschinen-Schlüssel ist eingerichtet.' : html`<strong>Maschinen-Schlüssel fehlt:</strong> Server mit MACHINE_TOKEN=… starten.`}</p>` : ''}
+          <div class="f wide">${check('settings.machine.autoReady', 'Bestellung automatisch „abholbereit“, sobald die Maschine fertig meldet')}
+            ${check('settings.machine.requireGlass', 'Nur auslösen, wenn die Maschine ein Glas erkennt (Glaserkennung/Waage an der Maschine)')}</div>
+        </div>
+      </section>
+      <section class="card stack"><h3 style="margin:0">Auswahl für Gäste</h3>
+        <p class="small muted" style="margin:0">Gilt für Drinks mit Zutaten und Mengen. Menge 0 = wie im Rezept. Der Alkoholfaktor wirkt nur auf alkoholische Zutaten, danach wird auf die Menge aufgefüllt. Mit nur einem Eintrag erscheint keine Auswahl.</p>
+        <div class="f wide"><span>Größen</span><div class="row" style="flex-wrap:wrap">${m.sizes.map((x) => choiceRow('sizes', x))}<button class="btn btn-sm" data-act="add-size">+ Größe</button></div></div>
+        <div class="f wide"><span>Stärken</span><div class="row" style="flex-wrap:wrap">${m.strengths.map((x) => choiceRow('strengths', x))}<button class="btn btn-sm" data-act="add-strength">+ Stärke</button></div></div>
+        ${check('settings.machine.allowVirgin', 'Gäste dürfen „ohne Alkohol“ wählen (nur bei Drinks, die auch alkoholfreie Zutaten haben)')}
+      </section>
+      <section class="card stack"><h3 style="margin:0">Zutatenbestand</h3>
+        <p class="small muted" style="margin:0">Verfügbar ist ein Drink, solange der <strong>Gesamtbestand</strong> reicht: volle Flaschen im Lager, angebrochene an der Bar und die Flasche in der Maschine. Jede Bestellung bucht ab, ein Storno gibt zurück. Änderungen hier gelten sofort. Während der Messe trägt die Bar Flaschenwechsel und Nachschub selbst ein.</p>
+        ${stock.length ? html`<div style="overflow-x:auto"><table class="table stock-table"><thead><tr><th>Zutat</th><th>Einheit</th><th>Flasche</th><th>Volle Flaschen</th><th>Angebrochen bzw. Portionen</th><th>In der Maschine</th><th></th></tr></thead><tbody>${stock.map(stockRow)}</tbody></table></div>` : html`<p class="muted" style="margin:0">Noch kein Bestand. Ohne Einträge sind alle Drinks unbegrenzt verfügbar.</p>`}
+        ${blocked.length ? html`<div class="banner banner-warn" style="margin:0"><strong>Gerade nicht bestellbar, weil der Bestand nicht reicht:</strong> ${blocked.map((b) => `${b.name} (${b.missing.join(', ')})`).join('; ')}. Mengen eintragen oder die Zutat entfernen.</div>` : ''}
+        <div class="row">${missing.length ? html`<button class="btn" data-act="stock-add-missing">Zutaten aus Rezepten übernehmen (${missing.length})</button>` : html`<span class="small muted">Alle Zutaten aus den Rezepten sind erfasst.</span>`}</div>
+        <div class="form-grid">
+          ${f('Hinweis „Flasche wechseln“ ab', num('settings.machine.swapWarnDrinks', 'min="0" max="100"'), 'Drinks, für die die Flasche in der Maschine noch reicht.')}
+          ${f('Hinweis „wird knapp“ ab', num('settings.machine.lowWarnDrinks', 'min="0" max="1000"'), 'Drinks, für die der Gesamtbestand noch reicht.')}
+        </div>
+      </section>
+      <section class="card stack"><h3 style="margin:0">Rangliste und Bezahlung</h3>
+        ${check('settings.machine.leaderboard', 'Rangliste der Sponsoren auf dem Abholmonitor (wessen Drinks gehen am besten?)')}
+        ${m.leaderboard ? html`<div class="form-grid">${f('Zeitraum in Stunden (0 = ganze Veranstaltung)', num('settings.machine.leaderboardHours', 'min="0" max="336"'))}</div>` : ''}
+        ${f('Wer kassiert?', select('settings.machine.paymentAt', [
+          { value: 'app', label: 'Nur die Bestell-App (Bezahlung an der Maschine ausschalten)' },
+          { value: 'machine', label: 'Nur die Maschine (Bezahlung in der App bleibt aus)' },
+        ], { empty: false }), 'CocktailBerry kann selbst kassieren (NFC-Guthaben, SumUp). Damit niemand doppelt zahlt, darf nur eine Stelle kassieren. Die Prüfung vor dem Öffnen meldet einen Widerspruch.', true)}
+      </section>`;
+  }
+
   function viewPrivacy() {
     const d = state.draft;
     const saved = state.saved || d;
@@ -1087,7 +1160,7 @@ Bis bald am Stand!`;
     else {
       out = {
         overview: viewOverview, basics: viewBasics, orgs: viewOrgs, sponsor: viewSponsor, drinks: viewDrinks,
-        offers: viewOffers, donation: viewDonation, access: viewAccess, groups: viewGroups, monitor: viewMonitor, texts: viewTexts, privacy: viewPrivacy, stats: viewStats, system: viewSystem,
+        machine: viewMachine, offers: viewOffers, donation: viewDonation, access: viewAccess, groups: viewGroups, monitor: viewMonitor, texts: viewTexts, privacy: viewPrivacy, stats: viewStats, system: viewSystem,
       }[state.section]();
     }
     main.innerHTML = String(out);
@@ -1138,8 +1211,31 @@ Bis bald am Stand!`;
     }
     if (state.section === 'texts') { const p = main.querySelector('section.card.stack:last-child'); if (p) p.innerHTML = `<h3 style="margin:0">So sieht es aus</h3>${textPreview()}`; }
   });
+  // Zutatenbestand wird sofort gespeichert (nicht über „Speichern“), weil die Bar ihn parallel ändert.
+  async function stockCall(body) {
+    try {
+      const r = await api('/api/bar/stock', { method: 'POST', body: { eventId: state.draft.id, ...body } });
+      state.stock = r.machine.stock;
+      state.stockBlocked = r.machine.unavailable;
+      render();
+      return true;
+    } catch (err) { CB.toast(err.message, 'error', 6000); return false; }
+  }
+  function stockReplace(mutate) {
+    const list = clone(state.stock || state.saved.ingredientStock || []);
+    mutate(list);
+    return stockCall({ replace: list });
+  }
+
   main.addEventListener('change', async (e) => {
     const el = e.target;
+    if (el.dataset.stock) {
+      const name = el.dataset.stock; const field = el.dataset.field;
+      const value = el.type === 'checkbox' ? el.checked : field === 'unit' ? el.value : Math.max(0, Number(el.value) || 0);
+      await stockReplace((list) => { const s = list.find((x) => x.name === name); if (s) s[field] = value; });
+      if (state.stock) CB.toast('Bestand gespeichert.', 'ok', 1500);
+      return;
+    }
     if (el.id === 'memberOrg') {
       state.memberOrg = el.value.trim();
       localStorage.setItem('cb.admin.memberOrg', state.memberOrg);
@@ -1322,6 +1418,8 @@ Bis bald am Stand!`;
       }
       if (ds.act === 'member-qr-close') { state.memberQr = null; render(); return; }
       if (ds.act === 'member-print') { window.print(); return; }
+      if (ds.choiceremove) { const [kind, id] = ds.choiceremove.split(':'); const m = state.draft.settings.machine; m[kind] = m[kind].filter((x) => x.id !== id); changed({ rerender: true }); return; }
+      if (ds.stockremove) { await stockReplace((list) => { const i = list.findIndex((x) => x.name === ds.stockremove); if (i >= 0) list.splice(i, 1); }); return; }
       if (ds.copy) { try { await navigator.clipboard.writeText(ds.copy); CB.toast('Link kopiert.', 'ok'); } catch { CB.toast('Kopieren nicht möglich. Bitte den Link markieren und kopieren.', 'error'); } return; }
       if (ds.memberactive) { await api(`/api/admin/members/${ds.memberactive}`, { method: 'PATCH', body: { active: ds.value === '1' } }); await loadMembers(); render(); CB.toast(ds.value === '1' ? 'Code wieder aktiv.' : 'Code gesperrt. Er funktioniert ab sofort nicht mehr.', 'ok'); return; }
       if (ds.membercode) {
@@ -1411,6 +1509,9 @@ Bis bald am Stand!`;
       if (ds.offerremove) { d.offers = d.offers.filter((o) => o.id !== ds.offerremove); changed({ rerender: true }); return; }
 
       switch (ds.act) {
+        case 'add-size': d.settings.machine.sizes.push({ id: `size_${CB.uuid().replace(/-/g, '').slice(0, 8)}`, label: 'Groß', volumeMl: 300 }); changed({ rerender: true }); break;
+        case 'add-strength': d.settings.machine.strengths.push({ id: `str_${CB.uuid().replace(/-/g, '').slice(0, 8)}`, label: 'Stark', factor: 1.5 }); changed({ rerender: true }); break;
+        case 'stock-add-missing': await stockCall({ addMissing: true }); break;
         case 'add-org': d.organizations.push({ id: `org_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: '', shortName: '', logoUrl: '', description: '', website: '' }); changed({ rerender: true }); break;
         case 'cancel-orgremove': state.orgRemoval = null; render(); break;
         case 'add-cat': d.categories.push({ id: `cat_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: 'Neue Kategorie' }); changed({ rerender: true }); break;

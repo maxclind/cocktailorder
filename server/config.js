@@ -19,6 +19,9 @@
 //   MAX_UPLOAD_MB                 Höchstgröße für hochgeladene Bilder/Videos in MB, Standard 300
 //   MAX_SSE_PER_IP                gleichzeitige Live-Verbindungen je IP-Adresse, Standard 50
 //   MAX_SSE_TOTAL                 gleichzeitige Live-Verbindungen insgesamt, Standard 1000
+//   MACHINE_TOKEN                 Schlüssel für das Maschinen-Addon bzw. den Webhook (Authorization: Bearer …)
+//   MACHINE_SIM_MS                Dauer eines Cocktails in der nachgebauten Maschine in ms, Standard 8000
+//   COCKTAILBERRY_PASSWORD        Passwort der CocktailBerry-API (Weg „api“), COCKTAILBERRY_AUTH_HEADER Header-Name
 //   RATE_LIMIT_FACTOR             Faktor auf alle Ratenbegrenzungen (z. B. 0.5 = strenger), Standard 1
 
 const path = require('node:path');
@@ -88,6 +91,12 @@ function loadConfig({ argv = process.argv, env = process.env, overrides = {} } =
     trustProxy: parseTrustProxy(pick('trust-proxy', 'TRUST_PROXY', '')),
     publicPeers: String(pick('public-peers', 'PUBLIC_PEERS', '') || '').split(',').map((x) => normalizeIp(x.trim())).filter(Boolean),
     cookieSecure,
+    machine: {
+      token: String(pick('machine-token', 'MACHINE_TOKEN', '') || ''),
+      simMs: Math.round(num('machine-sim-ms', 'MACHINE_SIM_MS', 8000, 10, 600000)),
+      password: String(pick('cocktailberry-password', 'COCKTAILBERRY_PASSWORD', '') || ''),
+      authHeader: String(pick('cocktailberry-auth-header', 'COCKTAILBERRY_AUTH_HEADER', 'x-master-key')),
+    },
     adminPassword: pick('admin-password', 'ADMIN_PASSWORD', undefined),
     barPassword: pick('bar-password', 'BAR_PASSWORD', undefined),
   };

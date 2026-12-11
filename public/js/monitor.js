@@ -69,12 +69,23 @@
     first = false;
     $('prep').innerHTML = String(html`${prep.map((o) => num(o, false))}`);
     $('ready').innerHTML = String(ready.length ? html`${ready.map((o) => num(o, freshIds.has(o.number)))}` : html`<p style="font-size:3vh;opacity:.7">Gleich geht's los …</p>`);
+    renderBoard(data.leaderboard);
     renderExclusive();
     const pause = $('pause');
     if (e && (!e.acceptingOrders || e.status === 'closed')) {
       pause.textContent = e.status === 'closed' ? 'Die Bar hat geschlossen. Danke!' : e.pauseMessage;
       pause.classList.remove('hidden');
     } else pause.classList.add('hidden');
+  }
+
+  // Rangliste der Sponsoren: wessen Drinks gehen am besten?
+  function renderBoard(list) {
+    const box = $('board');
+    const rows = Array.isArray(list) ? list.filter((x) => x.count > 0) : [];
+    box.classList.toggle('hidden', !rows.length);
+    if (!rows.length) { box.innerHTML = ''; return; }
+    const max = rows[0].count;
+    box.innerHTML = String(html`<span class="mon-board-title">Rangliste</span>${rows.map((r, i) => html`<span class="mon-board-row ${i === 0 ? 'lead' : ''}"><span class="mon-board-name">${i === 0 ? '🏆 ' : ''}${r.name}</span><span class="mon-board-bar"><span style="width:${Math.max(6, Math.round((r.count / max) * 100))}%"></span></span><strong>${r.count}</strong></span>`)}`);
   }
 
   // Exklusive Zeitfenster: Hinweis eine Stunde vorher, während des Fensters deutlich.

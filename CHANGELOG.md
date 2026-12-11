@@ -2,6 +2,13 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.12.0 – 2026-12-11
+- **Cocktailmaschine vorbereitet** (Schalter „Cocktailmaschine und Zutatenbestand“ in den Grunddaten, neuer Bereich „Maschine & Zutaten“): Warteschlange, die immer nur einen Drink an die Maschine schickt (bevorzugte Gruppen zuerst), Live-Stand an der Bar (wartet, mixt mit Prozent, fertig, Fehler) mit „Nochmal an Maschine“, „Von Hand mixen“ und „Maschine stoppen“, automatisch „abholbereit“, sobald die Maschine fertig meldet. Drei Anschlusswege: nachgebaute Maschine zum Üben, CocktailBerry-Addon, das Aufträge abholt (`/api/machine/…`, Schlüssel `MACHINE_TOKEN`), und direkte Anbindung an die CocktailBerry-Schnittstelle (Gerüst, noch ohne echte Maschine geprüft). Webhook zum Mitzählen von Drinks, die direkt an der Maschine gewählt wurden. Details docs/MASCHINE.md.
+- **Größe, Stärke und „ohne Alkohol“** am iPad und Handy, sichtbar an der Bar und in der Bestätigung.
+- **Zutatenbestand:** Verfügbarkeit nach Gesamtbestand pro Zutat (Lager, angebrochen, Maschine), Abbuchung nach Rezept, Rückgabe beim Storno, Hinweise „Flasche wechseln“, „wird knapp“ und „leer“, Knopf „Flasche gewechselt“ und Nachschub an der Bar.
+- **Rangliste** der Sponsoren auf dem Abholmonitor (abschaltbar).
+- **Bezahlung an genau einer Stelle:** Einstellung, ob die App oder die Maschine kassiert; die Prüfung meldet, wenn beide kassieren würden.
+
 ## 1.11.0 – 2026-12-09
 - **Raspberry Pi mit Autostart:** Anleitung docs/RASPBERRYPI.md und Installationsskript `deploy/raspberrypi/install.sh`. Es installiert bei Bedarf Node.js, richtet einen abgesicherten Dienst ein, der beim Einschalten startet und sich nach einem Absturz neu startet, fragt beim ersten Mal die Passwörter ab und sichert die Datenbank vor jedem Update. Optional Port 80 und Abholmonitor direkt am Pi.
 - Hinweis in Bar und Administration, wenn die Uhr des Servers mehr als 5 Minuten falsch geht (z. B. Pi ohne Internet und ohne Uhr-Batterie).

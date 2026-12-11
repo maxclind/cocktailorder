@@ -181,7 +181,7 @@ body.monitor {
   --mon-bg: #0f1512; --mon-text: #ffffff; --mon-ready: #1b8a3c; --mon-ready-text: #ffffff; --mon-hl: #f2b705;
   background: var(--mon-bg); color: var(--mon-text); height: 100vh; overflow: hidden;
 }
-.mon { display: grid; grid-template-rows: auto 1fr auto; height: 100vh; }
+.mon { display: grid; grid-template-rows: auto 1fr auto auto; height: 100vh; }
 .mon-head-wrap { display: flex; flex-direction: column; }
 .mon-header-img { display: block; width: 100%; height: var(--mon-header-h, 14vh); object-fit: contain; padding: 1vh 2vw 0; }
 .mon-head { display: flex; align-items: center; gap: 1rem; padding: 1.2vh 2vw; font-size: 2.6vh; }
@@ -386,3 +386,17 @@ table.t th { background: #f6f7f4; font-size: .85rem; }
 .ritems th { text-align: left; font-size: .8rem; font-weight: 600; padding: .2rem .3rem; }
 .ritems td { padding: .2rem .3rem; }
 .ritems td:first-child input { width: 100%; }
+
+/* Rangliste auf dem Abholmonitor (Cocktailmaschine) */
+.mon-board { display: flex; align-items: center; gap: 2vw; padding: 1vh 2vw; font-size: 2.6vh; flex-wrap: wrap; }
+.mon-board-title { font-weight: 800; opacity: .8; }
+.mon-board-row { display: flex; align-items: center; gap: .8vw; flex: 1 1 18vw; }
+.mon-board-row.lead { font-weight: 800; }
+.mon-board-bar { flex: 1; height: 1.4vh; background: color-mix(in srgb, var(--mon-text) 12%, transparent); border-radius: 1vh; overflow: hidden; min-width: 5vw; }
+.mon-board-bar span { display: block; height: 100%; background: var(--mon-hl); }
+/* Cocktailmaschine an der Bar und Auswahl am iPad */
+.machine-row { gap: .5rem; flex-wrap: wrap; margin: .3rem 0; }
+.machine-row progress { width: 8rem; }
+.machine-panel .row { flex-wrap: wrap; gap: .5rem; }
+.choice-text { font-weight: 700; }
+.choice-seg { display: flex; flex-wrap: wrap; gap: .5rem; }

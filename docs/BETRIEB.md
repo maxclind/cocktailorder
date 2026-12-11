@@ -62,6 +62,7 @@ Ohne diese Variablen läuft alles wie bisher lokal. Sie werden beim Start gesetz
 | `MAX_SSE_PER_IP` | Gleichzeitige Live-Verbindungen je IP-Adresse (Standard 50). Hinter einem Tunnel ohne `TRUST_PROXY` teilen sich alle Geräte eine Adresse, dann höher setzen oder `TRUST_PROXY` richtig einstellen. |
 | `MAX_SSE_TOTAL` | Gleichzeitige Live-Verbindungen insgesamt (Standard 1000). |
 | `RATE_LIMIT_FACTOR` | Faktor auf alle Ratenbegrenzungen (Bestellungen, Login, Codes), z. B. `0.5` strenger, `2` großzügiger. Standard 1. |
+| `MACHINE_TOKEN`, `MACHINE_SIM_MS`, `COCKTAILBERRY_PASSWORD`, `COCKTAILBERRY_AUTH_HEADER` | Cocktailmaschine, siehe docs/MASCHINE.md. |
 
 Die **Stand-iPads bleiben immer der lokale Bestellweg**, auch wenn Internet oder Tunnel ausfallen.
 

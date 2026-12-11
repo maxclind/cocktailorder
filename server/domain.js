@@ -41,6 +41,7 @@ const DEFAULT_MONITOR = {
 };
 
 const HEX = /^#[0-9a-f]{6}$/i;
+const M = require('./machine');
 
 // Bevorzugte Gruppen (Mitglieder, Ehrengäste, …). Eine Veranstaltung hat beliebig viele
 // Gruppen mit denselben Einstellungen. Zugang entweder
@@ -124,11 +125,11 @@ function purgeOrderPersonalData(order) {
 // Grundentscheidungen pro Veranstaltung (Admin → Grunddaten, ganz oben). Ausgeschaltete Bereiche
 // behalten ihre Daten, wirken aber nicht und sind in der Oberfläche ausgeblendet.
 // donation nutzt den vorhandenen Schalter settings.donation.enabled.
-const FEATURE_KEYS = ['paid', 'groups', 'stations', 'cocktailberry'];
+const FEATURE_KEYS = ['paid', 'groups', 'stations', 'cocktailberry', 'machine'];
 function features(event) {
   const s = (event && event.settings) || {};
   const f = s.features || {};
-  return { paid: !!f.paid, groups: !!f.groups, stations: !!f.stations, cocktailberry: !!f.cocktailberry, donation: !!(s.donation && s.donation.enabled) };
+  return { paid: !!f.paid, groups: !!f.groups, stations: !!f.stations, cocktailberry: !!f.cocktailberry, machine: !!f.machine, donation: !!(s.donation && s.donation.enabled) };
 }
 
 // Ältere Veranstaltungen ohne settings.features: aus dem bisherigen Stand ableiten, damit nichts verschwindet.
@@ -141,6 +142,7 @@ function migrateFeatures(event) {
     groups: Array.isArray(s.priorityGroups) && s.priorityGroups.length > 0,
     stations: Array.isArray(s.stations) && s.stations.length > 1,
     cocktailberry: (event.drinks || []).some((d) => d.recipe && Array.isArray(d.recipe.items) && d.recipe.items.length > 0),
+    machine: false,
   };
   return true;
 }
@@ -632,7 +634,8 @@ function emptyEvent(name) {
       monitorReadyMinutes: 10,
       monitor: { ...DEFAULT_MONITOR },
       priorityGroups: [],
-      features: { paid: false, groups: false, stations: false, cocktailberry: false }, // Grundentscheidungen, siehe features()
+      features: { paid: false, groups: false, stations: false, cocktailberry: false, machine: false }, // Grundentscheidungen, siehe features()
+      machine: { ...M.DEFAULT_MACHINE, sizes: M.DEFAULT_MACHINE.sizes.map((x) => ({ ...x })), strengths: M.DEFAULT_MACHINE.strengths.map((x) => ({ ...x })) }, // Cocktailmaschine, siehe server/machine.js
       stations: DEFAULT_STATIONS.map((x) => ({ ...x })),
       currency: 'EUR',
       maxItemsPerOrder: 1, // Artikel je normaler Bestellung (Gruppen: drinksPerOrder)
@@ -654,6 +657,7 @@ function emptyEvent(name) {
     ],
     drinks: [],
     offers: [],
+    ingredientStock: [], // Bestand pro Zutat (Lager, angebrochen, Maschine), siehe server/machine.js
     counters: { nextOrderSeq: 1 },
   };
 }
@@ -671,6 +675,7 @@ function emptyDrink() {
     imageUrl: '',
     story: '',
     recipe: { amounts: '', steps: '', garnish: '', glass: '', items: [] }, // items: [{ name, amountMl, alcohol, hand }] (CocktailBerry)
+    viaMachine: true, // bei eingeschalteter Maschine von der Maschine gemixt (wenn Zutaten mit Mengen da sind)
     status: 'hidden',
     soldOut: false,
     sponsorOrgIds: [],
@@ -976,6 +981,7 @@ function validateEvent(event) {
   if (s.guestAccess && s.guestAccess.publicUrl && !/^https:\/\//.test(s.guestAccess.publicUrl)) {
     issues.push(issue('settings.guestAccess.publicUrl', 'Der öffentliche Zugang muss eine https-Adresse sein.'));
   }
+  issues.push(...M.validateMachine(event, issue, paymentSettings(event).mode));
   const kr = Number(s.kioskResetSeconds);
   if (!(kr >= 20 && kr <= 600)) issues.push(issue('settings.kioskResetSeconds', 'Der automatische Rücksprung muss zwischen 20 und 600 Sekunden liegen (genug Zeit zum Lesen und Scannen).'));
   return issues;
@@ -999,6 +1005,8 @@ function formatOrderNumber(prefix, seq) {
 function publicEventView(event) {
   const s = event.settings;
   const sponsorsFor = (d) => resolveSponsors(event, d);
+  const unavailable = M.unavailableDrinkIds(event);
+  const mach = M.machineOn(event) ? M.machineSettings(event, { raw: true }) : null;
   return {
     id: event.id,
     name: event.name,
@@ -1014,6 +1022,7 @@ function publicEventView(event) {
       return { personal: personal.length > 0, personalLabel: personal[0] ? personal[0].label : 'Mitglied', orgNames, link: groups.some((g) => g.access === 'link') };
     })(),
     exclusiveWindows: publicExclusiveWindows(event),
+    machine: mach ? { sizes: mach.sizes, strengths: mach.strengths, allowVirgin: mach.allowVirgin } : null,
     privacyText: privacyText(event),
     maxItemsPerOrder: Math.max(1, Number(s.maxItemsPerOrder) || 1),
     currency: s.currency || 'EUR',
@@ -1039,8 +1048,9 @@ function publicEventView(event) {
           alcoholNote: d.alcoholNote,
           imageUrl: d.imageUrl,
           story: d.story,
-          soldOut: !!d.soldOut || d.stock === 0,
+          soldOut: !!d.soldOut || d.stock === 0 || unavailable.has(d.id),
           kind: d.kind || 'drink',
+          choices: mach && M.recipeVolume(d) > 0 ? { virgin: mach.allowVirgin && M.virginPossible(d) } : null,
           priceCents: isPaidItem(d, event) ? d.priceCents : null,
           priceText: isPaidItem(d, event) ? formatPrice(d.priceCents, s.currency || 'EUR') : '',
           allergenCodes: d.allergenCodes || [],
@@ -1077,6 +1087,8 @@ function duplicateEvent(event, newName) {
   copy.duplicatedFrom = event.id;
   copy.counters = { nextOrderSeq: 1 };
   copy.settings.acceptingOrders = true;
+  // Zutaten bleiben mit Flaschengröße und Maschinenplatz, die Mengen werden neu gezählt
+  copy.ingredientStock = M.normalizeStock(copy.ingredientStock).map((x) => ({ ...x, fullBottles: 0, openMl: 0, machineMl: 0 }));
   copy.settings.donation = donationSettings(copy);
   // Gruppenlinks gelten nur für eine Veranstaltung: neue Codes, Zeiten bleiben zum Anpassen.
   migratePriorityGroups(copy);
