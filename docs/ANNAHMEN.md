@@ -84,6 +84,11 @@ Max wollte Rezepte mit [CocktailBerry](https://github.com/AndreWohnsland/Cocktai
 
 Max' Wunsch: am Anfang festlegen, ob es kostenpflichtige Artikel gibt, damit Einstellungen und Oberfläche übersichtlich bleiben. `settings.features { paid, groups, stations }`, dazu die Spende über das vorhandene `settings.donation.enabled`. Ausgeschaltet heißt: ausgeblendet **und** wirkungslos (Preise gelten als kostenlos, Gruppen bevorzugen nicht, alles läuft über die erste Station, Bezahlmodus wirkt wie „none“). Die Daten werden nicht gelöscht. Neue Veranstaltungen starten mit allem aus. Ältere Veranstaltungen ohne `features` bekommen die Werte aus dem bisherigen Stand (Preis oder Bezahlmodus → paid, Gruppen vorhanden → groups, mehr als eine Station → stations). Mitgliederlisten (veranstaltungsübergreifend) und Anschlussangebote bleiben immer sichtbar.
 
+## Warenkorb (Version 1.13.0, Max 2026-12-11)
+- Warenkorb nur, wenn `maxItemsPerOrder` > 1; sonst bleibt der bisherige Ein-Drink-Ablauf.
+- Neue Einstellung `maxDrinksPerOrder` (Standard 1, höchstens `maxItemsPerOrder`): Annahme, dass es bei einem Freigetränk pro Gast bleiben soll und zusätzliche Artikel Snacks sind. Bevorzugte Gruppen: Drinks nach `drinksPerOrder` der Gruppe, Artikel insgesamt höchstens max(`maxItemsPerOrder`, Gruppen-Drinks).
+- Kontingente der Gruppen zählen weiter nur Drinks.
+
 ## Snacks und Bezahlung (vorbereitet, Version 1.4.0)
 
 Max wollte das Datenmodell komplett vorbereitet, die Bezahlung selbst ist **nicht** gebaut. Mit `settings.payment.mode = 'none'` (Standard) ändert sich am Ablauf nichts.

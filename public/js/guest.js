@@ -28,6 +28,7 @@
     countdown: 0,
     member: MODE === 'mobile' ? loadJson(MEMBER_KEY) : null, // { code, firstName, drinksPerOrder, left }
     extraItems: [], // weitere Drinks einer Mitgliederbestellung (für Gäste)
+    cart: [], // Warenkorb bei mehreren Artikeln pro Bestellung: [{ id, choice }]
     memberError: '',
     group: MODE === 'mobile' ? loadJson(GROUP_KEY) : null, // { code, name, label, welcomeText, from, until }
     clockOffset: 0, // Serverzeit - Gerätezeit
@@ -306,7 +307,7 @@
       </nav>
       <div class="menu">${drinks.map((d) => html`
         <button class="drink ${d.soldOut ? 'soldout' : ''}" data-drink="${d.id}" aria-label="${d.name}${d.soldOut ? ', ausverkauft' : ''}">
-          ${d.imageUrl ? html`<img class="drink-img" src="${d.imageUrl}" alt="">` : html`<div class="drink-noimg" aria-hidden="true">${d.alcoholFree ? '🥤' : '🍹'}</div>`}
+          ${d.imageUrl ? html`<img class="drink-img" src="${d.imageUrl}" alt="">` : html`<div class="drink-noimg" aria-hidden="true">${!isDrink(d) ? '🥨' : d.alcoholFree ? '🥤' : '🍹'}</div>`}
           <div class="drink-body">
             <div class="row"><span class="drink-name">${d.name}</span>${d.alcoholFree ? html`<span class="pill badge-af">alkoholfrei</span>` : ''}${d.soldOut ? html`<span class="pill pill-danger">ausverkauft</span>` : ''}</div>
             <div class="drink-desc">${d.shortDescription}</div>
@@ -317,7 +318,8 @@
       </div>
       ${drinks.length === 0 ? html`<p class="empty">In dieser Kategorie gibt es gerade keine Drinks.</p>` : ''}
       ${privacyLink()}
-    </main>${renderModal()}`;
+      ${cartMode() && state.cart.length ? html`<div class="cart-spacer"></div>` : ''}
+    </main>${renderCartBar()}${renderModal()}`;
   }
 
   // Mitglieder dürfen je nach Einstellung weitere Drinks für Gäste dazu bestellen.
@@ -406,8 +408,85 @@
     </div>`;
   }
 
+  // --- Warenkorb (nur wenn mehr als ein Artikel pro Bestellung erlaubt ist)
+  const cartMode = () => !!ev() && (ev().maxItemsPerOrder || 1) > 1;
+  const isDrink = (d) => (d.kind || 'drink') === 'drink';
+  function cartLimits() {
+    const e = ev();
+    const items = e.maxItemsPerOrder || 1;
+    if (privileged()) {
+      const g = accGroup();
+      const left = acc().left == null ? Infinity : acc().left;
+      const drinks = Math.max(0, Math.min(Math.max(1, g.drinksPerOrder || 1), left));
+      return { items: Math.max(items, drinks), drinks };
+    }
+    return { items, drinks: Math.min(items, e.maxDrinksPerOrder || 1) };
+  }
+  function cartBlock(d) {
+    const lim = cartLimits();
+    const items = state.cart.map((x) => drinkById(x.id)).filter(Boolean);
+    if (items.length >= lim.items) return `Mehr als ${lim.items} Artikel gehen nicht in eine Bestellung.`;
+    if (isDrink(d) && items.filter(isDrink).length >= lim.drinks) return lim.drinks === 1 ? 'Pro Bestellung gibt es einen Drink. Er liegt schon im Warenkorb.' : `Pro Bestellung gibt es höchstens ${lim.drinks} Drinks.`;
+    if (d.maxPerOrder && state.cart.filter((x) => x.id === d.id).length >= d.maxPerOrder) return `Von ${d.name} gibt es höchstens ${d.maxPerOrder} pro Bestellung.`;
+    return '';
+  }
+  const money = (cents) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: ev().currency || 'EUR' }).format((cents || 0) / 100);
+  const cartTotal = () => state.cart.reduce((n, x) => n + ((drinkById(x.id) || {}).priceCents || 0), 0);
+  function choiceLabelOf(d, c) {
+    if (!c) return '';
+    const o = choiceOptions(d);
+    if (!o) return '';
+    const size = o.sizes.find((x) => x.id === c.sizeId);
+    const strength = o.strengths.find((x) => x.id === c.strengthId);
+    const parts = [];
+    if (o.sizes.length > 1 && size) parts.push(size.label);
+    if (c.virgin) parts.push('ohne Alkohol');
+    else if (o.strengths.length > 1 && strength) parts.push(strength.label);
+    return parts.join(' · ');
+  }
+  function renderCartBar() {
+    if (!cartMode() || !state.cart.length || state.modal) return '';
+    const total = cartTotal();
+    return html`<div class="cart-bar" role="region" aria-label="Warenkorb">
+      <span class="cart-count">🛒 ${state.cart.length} ${state.cart.length === 1 ? 'Artikel' : 'Artikel'}${total ? html` · <strong>${money(total)}</strong>` : ''}</span>
+      <span class="spacer"></span>
+      <button class="btn btn-primary btn-lg" data-act="cart">Weiter zur Bestellung</button>
+    </div>`;
+  }
+  function renderCart() {
+    const total = cartTotal();
+    const blocked = !canOrder() || state.cart.some((x) => { const d = drinkById(x.id); return !d || d.soldOut; });
+    return html`<div class="sheet-backdrop" data-act="close-modal"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+      <h2 id="dlgTitle">Deine Bestellung</h2>
+      ${privileged() ? html`<p class="member-note">★ ${accGroup().name}: Wir bereiten deine Bestellung bevorzugt zu.</p>` : ''}
+      <ul class="cart-list">${state.cart.map((x, i) => {
+        const d = drinkById(x.id);
+        if (!d) return '';
+        const label = choiceLabelOf(d, x.choice);
+        return html`<li class="cart-line"><div><strong>${d.name}</strong>${label ? html` <span class="choice-text">${label}</span>` : ''}${d.soldOut ? html` <span class="pill pill-danger">ausverkauft</span>` : ''}<div class="small muted">${d.priceText || d.sponsorLine}</div></div>
+          <button type="button" class="btn btn-sm btn-ghost" data-act="cart-remove" data-index="${i}" aria-label="${d.name} entfernen">Entfernen</button></li>`;
+      })}</ul>
+      ${total ? html`<p class="cart-total">Zu zahlen: <strong>${money(total)}</strong><br><span class="small muted">Bezahlt wird an der Theke.</span></p>` : ''}
+      <form id="orderForm" class="stack" style="margin-top:1rem" autocomplete="off">
+        <div class="field">
+          <label for="callName">Wie dürfen wir dich bei der Abholung rufen?</label>
+          <input id="callName" name="callName" maxlength="30" value="${state.callName}" placeholder="Vorname oder Spitzname (freiwillig)" autocapitalize="words" enterkeyhint="send">
+        </div>
+        ${privacyLink()}
+        ${state.error ? html`<p class="banner banner-danger">${state.error}</p>` : ''}
+        <div class="sheet-actions">
+          <button type="button" class="btn btn-lg" data-act="close-modal" ${state.submitting ? 'disabled' : ''}>Noch etwas auswählen</button>
+          <button type="submit" class="btn btn-primary btn-xl" ${state.submitting || blocked || !state.cart.length ? 'disabled' : ''} aria-busy="${state.submitting}">
+            ${state.submitting ? html`<span class="spinner" style="width:24px;height:24px;border-width:3px;margin:0"></span> Wird gesendet …` : 'Jetzt bestellen'}
+          </button>
+        </div>
+      </form>
+    </div></div>`;
+  }
+
   function renderModal() {
     if (!state.modal) return '';
+    if (state.modal.type === 'cart') return renderCart();
     if (state.modal.type === 'member') return renderMemberModal();
     if (state.modal.type === 'privacy') return renderPrivacyModal();
     const d = drinkById(state.modal.drinkId);
@@ -428,8 +507,11 @@
         ${d.soldOut ? html`<p class="banner banner-danger">Leider gerade ausverkauft. Schau gleich noch einmal vorbei.</p>` : ''}
         <div class="sheet-actions">
           <button class="btn btn-lg" data-act="close-modal">Zurück zur Karte</button>
-          <button class="btn btn-primary btn-lg" data-act="choose" ${orderBlocked ? 'disabled' : ''}>${d.soldOut ? 'Ausverkauft' : 'Diesen Drink wählen'}</button>
+          ${cartMode()
+            ? html`<button class="btn btn-primary btn-lg" data-act="add" ${orderBlocked || cartBlock(d) ? 'disabled' : ''}>${d.soldOut ? 'Ausverkauft' : 'In den Warenkorb'}</button>`
+            : html`<button class="btn btn-primary btn-lg" data-act="choose" ${orderBlocked ? 'disabled' : ''}>${d.soldOut ? 'Ausverkauft' : isDrink(d) ? 'Diesen Drink wählen' : 'Auswählen'}</button>`}
         </div>
+        ${cartMode() && !d.soldOut && cartBlock(d) ? html`<p class="small muted" style="text-align:right;margin:.5rem 0 0">${cartBlock(d)}</p>` : ''}
       </div></div>`;
     }
     return html`<div class="sheet-backdrop" data-act="close-modal"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
@@ -594,6 +676,7 @@
 
   async function submitOrder() {
     if (state.submitting) return;
+    if (cartMode()) return submitCart();
     const d = drinkById(state.modal && state.modal.drinkId);
     if (!d) return;
     state.submitting = true;
@@ -616,12 +699,35 @@
     await sendAttempt(attempt, { fromSummary: true });
   }
 
+  async function submitCart() {
+    const items = state.cart.filter((x) => drinkById(x.id));
+    if (!items.length) return;
+    state.submitting = true;
+    state.error = '';
+    const attempt = {
+      key: uuid(),
+      eventId: ev().id,
+      itemId: items[0].id,
+      itemName: items.map((x) => drinkById(x.id).name).join(' + '),
+      itemIds: items.map((x) => x.id),
+      choices: items.map((x) => x.choice || null),
+      callName: state.callName.trim(),
+      memberCode: acc() === state.member && state.member ? state.member.code : undefined,
+      groupCode: acc() === state.group && state.group ? state.group.code : undefined,
+      startedAt: Date.now(),
+    };
+    state.pending = attempt;
+    saveJson(PENDING_KEY, attempt);
+    render();
+    await sendAttempt(attempt, { fromSummary: true });
+  }
+
   async function sendAttempt(attempt, { fromSummary = false } = {}) {
     try {
       const { order } = await api('/api/guest/orders', {
         method: 'POST',
         timeout: 10000,
-        body: { eventId: attempt.eventId, itemId: attempt.itemId, itemIds: attempt.itemIds, choices: attempt.choice ? [attempt.choice] : undefined, callName: attempt.callName, memberCode: attempt.memberCode, groupCode: attempt.groupCode, idempotencyKey: attempt.key, channel: MODE, clientId: MODE === 'mobile' ? clientId() : undefined },
+        body: { eventId: attempt.eventId, itemId: attempt.itemId, itemIds: attempt.itemIds, choices: attempt.choices || (attempt.choice ? [attempt.choice] : undefined), callName: attempt.callName, memberCode: attempt.memberCode, groupCode: attempt.groupCode, idempotencyKey: attempt.key, channel: MODE, clientId: MODE === 'mobile' ? clientId() : undefined },
       });
       onOrderConfirmed(order);
     } catch (err) {
@@ -693,11 +799,12 @@
     state.submitting = false;
     state.order = order;
     state.modal = null;
+    state.cart = [];
     state.screen = 'confirm';
     state.error = '';
     if (MODE === 'mobile') rememberMobileOrder(order);
     const a = acc();
-    if (a && a.left != null && order.priority) { a.left = Math.max(0, a.left - order.lines.length); saveJson(a === state.member ? MEMBER_KEY : GROUP_KEY, a); }
+    if (a && a.left != null && order.priority) { a.left = Math.max(0, a.left - order.lines.filter((l) => (l.kind || 'drink') === 'drink').length); saveJson(a === state.member ? MEMBER_KEY : GROUP_KEY, a); }
     state.extraItems = [];
     startCountdown();
     render();
@@ -813,6 +920,7 @@
     state.callName = MODE === 'mobile' && state.member && acc() === state.member ? state.member.firstName || '' : '';
     state.error = '';
     state.category = 'all';
+    state.cart = [];
     state.submitting = false;
     if (MODE === 'mobile') saveJson(MY_ORDERS_KEY, null);
     state.screen = ev() && (ev().status === 'open' || ev().preview) ? startScreen() : 'closed';
@@ -858,6 +966,17 @@
       else { state.choice[t.dataset.kind] = t.dataset.value; if (t.dataset.kind === 'strengthId') state.choice.virgin = false; }
       render(); return;
     }
+    if (act === 'add') {
+      const d = drinkById(state.modal.drinkId);
+      if (!d || cartBlock(d)) return;
+      const c = currentChoice(d);
+      state.cart.push({ id: d.id, choice: c ? { sizeId: c.sizeId, strengthId: c.strengthId, virgin: c.virgin } : null });
+      state.modal = null;
+      CB.toast(`${d.name} ist im Warenkorb.`, 'success', 2000);
+      render(); bumpIdle(); return;
+    }
+    if (act === 'cart') { state.modal = { type: 'cart' }; state.error = ''; render(); return; }
+    if (act === 'cart-remove') { state.cart.splice(Number(t.dataset.index), 1); if (!state.cart.length) state.modal = null; render(); return; }
     if (act === 'choose') { state.modal = { type: 'summary', drinkId: state.modal.drinkId }; render(); setTimeout(() => { const i = document.getElementById('callName'); if (i && MODE === 'kiosk') i.focus(); }, 50); return; }
     if (act === 'back-detail') { state.modal = { type: 'detail', drinkId: state.modal.drinkId }; state.error = ''; render(); return; }
     if (act === 'done') { resetKiosk(); return; }

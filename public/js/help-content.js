@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.12.1',
+    version: '1.13.0',
     topics: [
       {
         id: 'start',
@@ -183,12 +183,19 @@ Die Abholung geht auch ohne Monitor: Handys melden „abholbereit“ mit Signalt
       },
       {
         id: 'artikel',
-        title: 'Snacks, Preise und Bezahlung (vorbereitet)',
+        title: 'Snacks, Warenkorb, Preise und Bezahlung',
         sections: [],
-        covers: ['stations', 'currency', 'maxItemsPerOrder', 'payment'],
+        covers: ['stations', 'currency', 'maxItemsPerOrder', 'maxDrinksPerOrder', 'payment'],
         text: `Neben kostenlosen Drinks kann die Karte später auch Snacks und kostenpflichtige Artikel führen. Das Datenmodell ist vorbereitet, die Bezahlung selbst (SumUp-Kartenleser) ist **noch nicht eingebaut**.
 
 Preise, Verkäufer und Bezahlung erscheinen erst, wenn unter „Grunddaten“ **Auch kostenpflichtige Artikel** eingeschaltet ist, Stationen erst mit **Mehrere Ausgabestationen**. Ist „kostenpflichtig“ aus, gelten alle Artikel als kostenlos, auch wenn früher ein Preis eingetragen war; sie brauchen dann einen Sponsor.
+
+## Snacks und Warenkorb
+- Unter „Drinks & Kategorien“ bei **Art** „Snack“ wählen. Snacks bekommen auf der Karte ein eigenes Symbol und eigene Sponsortexte (unter „Texte“, sobald es einen Snack gibt). Am besten eine Kategorie „Snacks“ anlegen.
+- **Artikel pro Bestellung** ab 2: Gäste legen am iPad und Handy mehrere Artikel in einen **Warenkorb** und bestellen alles mit einer Nummer. Unten erscheint eine Leiste „Weiter zur Bestellung“, dort lässt sich jeder Artikel wieder entfernen.
+- **davon höchstens Drinks** (Standard 1): So bleibt es bei einem Drink pro Gast, der Rest sind Snacks. Bevorzugte Gruppen haben ihre eigene Drink-Zahl, Snacks wie alle.
+- Mit 1 Artikel pro Bestellung bleibt alles wie bisher: ein Drink, direkt bestellen.
+- An der Bar stehen alle Artikel auf einer Karte („Artikel 1 von 2“). Mit mehreren Stationen sieht jede Station ihre Artikel.
 
 ## Felder pro Artikel (unter „Drinks & Kategorien“)
 - **Art:** Drink oder Snack.

@@ -215,7 +215,7 @@
   // Prüfmeldungen verlinken auf die betroffene Stelle (Bereich, Eintrag, Feld).
   const ISSUE_SECTIONS = [
     [/^(name|slug|settings\.(orderPrefix|workflow|intro|kioskResetSeconds|idleResetSeconds|hostLabel))/, 'basics'],
-    [/^organizations/, 'orgs'], [/^sponsorRule/, 'sponsor'], [/^(drinks|categories|media|settings\.(stations|payment|maxItemsPerOrder|currency))/, 'drinks'], [/^offers/, 'offers'],
+    [/^organizations/, 'orgs'], [/^sponsorRule/, 'sponsor'], [/^(drinks|categories|media|settings\.(stations|payment|maxItemsPerOrder|maxDrinksPerOrder|currency))/, 'drinks'], [/^offers/, 'offers'],
     [/^settings\.donation/, 'donation'], [/^settings\.(priorityGroups|exclusiveWindows)/, 'groups'],
     [/^settings\.(guestAccess|mobileOrdering|mobileMaxActiveOrders|trackOnPhone)/, 'access'],
     [/^(settings\.machine|ingredientStock)/, 'machine'], [/^settings\.monitor/, 'monitor'], [/^settings\.texts/, 'texts'], [/^settings\.privacy/, 'privacy'],
@@ -513,7 +513,7 @@
             ${f('Name', text(`drinks.#${dr.id}.name`))}
             ${f('Kategorie', select(`drinks.#${dr.id}.categoryId`, catOpts))}
             ${f('Sichtbarkeit', select(`drinks.#${dr.id}.status`, [{ value: 'published', label: 'Veröffentlicht (auf der Karte)' }, { value: 'hidden', label: 'Ausgeblendet' }], { empty: false, rerender: true }))}
-            ${f('Art', select(`drinks.#${dr.id}.kind`, [{ value: 'drink', label: 'Getränk' }, { value: 'snack', label: 'Snack (vorbereitet)' }], { empty: false }))}
+            ${f('Art', select(`drinks.#${dr.id}.kind`, [{ value: 'drink', label: 'Getränk' }, { value: 'snack', label: 'Snack' }], { empty: false }))}
             ${f('Kurzbeschreibung (Pflicht)', area(`drinks.#${dr.id}.shortDescription`, 'rows="2"'), '', true)}
             ${f('Zutaten (Pflicht, eine pro Zeile oder mit Komma)', html`<textarea data-bind="drinks.#${dr.id}.ingredients" data-type="lines" rows="3">${(dr.ingredients || []).join('\n')}</textarea>`, 'Für Gäste sichtbar.', true)}
             ${f('Hinweise zu Allergenen', text(`drinks.#${dr.id}.allergens`), 'Redaktionell gepflegt, für Gäste sichtbar.')}
@@ -553,7 +553,8 @@
         ${fe.stations ? html`<div class="f wide"><span>Stationen</span><div class="row">${d.settings.stations.map((st) => html`<span class="org-chip"><input type="text" data-bind="settings.stations.#${st.id}.name" value="${st.name}" style="border:0;width:9rem;font-weight:600">${d.settings.stations.length > 1 ? html`<button class="btn btn-sm btn-ghost" data-stationremove="${st.id}" aria-label="Station entfernen">✕</button>` : ''}</span>`)}
           <button class="btn btn-sm" data-act="add-station">+ Station</button></div></div>` : ''}
         <div class="form-grid">
-          ${f('Artikel pro normaler Bestellung', num('settings.maxItemsPerOrder', 'min="1" max="10"'), fe.groups ? 'Standard 1. Bevorzugte Gruppen haben ihre eigene Einstellung.' : 'Standard 1.')}
+          ${f('Artikel pro Bestellung', num('settings.maxItemsPerOrder', 'min="1" max="10" data-rerender'), 'Standard 1. Ab 2 sammeln Gäste ihre Auswahl in einem Warenkorb, z. B. ein Drink und ein Snack.')}
+          ${(d.settings.maxItemsPerOrder || 1) > 1 ? f('davon höchstens Drinks', num('settings.maxDrinksPerOrder', `min="1" max="${d.settings.maxItemsPerOrder}"`), fe.groups ? 'Standard 1. Bevorzugte Gruppen haben ihre eigene Drink-Zahl, Snacks wie alle.' : 'Standard 1. Der Rest sind Snacks.') : ''}
           ${fe.paid ? f('Bezahlung', select('settings.payment.mode', [{ value: 'manual', label: 'Von Hand an der Bar bestätigen' }, { value: 'sumup_cloud', label: 'SumUp-Kartenterminal (noch nicht verfügbar)' }], { empty: false })) : ''}
           ${fe.paid ? f('Wann bezahlen?', select('settings.payment.timing', [{ value: 'at_pickup', label: 'Bei der Ausgabe' }, { value: 'before_preparation', label: 'Vor der Zubereitung' }], { empty: false }), 'Offene Zahlungen sperren den entsprechenden Schritt an der Bar.') : ''}
         </div>
@@ -1066,6 +1067,8 @@ Bis bald am Stand!`;
       <section class="card"><div class="form-grid">
         ${f('Sponsorzeile auf der Getränkekarte', text('settings.texts.menuSponsorLine'), 'Vorschlag: „Ein Drink von {sponsoren}“', true)}
         ${f('Sponsortext auf Bestätigung und Barkarte (identisch)', text('settings.texts.confirmSponsorLine'), 'Vorschlag: „Dein {drink} geht aufs Haus. Gesponsert von {sponsoren}.“', true)}
+        ${state.draft.drinks.some((x) => x.kind === 'snack') ? html`${f('Sponsorzeile für Snacks auf der Karte', text('settings.texts.menuSponsorLineSnack'), 'Vorschlag: „Spendiert von {sponsoren}“', true)}
+        ${f('Sponsortext für Snacks auf Bestätigung und Barkarte', text('settings.texts.confirmSponsorLineSnack'), 'Platzhalter {artikel} = Name des Snacks. Vorschlag: „{artikel} geht aufs Haus. Gesponsert von {sponsoren}.“', true)}` : ''}
         ${f('Begrüßung auf der Bestätigung (mit Rufnamen)', text('settings.texts.confirmGreeting'), '', true)}
         ${f('Abholhinweis', area('settings.texts.pickupHint'), '', true)}
         ${f('Hinweis während der Annahmepause', area('settings.texts.pauseMessage'), '', true)}
@@ -1321,6 +1324,8 @@ Bis bald am Stand!`;
       if (state.section === 'monitor') pushMonitorPreview();
       return;
     }
+    // Zahlenfelder, von denen weitere Felder abhängen: nach dem Verlassen neu zeichnen
+    if (el.dataset.bind && el.hasAttribute('data-rerender')) { render(); return; }
     if (el.dataset.mode) {
       state.draft.sponsorRule.mode = el.dataset.mode;
       changed({ rerender: true, sponsor: true });
