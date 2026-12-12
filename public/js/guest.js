@@ -190,7 +190,7 @@
         else if (MODE === 'mobile' && restoreMobileOrder()) state.screen = 'confirm';
         else state.screen = startScreen();
       }
-      document.title = event ? `${event.name} · Drink bestellen` : 'Drink bestellen';
+      document.title = event ? `${event.name} · Bestellen` : 'Bestellen';
       render();
       if (state.screen === 'pending') resolvePending();
       if (first && MODE === 'mobile' && event && event.priority && event.priority.personal) {
@@ -521,7 +521,7 @@
         ${priceLine(d)}
         ${isDrink(d) ? html`<p>${d.alcoholFree ? html`<strong>Alkoholfrei.</strong> ${d.alcoholNote}` : html`<strong>Enthält Alkohol, nur ab 18 Jahren.</strong> ${d.alcoholNote}`}</p>` : !d.alcoholFree && d.alcoholNote ? html`<p><strong>Enthält Alkohol.</strong> ${d.alcoholNote}</p>` : ''}
         ${d.kind !== 'merch' && allergenText(d) ? html`<p><strong>Allergene:</strong> ${allergenText(d)}</p>` : ''}
-        ${d.story ? html`<h3>Warum gibt es diesen Drink bei uns?</h3><p class="story">${d.story}</p>` : ''}
+        ${d.story ? html`<h3>Warum gibt es ${isDrink(d) ? 'diesen Drink' : 'das'} bei uns?</h3><p class="story">${d.story}</p>` : ''}
         ${!d.soldOut ? renderChoices(d) : ''}
         ${d.soldOut ? html`<p class="banner banner-danger">Leider gerade ausverkauft. Schau gleich noch einmal vorbei.</p>` : ''}
         <div class="sheet-actions">
@@ -577,10 +577,15 @@
     const e = ev();
     const o = state.order;
     const greeting = o.callName ? fill(e.texts.confirmGreeting, { name: o.callName }) : 'Danke!';
+    // Nur Drinks: „Dein Drink“, sonst (Snack, Speise, Fanartikel, gemischt) „Deine Bestellung“.
+    const onlyDrinks = o.lines.length > 0 && o.lines.every((l) => (l.kind || 'drink') === 'drink');
+    const what = onlyDrinks ? (o.lines.length > 1 ? 'Deine Drinks' : 'Dein Drink') : 'Deine Bestellung';
+    const whatLower = what.replace(/^D/, 'd');
+    const isAre = onlyDrinks && o.lines.length > 1 ? 'sind' : 'ist';
     const statusText = {
       new: 'Bestellung ist eingegangen.',
-      in_progress: 'Dein Drink wird gerade gemixt.',
-      ready: 'Dein Drink ist abholbereit! Komm zur Theke.',
+      in_progress: onlyDrinks ? `${what} ${isAre === 'sind' ? 'werden' : 'wird'} gerade gemixt.` : 'Deine Bestellung wird gerade vorbereitet.',
+      ready: `${what} ${isAre} abholbereit! Komm zur Theke.`,
       picked_up: 'Ausgegeben. Prost!',
       cancelled: 'Diese Bestellung wurde storniert. Bitte frag an der Theke nach.',
     }[o.status];
@@ -595,8 +600,8 @@
       </div>`)}
       ${MODE === 'mobile' ? html`<p class="status-line ${o.status === 'ready' ? 'status-ready' : ''}">${statusText}</p>` : ''}
       ${MODE === 'mobile' && ['new', 'in_progress'].includes(o.status) ? (soundOn()
-        ? html`<p class="small muted sound-note">🔔 Ton ist an. Lass diese Seite offen und den Bildschirm an, dann meldet sich dein Handy, sobald dein Drink abholbereit ist.</p>`
-        : html`<p class="sound-note"><button class="btn btn-lg" data-act="sound-on">🔔 Ton einschalten</button><span class="small muted" style="display:block;margin-top:.4rem">Dann meldet sich dein Handy mit einem Signalton, sobald dein Drink abholbereit ist. Seite bitte offen lassen.</span></p>`) : ''}
+        ? html`<p class="small muted sound-note">🔔 Ton ist an. Lass diese Seite offen und den Bildschirm an, dann meldet sich dein Handy, sobald ${whatLower} abholbereit ${isAre}.</p>`
+        : html`<p class="sound-note"><button class="btn btn-lg" data-act="sound-on">🔔 Ton einschalten</button><span class="small muted" style="display:block;margin-top:.4rem">Dann meldet sich dein Handy mit einem Signalton, sobald ${whatLower} abholbereit ${isAre}. Seite bitte offen lassen.</span></p>`) : ''}
       <p class="muted" style="font-size:1.1rem">${e.texts.pickupHint}</p>
       ${MODE === 'mobile' && o.receiptUrl ? html`<p><a class="btn" href="${o.receiptUrl}" target="_blank" rel="noopener">🧾 Beleg ansehen</a></p>` : ''}
       ${o.member ? html`<p class="member-note">★ Mitgliederbestellung: Du bist an der Bar vorgezogen. Danke, dass du dabei bist!</p>` : ''}

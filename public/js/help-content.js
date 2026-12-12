@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.16.1',
+    version: '1.16.2',
     topics: [
       {
         id: 'start',
@@ -201,6 +201,7 @@ Preise, Verkäufer und Bezahlung erscheinen erst, wenn unter „Grunddaten“ **
 ## Felder pro Artikel (unter „Drinks & Kategorien“)
 - **Art:** Getränk, Snack, Speise oder Fanartikel. Beim Wählen setzt die App den üblichen Steuersatz, wenn noch keiner gewählt ist: Getränke und Fanartikel 19 %, Snacks und Speisen 7 % (Stand 2026, mit der Steuerberatung abstimmen). Fanartikel haben statt Zutaten optionale Details (z. B. Material, Größen) und keine Allergene.
 - **Allergene:** Bei Snacks und Speisen Pflicht (LMIV). Die angekreuzten Allergene sehen Gäste mit Namen auf der Karte und im Artikel. Ohne Allergene bei „Hinweise zu Allergenen“ „keine“ eintragen, sonst warnt die Prüfung.
+- Gäste sehen bei Artikeln ohne Drink keine Drink-Wörter: Der Knopf heißt „Auswählen“ und „Jetzt bestellen“, am Handy steht „Deine Bestellung ist abholbereit“. Nur reine Drink-Bestellungen heißen „Drink bestellen“ und „Dein Drink“.
 - Für Fanartikel und Speisen am besten eigene Kategorien anlegen (z. B. „Essen“, „Fanartikel“), damit Gäste sie oben als Reiter finden. Sponsortexte für alles außer Getränken stehen unter „Texte“.
 - **Preis** in Euro, leer = kostenlos. Kostenpflichtige Artikel brauchen einen **Verkäufer** (die Organisation, die einnimmt) und werden nicht gesponsert, außer bei der Sponsorregel „pro Drink“.
 - **Menge für die Preisangabe**, z. B. „0,3 l“ oder „1 Stück“. Gäste sehen sie neben dem Preis. Bei Getränken mit Preis meldet die Prüfung, wenn sie fehlt.
