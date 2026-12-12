@@ -1275,6 +1275,8 @@ function salesRows(event, orders) {
         paymentStatus: p.status,
         method: PAYMENT_METHOD_LABELS[p.method] || p.method || '',
         transactionCode: p.transactionCode || '',
+        transactionId: p.transactionId || '',
+        clientTransactionId: p.method === 'sumup_cloud' ? p.clientTransactionId || '' : '',
         cancelled: o.status === 'cancelled',
         cancelReason: o.cancelReason || '',
         refundReason: p.refundReason || '',

@@ -1525,6 +1525,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
             pp.status = 'paid';
             pp.paidAt = D.nowIso();
             pp.transactionCode = t.transactionCode;
+            pp.transactionId = t.transactionId || '';
             pp.error = '';
             pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'paid', method: 'sumup_cloud', clientTransactionId: pp.clientTransactionId, transactionCode: t.transactionCode }];
             return true;
@@ -1952,8 +1953,8 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     requireStaff(req, 'admin');
     const ev = await getEventOr404(params.id);
     const rows = D.salesRows(ev, await repo.listOrders({ eventId: ev.id }));
-    const header = ['Datum', 'Uhrzeit', 'Bestellnummer', 'Verkäufer', 'Artikel', 'Art', 'Menge', 'Einzelpreis brutto', 'Steuersatz %', 'Brutto', 'Netto', 'Umsatzsteuer', 'Zahlstatus', 'Zahlart', 'SumUp-Transaktionscode', 'Erstattet am', 'Erstattungsgrund', 'Bestellung storniert', 'Stornogrund'];
-    sendCsv(res, `umsaetze-${ev.slug}.csv`, header, rows.map((r) => [...localStamp(r.paidAt), r.number, r.seller, r.item, r.kind === 'snack' ? 'Snack' : 'Getränk', r.quantity, centsDe(r.unitPriceCents), r.vatRate == null ? '' : r.vatRate, centsDe(r.grossCents), centsDe(r.netCents), centsDe(r.vatCents), r.paymentStatus === 'refunded' ? 'erstattet' : 'bezahlt', r.method, r.transactionCode, localStamp(r.refundedAt).join(' ').trim(), r.refundReason, r.cancelled ? 'ja' : 'nein', r.cancelReason]));
+    const header = ['Datum', 'Uhrzeit', 'Bestellnummer', 'Verkäufer', 'Artikel', 'Art', 'Menge', 'Einzelpreis brutto', 'Steuersatz %', 'Brutto', 'Netto', 'Umsatzsteuer', 'Zahlstatus', 'Zahlart', 'SumUp-Transaktionscode', 'SumUp-Transaktions-ID', 'SumUp-Client-Transaktions-ID', 'Erstattet am', 'Erstattungsgrund', 'Bestellung storniert', 'Stornogrund'];
+    sendCsv(res, `umsaetze-${ev.slug}.csv`, header, rows.map((r) => [...localStamp(r.paidAt), r.number, r.seller, r.item, r.kind === 'snack' ? 'Snack' : 'Getränk', r.quantity, centsDe(r.unitPriceCents), r.vatRate == null ? '' : r.vatRate, centsDe(r.grossCents), centsDe(r.netCents), centsDe(r.vatCents), r.paymentStatus === 'refunded' ? 'erstattet' : 'bezahlt', r.method, r.transactionCode, r.transactionId, r.clientTransactionId, localStamp(r.refundedAt).join(' ').trim(), r.refundReason, r.cancelled ? 'ja' : 'nein', r.cancelReason]));
   });
   route('GET', '/api/admin/events/:id/umsaetze-summen.csv', async (req, res, { params }) => {
     requireStaff(req, 'admin');

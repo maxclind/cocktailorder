@@ -232,7 +232,7 @@ Ist die Bezahlung eingeschaltet, zeigt jede kostenpflichtige Bestellung Betrag u
 
 ## Auswertung
 Zusätzlich Anzahl Snacks und Einnahmen pro Verkäufer (bezahlt und offen). Für die Buchhaltung gibt es unter „Auswertung & Export“ zwei Dateien:
-- **Umsätze je Position:** eine Zeile je verkauftem Artikel mit Datum, Uhrzeit, Bestellnummer, Verkäufer, Menge, Einzelpreis, Steuersatz, Brutto, Netto, Umsatzsteuer, Zahlart, SumUp-Transaktionscode, Erstattung und Storno. Ohne Testbestellungen, Rufnamen und erlassene Artikel.
+- **Umsätze je Position:** eine Zeile je verkauftem Artikel mit Datum, Uhrzeit, Bestellnummer, Verkäufer, Menge, Einzelpreis, Steuersatz, Brutto, Netto, Umsatzsteuer, Zahlart, SumUp-Transaktionscode und -ID (zum Abgleich mit dem SumUp-Konto), Erstattung und Storno. Ohne Testbestellungen, Rufnamen und erlassene Artikel.
 - **Umsatzsummen je Verkäufer:** Summen je Verkäufer und Steuersatz, Erstattetes getrennt.
 Beide Dateien nach jeder Veranstaltung an die Buchhaltung beider Verkäufer geben. Dort werden sie 10 Jahre aufbewahrt.`,
       },

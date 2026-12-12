@@ -114,7 +114,7 @@ test('Nur Kartenzahlung: Karte statt Bargeld, Erstattung und Storno mit Grund, L
   assert.match(lines[0], /^Datum;Uhrzeit;Bestellnummer;Verkäufer;Artikel;Art;Menge;Einzelpreis brutto;Steuersatz %;Brutto;Netto;Umsatzsteuer;Zahlstatus;Zahlart;SumUp-Transaktionscode/);
   assert.equal(lines.length, 1 + 4, csv); // o1 (1), o2 (2 Positionen), o3 (1); o4 erlassen fehlt
   const row1 = lines.find((l) => l.includes(o1.number));
-  assert.match(row1, /;1;"3,50";19;"3,50";"2,94";"0,56";bezahlt;Karte \(anderes Gerät\);;;;ja;/);
+  assert.match(row1, /;1;"3,50";19;"3,50";"2,94";"0,56";bezahlt;Karte \(anderes Gerät\);;;;;;ja;/);
   assert.ok(lines.some((l) => l.includes(o3.number) && l.includes('TX9') && l.includes('Karte (SumUp-Terminal)')));
   assert.ok(lines.filter((l) => l.includes(o2.number)).every((l) => l.includes('erstattet') && l.includes('Falscher Betrag')));
   assert.ok(!lines.some((l) => l.includes(o4.number)));
