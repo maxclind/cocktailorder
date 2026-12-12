@@ -75,7 +75,7 @@ Die **Stand-iPads bleiben immer der lokale Bestellweg**, auch wenn Internet oder
 * **Mitgliederbestellungen** (★, Nummern M-…) stehen in „Zubereitung“ immer oben. Bitte zuerst zubereiten. Missbrauchsverdacht (Code weitergegeben): Administration → ★ Mitglieder → „Sperren“ oder „Neuer Code“.
 * **Mitgliederlinks verschicken**: Für Links, die per E-Mail rausgehen, die öffentliche HTTPS-Adresse (Variante B) verwenden. Ein Link mit der WLAN-Adresse funktioniert nur am Stand.
 * **Storno** und **Rückgängig**: Jede Karte hat „Stornieren“ (mit Rückfrage). „Doch nicht ausgegeben“ und „Storno zurücknehmen“ stehen im Verlauf.
-* **Bezahlung** (nur wenn in der Administration eingeschaltet): kostenpflichtige Bestellungen zeigen Betrag und Zahlstatus, nach dem Kassieren „Bezahlt“ tippen, sonst „Erlassen“. Mit „Vor der Zubereitung“ lässt sich eine unbezahlte Bestellung nicht weiterschalten. Ab zwei Stationen filtert „Station“ oben die Karten.
+* **Bezahlung** (nur wenn in der Administration eingeschaltet): kostenpflichtige Bestellungen zeigen Betrag und Zahlstatus, nach der Kartenzahlung „Karte bezahlt“ (bzw. „Karte anderes Gerät“) tippen, sonst „Erlassen“. **Kein Bargeld annehmen**, auch nicht nebenbei über die App. Storno einer bezahlten Bestellung und „Erstattet …“ brauchen einen Grund; Geld zuerst im SumUp-Konto bzw. am Kartengerät zurückbuchen. Mit „Vor der Zubereitung“ lässt sich eine unbezahlte Bestellung nicht weiterschalten. Ab zwei Stationen filtert „Station“ oben die Karten.
 * **Zwei Geräte gleichzeitig**: Wenn ein anderes Gerät die Bestellung inzwischen geändert hat, erscheint ein Hinweis und die Ansicht lädt neu. Nichts wird doppelt verbucht.
 
 ## Netzprobleme: was passiert und was tun
@@ -100,3 +100,10 @@ Die **Stand-iPads bleiben immer der lokale Bestellweg**, auch wenn Internet oder
 ## Medien
 
 Logos, Drinkbilder und Einstiegsvideos am besten in der Administration **hochladen**. Sie liegen dann in `data/media/` und kommen ohne Internet vom Laptop. Externe Adressen funktionieren nur mit Internet; die Prüfung vor dem Öffnen weist darauf hin. Videos als MP4 (H.264) einbinden, stumm verständlich (Begleittext oder WebVTT-Untertitel). Blockiert ein Browser die automatische Wiedergabe, erscheint das Standbild mit Startknopf; die Schaltfläche „Zur Getränkekarte“ bleibt immer sichtbar.
+
+## Nach einer Veranstaltung mit Verkauf
+
+1. Veranstaltung beenden.
+2. In der Administration unter „Auswertung & Export“ **Umsätze je Position** und **Umsatzsummen je Verkäufer** herunterladen.
+3. Beide Dateien an die Buchhaltung beider Verkäufer geben (je Verkäufer die eigenen Zeilen). Dort 10 Jahre aufbewahren, zusammen mit den Tagesberichten aus dem SumUp-Konto.
+4. Die Veranstaltung bleibt in der App erhalten und lässt sich nicht löschen. Die Datenschutz-Löschung entfernt nur Rufnamen und Kennungen, die Verkaufsdaten bleiben.

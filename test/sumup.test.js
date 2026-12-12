@@ -19,7 +19,10 @@ function client(base) {
     const res = await fetch(base + url, { method, headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
     const sc = res.headers.get('set-cookie');
     if (sc) cookie = sc.split(';')[0];
-    return { status: res.status, data: await res.json() };
+    const text = await res.text();
+    let data = text;
+    try { data = JSON.parse(text); } catch { /* CSV */ }
+    return { status: res.status, data };
   };
 }
 const until = async (fn, ms = 8000) => {
@@ -88,13 +91,18 @@ test('SumUp: koppeln, kassieren, abgelehnt, Abbruch, offline', async (t) => {
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.order.payment.status, 'pending');
   assert.deepEqual(fake.st.checkouts[0].body.total_amount, { currency: 'EUR', minor_unit: 2, value: 350 });
+  assert.match(fake.st.checkouts[0].body.description, new RegExp(`^${o1.number}: 1× .+ 3,50$`), 'Artikelliste als Beschreibung');
   // Zweiter Start während es läuft: abgelehnt
   assert.equal((await staff('POST', `/api/bar/orders/${o1.id}/terminal`, {})).data.code, 'pending');
   // Karte erfolgreich → bezahlt
-  fake.st.tx.set('ctx_1', { status: 'SUCCESSFUL', transaction_code: 'TX1' });
+  fake.st.tx.set('ctx_1', { status: 'SUCCESSFUL', transaction_code: 'TX1', id: 'uuid-tx-1' });
   const paid = await until(async () => { const o = await app.repo.getOrder(o1.id); return o.payment.status === 'paid' && o; });
   assert.equal(paid.payment.transactionCode, 'TX1');
   assert.equal(paid.payment.method, 'sumup_cloud');
+  assert.equal(paid.payment.transactionId, 'uuid-tx-1');
+  const exp = (await staff('GET', `/api/admin/events/${ev.id}/umsaetze.csv`));
+  const expText = typeof exp.data === 'string' ? exp.data : JSON.stringify(exp.data);
+  assert.ok(expText.split('\r\n').some((l) => l.includes(o1.number) && l.includes(';TX1;uuid-tx-1;ctx_1;')), expText);
 
   // Abgelehnte Karte → fehlgeschlagen, erneut möglich
   await guest('POST', '/api/guest/orders', { eventId: ev.id, itemIds: ['snk'], idempotencyKey: 's2', channel: 'kiosk' });

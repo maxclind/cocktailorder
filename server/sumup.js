@@ -106,12 +106,12 @@ function createSumUp({ apiUrl = 'https://api.sumup.com', apiKey = '', merchantCo
     async terminate(acc, readerId) {
       await call(acc, 'POST', `${m(acc)}/readers/${encodeURIComponent(readerId)}/terminate`);
     },
-    // Ergebnis: { status: SUCCESSFUL|FAILED|CANCELLED|PENDING, transactionCode } oder null (noch keine Transaktion)
+    // Ergebnis: { status: SUCCESSFUL|FAILED|CANCELLED|PENDING, transactionCode, transactionId } oder null (noch keine Transaktion)
     async transaction(acc, clientTransactionId) {
       try {
         const t = await call(acc, 'GET', `/v2.1/merchants/${encodeURIComponent(acc.merchantCode)}/transactions?client_transaction_id=${encodeURIComponent(clientTransactionId)}`);
         if (!t) return null;
-        return { status: String(t.status || '').toUpperCase(), transactionCode: t.transaction_code || '' };
+        return { status: String(t.status || '').toUpperCase(), transactionCode: t.transaction_code || '', transactionId: t.id || '' };
       } catch (err) {
         if (err.status === 404) return null;
         throw err;

@@ -16,6 +16,8 @@
     orders: [],
     online: true,
     confirmCancel: null,
+    confirmRefund: null,
+    reasons: {}, // begonnene Gründe für Storno/Erstattung je Bestellung
     busy: new Set(),
     knownIds: null,
     sound: localStorage.getItem('cb.bar.sound') === '1',
@@ -111,7 +113,19 @@
       }
     }
     const manual = open && active && p.status !== 'pending';
-    return html`<div class="row pay-row ${open ? 'pay-open' : ''}"><strong>${money(p.amountCents, p.currency)}</strong><span class="pill ${open ? 'pill-warn' : ''}">${PAY_LABEL[p.status] || p.status}</span>${p.method === 'sumup_cloud' && p.status === 'paid' ? html`<span class="small muted">Karte</span>` : ''}<span class="spacer"></span>${terminal}${manual ? html`<button class="btn btn-sm ${payMode() === 'sumup_cloud' ? '' : 'btn-primary'}" data-pay="paid" data-id="${o.id}" ${dis}>${payMode() === 'sumup_cloud' ? 'Bar bezahlt' : 'Bezahlt'}</button><button class="btn btn-sm btn-ghost" data-pay="waived" data-id="${o.id}" ${dis}>Erlassen</button>` : ''}${!open && p.status !== 'refunded' ? html`<button class="btn btn-sm btn-ghost" data-pay="open" data-id="${o.id}" ${dis}>Zurück auf offen</button>` : ''}</div>
+    // Kein Bargeld: „Bezahlt“ heißt hier immer Karte an einem anderen Gerät (sonst wäre die App eine Kasse mit TSE-Pflicht).
+    const cardBtn = manual ? html`<button class="btn btn-sm ${payMode() === 'sumup_cloud' ? '' : 'btn-primary'}" data-pay="paid" data-id="${o.id}" title="Nur Kartenzahlung, kein Bargeld annehmen" ${dis}>${payMode() === 'sumup_cloud' ? 'Karte anderes Gerät' : '💳 Karte bezahlt'}</button><button class="btn btn-sm btn-ghost" data-pay="waived" data-id="${o.id}" ${dis}>Erlassen</button>` : '';
+    const after = [];
+    if (p.status === 'paid') {
+      if (p.method !== 'sumup_cloud') after.push(html`<button class="btn btn-sm btn-ghost" data-pay="open" data-id="${o.id}" ${dis}>Zurück auf offen</button>`);
+      if (state.confirmRefund !== o.id) after.push(html`<button class="btn btn-sm btn-ghost" data-do="refund-ask" data-id="${o.id}" ${dis}>Erstattet …</button>`);
+    } else if (p.status === 'waived') after.push(html`<button class="btn btn-sm btn-ghost" data-pay="open" data-id="${o.id}" ${dis}>Zurück auf offen</button>`);
+    const methodLabel = p.status === 'paid' || p.status === 'refunded' ? { sumup_cloud: 'Karte', card_external: 'Karte, anderes Gerät' }[p.method] || '' : '';
+    const refundForm = state.confirmRefund === o.id ? html`<div class="stack pay-refund"><div class="small">Geld zuerst ${p.method === 'sumup_cloud' ? 'im SumUp-Konto' : 'am Kartengerät'} erstatten, dann hier mit Grund festhalten.</div>
+      <div class="row"><input type="text" maxlength="200" data-refund-reason="${o.id}" value="${state.reasons[o.id] || ''}" placeholder="Grund, z. B. falscher Betrag" aria-label="Grund der Erstattung"><button class="btn btn-sm btn-danger" data-do="refund" data-id="${o.id}" ${dis}>Erstattung speichern</button><button class="btn btn-sm" data-do="refund-abort">Abbrechen</button></div></div>` : '';
+    return html`<div class="row pay-row ${open ? 'pay-open' : ''}"><strong>${money(p.amountCents, p.currency)}</strong><span class="pill ${open ? 'pill-warn' : ''}">${PAY_LABEL[p.status] || p.status}</span>${methodLabel ? html`<span class="small muted">${methodLabel}</span>` : ''}${p.status === 'refunded' && p.refundReason ? html`<span class="small muted">${p.refundReason}</span>` : ''}<span class="spacer"></span>${terminal}${cardBtn}${after}</div>
+      ${open && active ? html`<div class="small muted">Nur Kartenzahlung, kein Bargeld annehmen.</div>` : ''}
+      ${refundForm}
       ${p.error && open ? html`<div class="small pay-error">${p.error}</div>` : ''}`;
   }
 
@@ -178,7 +192,8 @@
     const dis = busy ? 'disabled' : '';
     let actions = '';
     if (state.confirmCancel === o.id) {
-      actions = html`<div class="actions"><button class="btn btn-danger" data-do="cancel" data-id="${o.id}" ${dis}>Wirklich stornieren</button><button class="btn" data-do="cancel-abort">Nein</button></div>`;
+      const paidOrder = o.payment && o.payment.status === 'paid';
+      actions = html`${paidOrder ? html`<div class="stack"><div class="small">Bezahlt: Grund angeben. Geld zurück? Dann zusätzlich „Erstattet …“ wählen.</div><input type="text" maxlength="200" data-cancel-reason="${o.id}" value="${state.reasons[o.id] || ''}" placeholder="Grund für das Storno (Pflicht)" aria-label="Grund für das Storno"></div>` : ''}<div class="actions"><button class="btn btn-danger" data-do="cancel" data-id="${o.id}" ${dis}>Wirklich stornieren</button><button class="btn" data-do="cancel-abort">Nein</button></div>`;
     } else if ((o.status === 'new' || o.status === 'in_progress') && workflow() === 'direct') {
       // Einfacher Ablauf, 1 Tipp: Gast wartet an der Theke
       actions = html`<div class="actions"><button class="btn btn-primary btn-lg" data-do="picked_up" data-id="${o.id}" ${dis}>Ausgegeben</button></div>`;
@@ -201,7 +216,7 @@
       const recipe = l.recipe || {};
       return html`<div class="order-line ${o.lines.length > 1 ? 'multi' : ''}">
       ${o.lines.length > 1 ? html`<div class="line-no">Artikel ${i + 1} von ${o.lines.length}</div>` : ''}
-      <div class="drinkname">${l.name} ${l.alcoholFree ? html`<span class="pill badge-af">alkoholfrei</span>` : ''}</div>
+      <div class="drinkname">${l.name} ${l.alcoholFree ? html`<span class="pill badge-af">alkoholfrei</span>` : (l.kind || 'drink') === 'drink' && !(l.choice && l.choice.virgin) ? html`<span class="pill pill-age" title="Jugendschutz: Alkohol nur an Volljährige, im Zweifel Ausweis zeigen lassen">ab 18</span>` : ''}</div>
       ${l.choiceText ? html`<div class="choice-text"><strong>${l.choiceText}</strong></div>` : ''}
       ${machineBadge(o, l)}
       <div class="handover"><div class="say">Bei der Übergabe sagen · so sah es der Gast</div><div class="text">${l.sponsorText}</div></div>
@@ -280,7 +295,11 @@
     if (state.tab === 'all') { list = [...prepOrders(), ...readyOrders()]; empty = 'Keine offenen Bestellungen.'; }
     if (state.tab === 'history') { list = doneOrders().slice(0, 60); empty = 'Noch nichts ausgegeben.'; }
     if (state.tab === 'avail') { main.innerHTML = String(html`${machinePanel()}${renderAvailability()}`); return; }
+    // Begonnene Eingabe eines Grundes (Storno/Erstattung) übersteht das Neuzeichnen
+    const act = document.activeElement;
+    const keep = act && main.contains(act) && (act.dataset.cancelReason || act.dataset.refundReason) ? { sel: act.dataset.cancelReason ? `[data-cancel-reason="${act.dataset.cancelReason}"]` : `[data-refund-reason="${act.dataset.refundReason}"]`, pos: act.selectionStart } : null;
     main.innerHTML = String(html`${machinePanel()}${list.length ? html`<div class="orders">${list.map(orderCard)}</div>` : html`<p class="empty">${empty}</p>`}`);
+    if (keep) { const el = main.querySelector(keep.sel); if (el) { el.focus(); try { el.setSelectionRange(keep.pos, keep.pos); } catch { /* egal */ } } }
   }
 
   async function setStatus(id, status, reason) {
@@ -352,8 +371,38 @@
     const d = b.dataset.do;
     if (d === 'cancel-ask') { state.confirmCancel = b.dataset.id; render(); return; }
     if (d === 'cancel-abort') { state.confirmCancel = null; render(); return; }
-    if (d === 'cancel') return setStatus(b.dataset.id, 'cancelled', `storniert an ${stationInput.value.trim() || 'Theke'}`);
+    if (d === 'cancel') {
+      const o = state.orders.find((x) => x.id === b.dataset.id);
+      const input = main.querySelector(`[data-cancel-reason="${b.dataset.id}"]`);
+      if (o && o.payment && o.payment.status === 'paid') {
+        const why = input ? input.value.trim() : '';
+        if (why.length < 3) { CB.toast('Bitte einen Grund für das Storno angeben.', 'error', 4000); if (input) input.focus(); return; }
+        return setStatus(b.dataset.id, 'cancelled', `${why} (storniert an ${stationInput.value.trim() || 'Theke'})`);
+      }
+      return setStatus(b.dataset.id, 'cancelled', `storniert an ${stationInput.value.trim() || 'Theke'}`);
+    }
+    if (d === 'refund-ask') { state.confirmRefund = b.dataset.id; render(); const i = main.querySelector(`[data-refund-reason="${b.dataset.id}"]`); if (i) i.focus(); return; }
+    if (d === 'refund-abort') { state.confirmRefund = null; render(); return; }
+    if (d === 'refund') {
+      const id = b.dataset.id;
+      const input = main.querySelector(`[data-refund-reason="${id}"]`);
+      const why = input ? input.value.trim() : '';
+      if (why.length < 3) { CB.toast('Bitte einen Grund für die Erstattung angeben.', 'error', 4000); if (input) input.focus(); return; }
+      state.busy.add(id); render();
+      try {
+        const { order } = await api(`/api/bar/orders/${id}/payment`, { method: 'POST', body: { status: 'refunded', reason: why, station: stationInput.value.trim() } });
+        Object.assign(state.orders.find((o) => o.id === id) || {}, order);
+        state.confirmRefund = null;
+      } catch (err) { CB.toast(err.message, 'error', 6000); }
+      state.busy.delete(id); render();
+      return;
+    }
     setStatus(b.dataset.id, d);
+  });
+
+  main.addEventListener('input', (e) => {
+    const id = e.target.dataset.cancelReason || e.target.dataset.refundReason;
+    if (id) state.reasons[id] = e.target.value;
   });
 
   main.addEventListener('change', async (e) => {

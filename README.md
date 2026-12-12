@@ -70,7 +70,7 @@ Unter „Grunddaten & Einstieg → Ablauf an der Bar“: *Ausführlich* (Überne
 
 ## Snacks und Bezahlung
 
-Snacks werden wie Drinks angelegt (Art „Snack“). Ab 2 Artikeln pro Bestellung gibt es am iPad und Handy einen Warenkorb, „davon höchstens Drinks“ begrenzt die Getränke. Artikel können Preis, MwSt., Verkäufer, Station, Höchstmenge, Anfangsbestand und Allergene haben (Administration, „Drinks & Kategorien“). Die Bezahlung ist standardmäßig **aus**; mit „Von Hand an der Bar bestätigen“ zeigt die Bar Betrag und die Knöpfe „Bezahlt“/„Erlassen“. Mit „SumUp-Kartenterminal (Solo)“ startet die Bar die Kartenzahlung direkt aus der App, siehe [docs/SUMUP.md](docs/SUMUP.md). Details in docs/ANNAHMEN.md.
+Snacks, Speisen und Fanartikel werden wie Drinks angelegt (Art „Snack“, „Speise“ oder „Fanartikel“, mit vorgeschlagenem Steuersatz). Ab 2 Artikeln pro Bestellung gibt es am iPad und Handy einen Warenkorb, „davon höchstens Drinks“ begrenzt die Getränke. Artikel können Preis, MwSt., Verkäufer, Station, Höchstmenge, Anfangsbestand und Allergene haben (Administration, „Drinks & Kategorien“). Die Bezahlung ist standardmäßig **aus**. Bezahlt wird **nur mit Karte**, die App nimmt kein Bargeld an (sonst bräuchte sie eine TSE). Mit „Karte an eigenem Gerät, an der Bar bestätigen“ zeigt die Bar Betrag und die Knöpfe „Karte bezahlt“/„Erlassen“. Mit „SumUp-Kartenterminal (Solo)“ startet die Bar die Kartenzahlung direkt aus der App, siehe [docs/SUMUP.md](docs/SUMUP.md). Für die Buchhaltung gibt es unter „Auswertung & Export“ die Umsätze je Position und die Summen je Verkäufer und Steuersatz; Veranstaltungen mit bezahlten Verkäufen lassen sich nicht löschen. Details in docs/ANNAHMEN.md.
 
 ## Cocktailmaschine (vorbereitet)
 

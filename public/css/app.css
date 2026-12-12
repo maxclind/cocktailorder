@@ -117,6 +117,10 @@ body.guest { min-height: 100vh; min-height: 100dvh; overscroll-behavior: none; }
 .drink.soldout { opacity: .65; }
 .drink.soldout .drink-name::after { content: " · ausverkauft"; color: var(--danger); font-size: .95rem; }
 .badge-af { background: #e3f1ff; color: #0b5394; }
+.pill-age { background: #fde8e8; color: #9b1c1c; font-weight: 700; }
+.pay-refund input { flex: 1; min-width: 12rem; }
+.drink-price { font-weight: 700; margin-top: .2rem; }
+.age-note, .pay-note { font-size: .95rem; margin: .5rem 0; padding: .5rem .75rem; border-radius: 10px; background: var(--warn-soft); color: var(--warn); }
 
 .sheet-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 50; display: grid; place-items: end center; }
 @media (min-width: 700px) { .sheet-backdrop { place-items: center; } }

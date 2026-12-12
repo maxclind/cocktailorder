@@ -103,3 +103,21 @@ Max wollte das Datenmodell komplett vorbereitet, die Bezahlung selbst ist **nich
 * SumUp-Schlüssel (API-Key, Merchant-Code) gehören später in `config`/Umgebungsvariablen, nie in die Datenbank (`db.sqlite`/`db.json`). In `readers[]` stehen nur Gerätename, Reader-ID und Verkäufer.
 * Seit 1.14.0: SumUp Cloud API mit Abfrage des Zahlstatus (kein Webhook), siehe docs/SUMUP.md. Warenkorb seit 1.13.0. Weiter offen: Erstattung über die App, Trinkgeld.
 * Ein Terminal kassiert nur Bestellungen mit genau einem Verkäufer (ein Solo gehört zu einem SumUp-Konto); gemischte Bestellungen kassiert die Bar von Hand. Zeitlimit für die Karte 2,5 Minuten, nach Abbruch wird noch 10 Minuten nach einem späten Erfolg gesucht.
+
+## Nur Kartenzahlung (Version 1.15.0, Max 2026-12-12)
+Grundlage: rechtliche Prüfung vom 2026-12-12 (keine Rechtsberatung). Max hat sich für den Betrieb „nur Karte“ entschieden.
+* Erfasst die App auch Barzahlungen, ist sie ein elektronisches Aufzeichnungssystem mit Kassenfunktion (AEAO zu § 146a Nr. 1.2) und braucht TSE, Belegausgabe, DSFinV-K und ELSTER-Meldung. Ein System nur für bargeldlose Zahlungen, vollständig getrennt von Bargeldsystemen, braucht laut BMF-FAQ keine TSE. Deshalb: kein Bargeld in der App.
+* „Bezahlt“ von Hand speichert `payment.method = 'card_external'` (Karte an einem anderen Gerät). Alter Wert `manual` bleibt lesbar („von Hand bestätigt“). Es gibt keine eigene Einstellung dafür; die Regel gilt immer.
+* Übergänge: bezahlt nur aus offen/fehlgeschlagen; erlassen nur aus offen/fehlgeschlagen; erstattet nur aus bezahlt und nur mit Grund (`refundReason`, `refundedAt`); mit SumUp bezahlt nicht zurück auf offen; erstattet bleibt erstattet. Jede Änderung steht in `payment.attempts` mit `from`, Station und Grund.
+* Storno einer bezahlten Bestellung braucht einen Grund (Fehler `reason_required`). Die Zahlung bleibt „bezahlt“; Erstattung ist ein eigener Schritt, weil nicht jedes Storno Geld zurück bedeutet.
+* Veranstaltungen mit echten Verkäufen (bezahlt, erstattet oder je bezahlt gewesen; ohne Testbestellungen) lassen sich nicht löschen (Fehler `has_sales`). Annahme: Aufbewahrung 10 Jahre für Aufzeichnungen, daher keine automatische Löschung der Verkaufsdaten. Testbestellungen bleiben löschbar.
+* Umsatz-Export `umsaetze.csv`: eine Zeile je Position bezahlter oder erstatteter Bestellungen ohne Test. Netto und Steuer je Position auf Cent gerundet aus dem Brutto. Erlassene Bestellungen sind kein Umsatz und fehlen. Zeit in Ortszeit des Servers. `umsaetze-summen.csv`: je Verkäufer und Steuersatz, Erstattetes in eigener Spalte und nicht im Umsatz.
+* Neues Artikelfeld `volume` (Menge für die Preisangabe, höchstens 20 Zeichen). Prüfhinweise (Warnung, kein Fehler): Menge fehlt bei Getränken mit Preis, Steuersatz fehlt bei Artikeln mit Preis.
+* Jugendschutz: fester Hinweis „nur ab 18“ für alle alkoholischen Drinks (strenger als nötig für Bier/Wein ab 16, aber einfach und für Cocktails mit Spirituosen richtig). Bar-Marke „ab 18“ für Drink-Positionen ohne „alkoholfrei“ und ohne „ohne Alkohol“.
+* Nicht gebaut: Beleg/Kleinbetragsrechnung für Gäste (keine Pflicht im Kartenbetrieb, Beleg kommt von SumUp), Anzeige von Preisen auf dem Abholmonitor (zeigt keine Karte).
+
+## Artikelarten Speise und Fanartikel (Version 1.15.0, Max 2026-12-12)
+* `kind`: drink | snack | food | merch. `ITEM_KIND_INFO` gibt Bezeichnung und vorgeschlagenen Steuersatz (Getränk 19, Snack 7, Speise 7, Fanartikel 19). Der Satz wird nur vorgeschlagen, wenn noch keiner gesetzt ist; die Entscheidung bleibt beim Menschen.
+* Kein eigener Schalter: Die Art ist ein Feld je Artikel, ohne Auswahl bleibt alles „Getränk“. Fanartikel und Speisen ergeben meist nur mit „Auch kostenpflichtige Artikel“ Sinn, sind aber auch gesponsert möglich (z. B. Gratis-Shirt).
+* Alles außer Getränken nutzt die Snack-Sponsortexte, zählt nicht gegen „davon höchstens Drinks“ und geht nie an die Cocktailmaschine. Jugendschutz-Hinweise und „Menge fehlt“-Warnung nur für Getränke.
+* Allergene: Warnung (kein Fehler), wenn bei Snack oder Speise weder `allergenCodes` noch Freitext gesetzt sind. Gäste sehen `allergenNames` (aus den Codes) und den Freitext.

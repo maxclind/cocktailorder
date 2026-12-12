@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.14.0',
+    version: '1.15.0',
     topics: [
       {
         id: 'start',
@@ -186,7 +186,7 @@ Die Abholung geht auch ohne Monitor: Handys melden „abholbereit“ mit Signalt
         title: 'Snacks, Warenkorb, Preise und Bezahlung',
         sections: [],
         covers: ['stations', 'currency', 'maxItemsPerOrder', 'maxDrinksPerOrder', 'payment'],
-        text: `Neben kostenlosen Drinks kann die Karte später auch Snacks und kostenpflichtige Artikel führen. Das Datenmodell ist vorbereitet, die Bezahlung selbst (SumUp-Kartenleser) ist **noch nicht eingebaut**.
+        text: `Neben kostenlosen Drinks kann die Karte auch Snacks und kostenpflichtige Artikel führen. Bezahlt wird **nur mit Karte**, am gekoppelten SumUp-Terminal oder an einem anderen Kartengerät. Die App nimmt kein Bargeld an (siehe „Nur Kartenzahlung“ unten).
 
 Preise, Verkäufer und Bezahlung erscheinen erst, wenn unter „Grunddaten“ **Auch kostenpflichtige Artikel** eingeschaltet ist, Stationen erst mit **Mehrere Ausgabestationen**. Ist „kostenpflichtig“ aus, gelten alle Artikel als kostenlos, auch wenn früher ein Preis eingetragen war; sie brauchen dann einen Sponsor.
 
@@ -198,28 +198,45 @@ Preise, Verkäufer und Bezahlung erscheinen erst, wenn unter „Grunddaten“ **
 - An der Bar stehen alle Artikel auf einer Karte („Artikel 1 von 2“). Mit mehreren Stationen sieht jede Station ihre Artikel.
 
 ## Felder pro Artikel (unter „Drinks & Kategorien“)
-- **Art:** Drink oder Snack.
+- **Art:** Getränk, Snack, Speise oder Fanartikel. Beim Wählen setzt die App den üblichen Steuersatz, wenn noch keiner gewählt ist: Getränke und Fanartikel 19 %, Snacks und Speisen 7 % (Stand 2026, mit der Steuerberatung abstimmen). Fanartikel haben statt Zutaten optionale Details (z. B. Material, Größen) und keine Allergene.
+- **Allergene:** Bei Snacks und Speisen Pflicht (LMIV). Die angekreuzten Allergene sehen Gäste mit Namen auf der Karte und im Artikel. Ohne Allergene bei „Hinweise zu Allergenen“ „keine“ eintragen, sonst warnt die Prüfung.
+- Für Fanartikel und Speisen am besten eigene Kategorien anlegen (z. B. „Essen“, „Fanartikel“), damit Gäste sie oben als Reiter finden. Sponsortexte für alles außer Getränken stehen unter „Texte“.
 - **Preis** in Euro, leer = kostenlos. Kostenpflichtige Artikel brauchen einen **Verkäufer** (die Organisation, die einnimmt) und werden nicht gesponsert, außer bei der Sponsorregel „pro Drink“.
-- **MwSt.-Satz**, **Station** (z. B. Bar oder Snacktheke), **höchstens pro Bestellung**, **Anfangsbestand** (wird beim Duplizieren wieder eingesetzt) und **Allergene** (die 14 Hauptallergene).
+- **Menge für die Preisangabe**, z. B. „0,3 l“ oder „1 Stück“. Gäste sehen sie neben dem Preis. Bei Getränken mit Preis meldet die Prüfung, wenn sie fehlt.
+- **MwSt.-Satz** (für den Umsatz-Export, die Prüfung meldet fehlende Sätze), **Station** (z. B. Bar oder Snacktheke), **höchstens pro Bestellung**, **Anfangsbestand** (wird beim Duplizieren wieder eingesetzt) und **Allergene** (die 14 Hauptallergene).
 
 ## Stationen, Mengen und Bezahlung
 - **Stationen:** wo Artikel zubereitet bzw. ausgegeben werden. Ab zwei Stationen gibt es an der Bar einen Stationsfilter.
 - **Artikel pro Bestellung:** wie viele Artikel Gäste ohne bevorzugte Gruppe auf einmal bestellen dürfen (1 bis 10).
-- **Bezahlung:** von Hand an der Bar bestätigen oder mit SumUp-Kartenterminal (Solo, siehe unten). Zeitpunkt: vor der Zubereitung oder bei der Ausgabe. Mit „vor der Zubereitung“ lässt sich eine unbezahlte Bestellung nicht weiterschalten.
+- **Bezahlung:** „Karte an eigenem Gerät, an der Bar bestätigen“ oder SumUp-Kartenterminal (Solo, siehe unten). Zeitpunkt: vor der Zubereitung oder bei der Ausgabe. Mit „vor der Zubereitung“ lässt sich eine unbezahlte Bestellung nicht weiterschalten.
 - **Währung** ist Euro.
 
 ## Kartenzahlung mit SumUp Solo
 - Der SumUp-Zugang wird beim Start des Servers gesetzt (SUMUP_API_KEY und SUMUP_MERCHANT_CODE, oder SUMUP_ACCOUNTS je Verkäufer), nie in der Administration. Anleitung: docs/SUMUP.md.
 - Terminal koppeln: Am Solo Menü → Verbindungen → API → Verbinden, den Code unter „Kartenterminals (SumUp Solo)“ eintragen. Jedes Terminal kassiert für einen Verkäufer (oder alle) und optional eine Station.
-- An der Bar: **💳 Karte am Terminal**, der Betrag erscheint auf dem Solo. Nach der Zahlung steht die Bestellung von selbst auf „bezahlt“. Abgelehnt oder ohne Karte nach 2,5 Minuten: „fehlgeschlagen“, neu starten oder **Bar bezahlt**.
-- Server und Terminal brauchen Internet. Ohne Internet kassiert die Bar von Hand.
-- Artikel verschiedener Verkäufer in einer Bestellung kassiert die Bar von Hand.
+- An der Bar: **💳 Karte am Terminal**, der Betrag erscheint auf dem Solo. Nach der Zahlung steht die Bestellung von selbst auf „bezahlt“. In SumUp steht bei jeder Zahlung die Bestellnummer mit den Artikeln und Preisen. Abgelehnt oder ohne Karte nach 2,5 Minuten: „fehlgeschlagen“, neu starten oder an einem anderen Kartengerät kassieren und **Karte anderes Gerät** tippen.
+- Server und Terminal brauchen Internet. Ohne Internet kassiert die Bar an einem anderen Kartengerät (z. B. SumUp-App) und tippt **Karte anderes Gerät**.
+- Artikel verschiedener Verkäufer in einer Bestellung kassiert die Bar ebenso an einem anderen Kartengerät.
 
 ## An der Bar
-Ist die Bezahlung eingeschaltet, zeigt jede kostenpflichtige Bestellung Betrag und Zahlstatus mit den Knöpfen **Bezahlt** und **Erlassen**. Storniert die Bar eine Bestellung, geht der Bestand wieder hoch.
+Ist die Bezahlung eingeschaltet, zeigt jede kostenpflichtige Bestellung Betrag und Zahlstatus:
+- **💳 Karte bezahlt** (bzw. **Karte anderes Gerät** neben dem SumUp-Terminal): Der Gast hat an einem Kartengerät bezahlt. Kein Bargeld annehmen.
+- **Erlassen:** Der Gast bekommt den Artikel gratis, z. B. ohne Karte. Das ist kein Umsatz.
+- **Erstattet …:** Erst das Geld im SumUp-Konto oder am Kartengerät zurückbuchen, dann hier mit Grund festhalten. Mit dem SumUp-Terminal bezahlte Bestellungen lassen sich nicht „zurück auf offen“ setzen.
+- **Storno** einer bezahlten Bestellung braucht einen Grund. Die Zahlung bleibt dabei stehen; Geld zurück heißt zusätzlich „Erstattet“. Storniert die Bar eine Bestellung, geht der Bestand wieder hoch.
+- Alkoholische Drinks tragen an der Bar die Marke **ab 18**. Im Zweifel Ausweis zeigen lassen.
+
+## Nur Kartenzahlung und Pflichten beim Verkauf
+- **Warum kein Bargeld?** Erfasst ein elektronisches System auch Barzahlungen, ist es eine Kasse und braucht eine zertifizierte TSE, Belege und eine Meldung ans Finanzamt (§ 146a AO, Kassensicherungsverordnung). Ein System nur für Kartenzahlung, getrennt von jeder Bargeldkasse, braucht das laut Bundesfinanzministerium nicht. Bargeld deshalb nie über die App führen.
+- **Gäste sehen** über der Karte „Bezahlung nur mit Karte oder Handy, kein Bargeld“, Preise mit Menge und, wenn es alkoholische Drinks gibt, „nur ab 18 Jahren“.
+- **Aufbewahrung:** Jeder Verkauf bleibt mit Artikel, Preis, Steuersatz, Zahlart und SumUp-Transaktionscode gespeichert. Veranstaltungen mit bezahlten Verkäufen lassen sich nicht löschen. Die Datenschutz-Löschung entfernt nur Rufnamen und Kennungen.
+- Das ist keine Rechtsberatung. Vor dem ersten Verkauf mit der Steuerberatung beider Verkäufer abstimmen.
 
 ## Auswertung
-Zusätzlich Anzahl Snacks und Einnahmen pro Verkäufer (bezahlt und offen). Der CSV-Export hat Spalten für Summe, Zahlstatus, Zahlart und Verkäufer.`,
+Zusätzlich Anzahl Snacks und Einnahmen pro Verkäufer (bezahlt und offen). Für die Buchhaltung gibt es unter „Auswertung & Export“ zwei Dateien:
+- **Umsätze je Position:** eine Zeile je verkauftem Artikel mit Datum, Uhrzeit, Bestellnummer, Verkäufer, Menge, Einzelpreis, Steuersatz, Brutto, Netto, Umsatzsteuer, Zahlart, SumUp-Transaktionscode und -ID (zum Abgleich mit dem SumUp-Konto), Erstattung und Storno. Ohne Testbestellungen, Rufnamen und erlassene Artikel.
+- **Umsatzsummen je Verkäufer:** Summen je Verkäufer und Steuersatz, Erstattetes getrennt.
+Beide Dateien nach jeder Veranstaltung an die Buchhaltung beider Verkäufer geben. Dort werden sie 10 Jahre aufbewahrt.`,
       },
       {
         id: 'maschine',
@@ -259,6 +276,7 @@ Gäste wählen am iPad und Handy Größe und Stärke, wenn mehr als ein Eintrag 
         text: `Kennzahlen pro Veranstaltung: Bestellungen, Drinks je Sponsor (gemeinsam gesponserte zählen bei jeder Organisation), Wartezeiten, bevorzugte Gruppen, Aufrufe von Angeboten und Spendenlinks.
 
 - **CSV-Export** aller Bestellungen mit Sponsor, Sponsortext und Gruppe.
+- **Umsätze je Position** und **Umsatzsummen je Verkäufer** für die Buchhaltung, sobald kostenpflichtige Artikel eingeschaltet sind (siehe „Snacks, Warenkorb, Preise und Bezahlung“). Veranstaltungen mit bezahlten Verkäufen lassen sich nicht löschen.
 - **Veranstaltung exportieren** als Datei, um sie auf einem anderen Laptop zu importieren.
 - Testbestellungen (T-Nummern) zählen nicht und lassen sich löschen.`,
       },

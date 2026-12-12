@@ -232,6 +232,19 @@
     </div>`;
   }
 
+  // Preisangabe (Endpreis inkl. MwSt.) und Menge
+  function priceLine(d) {
+    const parts = [d.priceText, d.volume].filter(Boolean);
+    return parts.length ? html`<div class="drink-price">${parts.join(' · ')}</div>` : '';
+  }
+  // Pflichthinweise über der Karte: nur Kartenzahlung, Jugendschutz
+  function legalNotes() {
+    const items = (ev() && ev().drinks) || [];
+    const paid = items.some((d) => d.priceCents > 0);
+    const alcohol = items.some((d) => (d.kind || 'drink') === 'drink' && !d.alcoholFree);
+    return html`${paid ? html`<p class="pay-note">💳 Bezahlung nur mit Karte oder Handy, kein Bargeld. Alle Preise sind Endpreise.</p>` : ''}${alcohol ? html`<p class="age-note">🔞 Alkoholische Drinks gibt es nur ab 18 Jahren. Bitte Ausweis bereithalten.</p>` : ''}`;
+  }
+
   function topBar() {
     const e = ev();
     return html`
@@ -274,8 +287,8 @@
   function renderMenu() {
     const e = ev();
     const cats = e.categories.filter((c) => e.drinks.some((d) => d.categoryId === c.id));
-    const drinks = e.drinks.filter((d) => state.category === 'all' || (state.category === 'af' ? d.alcoholFree : d.categoryId === state.category));
-    const hasAf = e.drinks.some((d) => d.alcoholFree);
+    const drinks = e.drinks.filter((d) => state.category === 'all' || (state.category === 'af' ? isDrink(d) && d.alcoholFree : d.categoryId === state.category));
+    const hasAf = e.drinks.some((d) => isDrink(d) && d.alcoholFree);
     let notice = '';
     const x = exclusive();
     if (x.active && !privileged()) {
@@ -305,13 +318,16 @@
         ${cats.map((c) => html`<button aria-pressed="${state.category === c.id}" data-cat="${c.id}">${c.name}</button>`)}
         ${hasAf && !cats.some((c) => /alkoholfrei/i.test(c.name)) ? html`<button aria-pressed="${state.category === 'af'}" data-cat="af">Alkoholfrei</button>` : ''}
       </nav>
+      ${legalNotes()}
       <div class="menu">${drinks.map((d) => html`
         <button class="drink ${d.soldOut ? 'soldout' : ''}" data-drink="${d.id}" aria-label="${d.name}${d.soldOut ? ', ausverkauft' : ''}">
-          ${d.imageUrl ? html`<img class="drink-img" src="${d.imageUrl}" alt="">` : html`<div class="drink-noimg" aria-hidden="true">${!isDrink(d) ? '🥨' : d.alcoholFree ? '🥤' : '🍹'}</div>`}
+          ${d.imageUrl ? html`<img class="drink-img" src="${d.imageUrl}" alt="">` : html`<div class="drink-noimg" aria-hidden="true">${KIND_ICON[d.kind] || (d.alcoholFree ? '🥤' : '🍹')}</div>`}
           <div class="drink-body">
             <div class="row"><span class="drink-name">${d.name}</span>${d.alcoholFree ? html`<span class="pill badge-af">alkoholfrei</span>` : ''}${d.soldOut ? html`<span class="pill pill-danger">ausverkauft</span>` : ''}</div>
             <div class="drink-desc">${d.shortDescription}</div>
-            <div class="small muted">Zutaten: ${d.ingredients.join(', ')}</div>
+            ${priceLine(d)}
+            ${d.ingredients.length ? html`<div class="small muted">${d.kind === 'merch' ? '' : 'Zutaten: '}${d.ingredients.join(', ')}</div>` : ''}
+            ${d.kind !== 'merch' && allergenText(d) ? html`<div class="small muted">Allergene: ${allergenText(d)}</div>` : ''}
             <div class="drink-sponsor">${sponsorBlock(d)}</div>
           </div>
         </button>`)}
@@ -411,6 +427,8 @@
   // --- Warenkorb (nur wenn mehr als ein Artikel pro Bestellung erlaubt ist)
   const cartMode = () => !!ev() && (ev().maxItemsPerOrder || 1) > 1;
   const isDrink = (d) => (d.kind || 'drink') === 'drink';
+  const KIND_ICON = { snack: '🥨', food: '🍽️', merch: '🎁' };
+  const allergenText = (d) => [...(d.allergenNames || []), d.allergens].filter(Boolean).join(', ');
   function cartLimits() {
     const e = ev();
     const items = e.maxItemsPerOrder || 1;
@@ -463,10 +481,10 @@
         const d = drinkById(x.id);
         if (!d) return '';
         const label = choiceLabelOf(d, x.choice);
-        return html`<li class="cart-line"><div><strong>${d.name}</strong>${label ? html` <span class="choice-text">${label}</span>` : ''}${d.soldOut ? html` <span class="pill pill-danger">ausverkauft</span>` : ''}<div class="small muted">${d.priceText || d.sponsorLine}</div></div>
+        return html`<li class="cart-line"><div><strong>${d.name}</strong>${label ? html` <span class="choice-text">${label}</span>` : ''}${d.soldOut ? html` <span class="pill pill-danger">ausverkauft</span>` : ''}<div class="small muted">${d.priceText ? [d.priceText, d.volume].filter(Boolean).join(' · ') : d.sponsorLine}</div></div>
           <button type="button" class="btn btn-sm btn-ghost" data-act="cart-remove" data-index="${i}" aria-label="${d.name} entfernen">Entfernen</button></li>`;
       })}</ul>
-      ${total ? html`<p class="cart-total">Zu zahlen: <strong>${money(total)}</strong><br><span class="small muted">Bezahlt wird an der Theke.</span></p>` : ''}
+      ${total ? html`<p class="cart-total">Zu zahlen: <strong>${money(total)}</strong><br><span class="small muted">Bezahlt wird an der Theke, nur mit Karte oder Handy.</span></p>` : ''}
       <form id="orderForm" class="stack" style="margin-top:1rem" autocomplete="off">
         <div class="field">
           <label for="callName">Wie dürfen wir dich bei der Abholung rufen?</label>
@@ -498,10 +516,11 @@
         <h2 id="dlgTitle">${d.name}</h2>
         <p style="font-size:1.15rem">${d.shortDescription}</p>
         ${sponsorBlock(d, { big: true })}
-        <h3 style="margin-top:1.25rem">Zutaten</h3>
-        <ul class="ingredients">${d.ingredients.map((i) => html`<li>${i}</li>`)}</ul>
-        <p>${d.alcoholFree ? html`<strong>Alkoholfrei.</strong> ${d.alcoholNote}` : html`<strong>Enthält Alkohol.</strong> ${d.alcoholNote}`}</p>
-        ${d.allergens ? html`<p><strong>Hinweise zu Allergenen:</strong> ${d.allergens}</p>` : ''}
+        ${d.ingredients.length ? html`<h3 style="margin-top:1.25rem">${d.kind === 'merch' ? 'Details' : 'Zutaten'}</h3>
+        <ul class="ingredients">${d.ingredients.map((i) => html`<li>${i}</li>`)}</ul>` : ''}
+        ${priceLine(d)}
+        ${isDrink(d) ? html`<p>${d.alcoholFree ? html`<strong>Alkoholfrei.</strong> ${d.alcoholNote}` : html`<strong>Enthält Alkohol, nur ab 18 Jahren.</strong> ${d.alcoholNote}`}</p>` : !d.alcoholFree && d.alcoholNote ? html`<p><strong>Enthält Alkohol.</strong> ${d.alcoholNote}</p>` : ''}
+        ${d.kind !== 'merch' && allergenText(d) ? html`<p><strong>Allergene:</strong> ${allergenText(d)}</p>` : ''}
         ${d.story ? html`<h3>Warum gibt es diesen Drink bei uns?</h3><p class="story">${d.story}</p>` : ''}
         ${!d.soldOut ? renderChoices(d) : ''}
         ${d.soldOut ? html`<p class="banner banner-danger">Leider gerade ausverkauft. Schau gleich noch einmal vorbei.</p>` : ''}
@@ -519,6 +538,7 @@
       <p style="font-size:1.6rem;font-weight:800;margin:.25rem 0">${d.name}</p>
       ${choiceLabel(d) ? html`<p class="choice-text" style="font-size:1.2rem;margin:0 0 .5rem">${choiceLabel(d)}</p>` : ''}
       ${sponsorBlock(d, { big: true })}
+      ${d.priceText ? html`<p class="cart-total">Zu zahlen: <strong>${[d.priceText, d.volume].filter(Boolean).join(' · ')}</strong><br><span class="small muted">Bezahlt wird an der Theke, nur mit Karte oder Handy.</span></p>` : ''}
       ${privileged() ? html`<p class="member-note">★ ${accGroup().name}: Wir bereiten deine Bestellung bevorzugt zu.</p>${renderExtraDrinks(d)}` : ''}
       <form id="orderForm" class="stack" style="margin-top:1.25rem" autocomplete="off">
         <div class="field">
@@ -530,7 +550,7 @@
         <div class="sheet-actions">
           <button type="button" class="btn btn-lg" data-act="back-detail" ${state.submitting ? 'disabled' : ''}>Zurück</button>
           <button type="submit" class="btn btn-primary btn-xl" ${state.submitting || orderBlocked ? 'disabled' : ''} aria-busy="${state.submitting}">
-            ${state.submitting ? html`<span class="spinner" style="width:24px;height:24px;border-width:3px;margin:0"></span> Wird gesendet …` : 'Drink bestellen'}
+            ${state.submitting ? html`<span class="spinner" style="width:24px;height:24px;border-width:3px;margin:0"></span> Wird gesendet …` : isDrink(d) ? 'Drink bestellen' : 'Jetzt bestellen'}
           </button>
         </div>
       </form>

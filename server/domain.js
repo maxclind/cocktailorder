@@ -73,11 +73,23 @@ const GROUP_DEFAULTS = {
 };
 const GROUP_ACCESS = ['personal', 'link'];
 // --- Snacks und Bezahlung (Datenmodell vorbereitet, Bezahlung selbst noch nicht gebaut) ---
-const ITEM_KINDS = ['drink', 'snack'];
+const ITEM_KINDS = ['drink', 'snack', 'food', 'merch'];
+// Artikelarten mit üblichem Steuersatz (Vorschlag beim Anlegen, nicht verbindlich; seit 2026 Speisen 7 %, Getränke 19 %).
+const ITEM_KIND_INFO = {
+  drink: { label: 'Getränk', vatRate: 19, food: false },
+  snack: { label: 'Snack', vatRate: 7, food: true },
+  food: { label: 'Speise', vatRate: 7, food: true },
+  merch: { label: 'Fanartikel', vatRate: 19, food: false },
+};
+const kindOf = (item) => (ITEM_KINDS.includes(item && item.kind) ? item.kind : 'drink');
 const PAYMENT_MODES = ['none', 'manual', 'sumup_cloud'];
 const PAYMENT_TIMINGS = ['at_pickup', 'before_preparation'];
 const PAYMENT_STATUSES = ['free', 'open', 'pending', 'paid', 'failed', 'waived', 'refunded'];
 const PAYMENT_SETTLED = ['free', 'paid', 'waived'];
+// Zahlungsarten. Die App nimmt kein Bargeld an (sonst wäre sie eine Kasse mit TSE-Pflicht nach § 146a AO):
+// sumup_cloud = Karte am gekoppelten SumUp-Terminal, card_external = Karte an einem anderen Gerät,
+// von Hand bestätigt. manual = Altbestand vor 1.15.0 (Zahlungsart unbekannt).
+const PAYMENT_METHOD_LABELS = { sumup_cloud: 'Karte (SumUp-Terminal)', card_external: 'Karte (anderes Gerät)', manual: 'von Hand bestätigt' };
 const DEFAULT_PAYMENT = { mode: 'none', timing: 'at_pickup', readers: [] };
 const DEFAULT_STATIONS = [{ id: 'bar', name: 'Bar' }];
 // Die 14 Hauptallergene nach LMIV (Anhang II)
@@ -686,11 +698,12 @@ function emptyDrink() {
     soldOut: false,
     sponsorOrgIds: [],
     // Erweiterbarkeit (Snacks, Stationen, Bestand, spätere Bezahlung):
-    kind: 'drink', // drink | snack | ...
+    kind: 'drink', // drink | snack | food (Speise) | merch (Fanartikel), siehe ITEM_KIND_INFO
     stationId: 'bar', // welche Station bereitet den Artikel zu (settings.stations)
     stock: null, // null = unbegrenzt, Zahl = Restbestand; bei 0 automatisch ausverkauft
     initialStock: null, // Startbestand für neue Veranstaltungen (Duplizieren)
     priceCents: null, // null = kostenlos; Ganzzahl in Cent = kostenpflichtig (Bezahlung vorbereitet)
+    volume: '', // Menge für die Preisangabe, z. B. „0,3 l“ oder „1 Stück“
     vatRate: null, // z. B. 19 oder 7
     sellerOrgId: null, // Verkäufer (ein SumUp-Konto gehört genau einem Händler), Pflicht bei Preis
     maxPerOrder: null, // höchstens so viele je Bestellung
@@ -893,7 +906,10 @@ function validateEvent(event) {
     const label = d.name ? `„${d.name}“` : 'ohne Namen';
     if (!String(d.name || '').trim()) issues.push(issue(`drinks.${d.id}.name`, 'Ein veröffentlichter Drink hat keinen Namen.'));
     if (!String(d.shortDescription || '').trim()) issues.push(issue(`drinks.${d.id}.shortDescription`, `Drink ${label}: Die Kurzbeschreibung fehlt.`));
-    if (!(d.ingredients || []).filter((x) => String(x).trim()).length) issues.push(issue(`drinks.${d.id}.ingredients`, `Drink ${label}: Es sind keine Zutaten eingetragen.`));
+    if (kindOf(d) === 'drink' || ITEM_KIND_INFO[kindOf(d)].food) {
+      if (ITEM_KIND_INFO[kindOf(d)].food && !(d.allergenCodes || []).length && !String(d.allergens || '').trim()) issues.push(issue(`drinks.${d.id}.allergenCodes`, `Artikel ${label}: Allergene ankreuzen oder bei „Hinweise zu Allergenen“ „keine“ eintragen. Bei Speisen ist die Angabe Pflicht (LMIV).`, 'warning'));
+    }
+    if (kindOf(d) !== 'merch' && !(d.ingredients || []).filter((x) => String(x).trim()).length) issues.push(issue(`drinks.${d.id}.ingredients`, `Drink ${label}: Es sind keine Zutaten eingetragen.`));
     if (!d.categoryId || !catIds.has(d.categoryId)) issues.push(issue(`drinks.${d.id}.categoryId`, `Drink ${label}: Keine gültige Kategorie gewählt.`));
   }
   const orgIdSet = new Set(orgs.map((o) => o.id));
@@ -923,6 +939,8 @@ function validateEvent(event) {
       if (!d.sellerOrgId) issues.push(issue(`drinks.${d.id}.sellerOrgId`, `Artikel ${label}: Bei einem Preis muss ein Verkäufer (Organisation) gewählt sein.`));
       else if (!orgs.some((o) => o.id === d.sellerOrgId)) issues.push(issue(`drinks.${d.id}.sellerOrgId`, `Artikel ${label}: Der Verkäufer gehört nicht mehr zur Veranstaltung.`));
       if (d.vatRate != null && ![0, 7, 19].includes(Number(d.vatRate))) issues.push(issue(`drinks.${d.id}.vatRate`, `Artikel ${label}: Mehrwertsteuersatz 0, 7 oder 19 %.`, 'warning'));
+      if (d.vatRate == null) issues.push(issue(`drinks.${d.id}.vatRate`, `Artikel ${label}: Steuersatz fehlt. Er wird für den Umsatz-Export gebraucht.`, 'warning'));
+      if ((d.kind || 'drink') === 'drink' && !String(d.volume || '').trim()) issues.push(issue(`drinks.${d.id}.volume`, `Artikel ${label}: Menge fehlt (z. B. 0,3 l). Bei Getränken mit Preis gehört sie zur Preisangabe.`, 'warning'));
       if (pay.mode === 'none') issues.push(issue(`settings.payment.mode`, `Artikel ${label} hat einen Preis, aber die Bezahlung ist aus. Bitte Bezahlart wählen oder den Preis entfernen.`));
     }
     if ((d.allergenCodes || []).some((c) => !ALLERGEN_IDS.includes(c))) issues.push(issue(`drinks.${d.id}.allergenCodes`, `Artikel ${label}: Unbekanntes Allergen.`));
@@ -1067,10 +1085,12 @@ function publicEventView(event) {
           choices: mach && M.recipeVolume(d) > 0 ? { virgin: mach.allowVirgin && M.virginPossible(d) } : null,
           priceCents: isPaidItem(d, event) ? d.priceCents : null,
           priceText: isPaidItem(d, event) ? formatPrice(d.priceCents, s.currency || 'EUR') : '',
+          volume: d.volume || '',
           allergenCodes: d.allergenCodes || [],
+          allergenNames: (d.allergenCodes || []).map((c) => (ALLERGENS.find((a) => a.id === c) || {}).name).filter(Boolean),
           maxPerOrder: d.maxPerOrder || null,
           sponsors: sp.map((o) => ({ id: o.id, name: o.name, logoUrl: o.logoUrl })),
-          sponsorLine: sp.length ? sponsorLine(event, (d.kind || 'drink') === 'snack' ? 'menuSponsorLineSnack' : 'menuSponsorLine', d.name, sp.map((o) => o.name)) : !isPaidItem(d, event) ? '' : fillTemplate(({ ...DEFAULT_TEXTS, ...(s.texts || {}) }).priceLine, { artikel: d.name, drink: d.name, preis: formatPrice(d.priceCents, s.currency || 'EUR') }),
+          sponsorLine: sp.length ? sponsorLine(event, kindOf(d) !== 'drink' ? 'menuSponsorLineSnack' : 'menuSponsorLine', d.name, sp.map((o) => o.name)) : !isPaidItem(d, event) ? '' : fillTemplate(({ ...DEFAULT_TEXTS, ...(s.texts || {}) }).priceLine, { artikel: d.name, drink: d.name, preis: formatPrice(d.priceCents, s.currency || 'EUR') }),
         };
       }),
     donation: publicDonation(event),
@@ -1227,6 +1247,101 @@ function computeStats(event, orders, offerClicks, donationClicks) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Umsätze für die Buchhaltung (Einzelaufzeichnung je Position, ohne Personenbezug)
+
+// Brutto in Netto und Steuer zerlegen, auf Cent gerundet. rate null = nicht angegeben.
+function splitVat(grossCents, rate) {
+  if (!Number.isFinite(Number(rate)) || rate === null) return { netCents: null, vatCents: null };
+  const r = Number(rate);
+  const netCents = Math.round(grossCents / (1 + r / 100));
+  return { netCents, vatCents: grossCents - netCents };
+}
+
+// Eine Zeile je kostenpflichtiger Position echter Bestellungen (ohne Test), die bezahlt, erstattet
+// oder storniert-und-bezahlt ist. Erlassene und offene Bestellungen sind kein Umsatz und fehlen.
+function salesRows(event, orders) {
+  const orgName = (id) => (((event.organizations || []).find((o) => o.id === id)) || {}).name || '';
+  const rows = [];
+  for (const o of orders) {
+    const p = o.payment || {};
+    if (o.test || !p.amountCents || !['paid', 'refunded'].includes(p.status)) continue;
+    for (const l of o.lines) {
+      if (!(l.unitPriceCents > 0)) continue;
+      const qty = l.quantity || 1;
+      const gross = l.unitPriceCents * qty;
+      const { netCents, vatCents } = splitVat(gross, l.vatRate);
+      rows.push({
+        number: o.number,
+        paidAt: p.paidAt || o.createdAt,
+        seller: orgName(l.sellerOrgId),
+        sellerOrgId: l.sellerOrgId || null,
+        item: l.name,
+        kind: l.kind || 'drink',
+        quantity: qty,
+        unitPriceCents: l.unitPriceCents,
+        vatRate: l.vatRate == null ? null : Number(l.vatRate),
+        grossCents: gross,
+        netCents,
+        vatCents,
+        paymentStatus: p.status,
+        method: PAYMENT_METHOD_LABELS[p.method] || p.method || '',
+        transactionCode: p.transactionCode || '',
+        transactionId: p.transactionId || '',
+        clientTransactionId: p.method === 'sumup_cloud' ? p.clientTransactionId || '' : '',
+        cancelled: o.status === 'cancelled',
+        cancelReason: o.cancelReason || '',
+        refundReason: p.refundReason || '',
+        refundedAt: p.refundedAt || null,
+      });
+    }
+  }
+  return rows.sort((a, b) => String(a.paidAt).localeCompare(String(b.paidAt)) || String(a.number).localeCompare(String(b.number)));
+}
+
+// Summen je Verkäufer und Steuersatz. Erstattete Positionen zählen nicht zum Umsatz und stehen
+// in einer eigenen Spalte.
+function salesTotals(rows) {
+  const m = new Map();
+  for (const r of rows) {
+    const k = `${r.sellerOrgId || ''}|${r.vatRate == null ? '' : r.vatRate}`;
+    if (!m.has(k)) m.set(k, { seller: r.seller, vatRate: r.vatRate, quantity: 0, grossCents: 0, netCents: 0, vatCents: 0, refundedCents: 0 });
+    const t = m.get(k);
+    if (r.paymentStatus === 'refunded') { t.refundedCents += r.grossCents; continue; }
+    t.quantity += r.quantity;
+    t.grossCents += r.grossCents;
+    if (r.netCents != null) { t.netCents += r.netCents; t.vatCents += r.vatCents; }
+  }
+  return [...m.values()].sort((a, b) => a.seller.localeCompare(b.seller) || (b.vatRate || 0) - (a.vatRate || 0));
+}
+
+// Beschreibung für die Kartenzahlung bei SumUp (dort unter „Umsätze“ sichtbar, höchstens 100 Zeichen):
+// Bestellnummer und kostenpflichtige Artikel, gleiche Artikel zusammengefasst, z. B.
+// „A-001: 2× Mule 4,50; 1× Brezel 2,50“. Passt nicht alles hinein, endet sie mit „…“.
+function checkoutDescription(order, max = 100) {
+  const groups = new Map();
+  for (const l of order.lines || []) {
+    if (!(l.unitPriceCents > 0)) continue;
+    const k = `${l.name}|${l.unitPriceCents}`;
+    if (!groups.has(k)) groups.set(k, { name: l.name, cents: l.unitPriceCents, qty: 0 });
+    groups.get(k).qty += l.quantity || 1;
+  }
+  let out = `${order.number}:`;
+  let first = true;
+  for (const g of groups.values()) {
+    const part = `${first ? ' ' : '; '}${g.qty}× ${g.name} ${(g.cents / 100).toFixed(2).replace('.', ',')}`;
+    if ((out + part).length > max) return out.length + 2 <= max ? `${out}${first ? ' ' : '; '}…`.slice(0, max) : `${out.slice(0, max - 1)}…`;
+    out += part;
+    first = false;
+  }
+  return out;
+}
+
+// Hat die Veranstaltung echte Verkäufe? Dann darf sie wegen der Aufbewahrungspflicht nicht gelöscht werden.
+function hasRecordedSales(orders) {
+  return orders.some((o) => !o.test && o.payment && o.payment.amountCents > 0 && (['paid', 'refunded'].includes(o.payment.status) || (o.payment.attempts || []).some((a) => a.status === 'paid')));
+}
+
 module.exports = {
   uniqueSlug,
   DEFAULT_DONATION,
@@ -1241,10 +1356,18 @@ module.exports = {
   GROUP_ACCESS,
   WORKFLOWS,
   ITEM_KINDS,
+  ITEM_KIND_INFO,
+  kindOf,
   PAYMENT_MODES,
   PAYMENT_TIMINGS,
   PAYMENT_STATUSES,
   PAYMENT_SETTLED,
+  PAYMENT_METHOD_LABELS,
+  splitVat,
+  salesRows,
+  salesTotals,
+  hasRecordedSales,
+  checkoutDescription,
   DEFAULT_PAYMENT,
   ALLERGENS,
   ALLERGEN_IDS,
