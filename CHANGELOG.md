@@ -3,7 +3,7 @@
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
 ## 1.16.1 – 2026-12-12
-- **Hilfe Spenden:** Klickweg für einen SumUp-Spendenlink mit frei wählbarem Betrag (Zahlungslinks → Offener Betrag, Keine Umsatzsteuer, wiederverwendbarer Link), auch als Hinweis am Feld „SumUp-Zahlungslink“ in der Administration.
+- **Hilfe Spenden:** Klickweg für einen SumUp-Spendenlink mit frei wählbarem Betrag (Zahlungslinks → Offener Betrag, damit automatisch wiederverwendbar), auch als Hinweis am Feld „SumUp-Zahlungslink“ in der Administration.
 
 ## 1.16.0 – 2026-12-12
 - **Pfand:** neues Artikelfeld „Pfand in € je Stück“ (z. B. Becherpfand), auch bei gesponserten Drinks. Gäste sehen „zzgl. 2,00 € Pfand“, der Betrag kommt zur Bestellung dazu, SumUp zeigt „Pfand“ in der Beschreibung. **Pfandrückgabe nur auf die Karte der Bestellung, nie bar:** Mit dem SumUp-Terminal bezahlt, erstattet die Bar das Pfand über SumUp (Teil-Erstattung); sonst wird die Erstattung am Kartengerät festgehalten. Pfand und Rückgaben stehen im Umsatz-Export als eigene Zeilen. Eine volle Erstattung ist nach einer Pfandrückgabe gesperrt.
