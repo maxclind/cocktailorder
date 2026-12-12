@@ -1059,7 +1059,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         mobileOrdering: ev.settings.mobileOrdering,
         workflow: D.WORKFLOWS.includes(ev.settings.workflow) ? ev.settings.workflow : 'full',
         stations: D.stations(ev),
-        payment: { mode: D.paymentSettings(ev).mode, timing: D.paymentSettings(ev).timing, readers: D.paymentSettings(ev).readers.map((r) => ({ id: r.id, name: r.name, stationId: r.stationId, sellerOrgId: r.sellerOrgId })), sumupReady: sumup.configured() },
+        payment: { mode: D.paymentSettings(ev).mode, timing: D.paymentSettings(ev).timing, readers: D.paymentSettings(ev).readers.map((r) => ({ id: r.id, name: r.name, stationId: r.stationId, sellerOrgId: r.sellerOrgId })), sumupReady: sumup.configured(), sharedAccount: sharedSumUpAccount(ev) },
         priorityGroups: D.priorityGroups(ev).filter((g) => D.groupOn(ev, g)).map((g) => ({ id: g.id, name: g.name, label: g.label, access: g.access, state: D.groupState(g), window: g.window, from: g.from, until: g.until })),
         drinks: ev.drinks.map((d) => ({ id: d.id, name: d.name, status: d.status, soldOut: d.soldOut, noStock: noStock.has(d.id), stock: d.stock, stationId: D.itemStation(ev, d), priceCents: D.isPaidItem(d, ev) ? d.priceCents : null, depositCents: D.depositOf(d, ev) || null, kind: d.kind, recipe: d.recipe, sponsors: D.resolveSponsors(ev, d).map((o) => o.name) })),
         categories: ev.categories,
@@ -1448,11 +1448,23 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   const PAY_WAIT_MS = 150 * 1000; // so lange wartet die Bar auf die Karte
   const PAY_LATE_MS = 10 * 60 * 1000; // so lange wird nach einem Ergebnis gesucht (auch nach Abbruch)
 
-  // Verkäufer einer Bestellung: genau eine Organisation, sonst kann ein Terminal nicht kassieren
+  // Verkäufer einer Bestellung und das SumUp-Konto, das kassiert. Mehrere Verkäufer gehen nur,
+  // wenn alle über dasselbe Konto kassieren (SUMUP_API_KEY für alle); dann kassieren nur Terminals
+  // ohne festen Verkäufer.
   function orderSeller(ev, order) {
     const ids = [...new Set(order.lines.filter((l) => (l.unitPriceCents || 0) > 0 || (l.depositCents || 0) > 0).map((l) => l.sellerOrgId || null))];
-    if (ids.length !== 1) return { error: ids.length ? 'Diese Bestellung hat Artikel von mehreren Verkäufern. Bitte von Hand kassieren.' : 'Nichts zu bezahlen.' };
-    return { org: ev.organizations.find((o) => o.id === ids[0]) || null, orgId: ids[0] };
+    if (!ids.length) return { error: 'Nichts zu bezahlen.' };
+    const orgs = ids.map((id) => ev.organizations.find((o) => o.id === id) || null);
+    if (ids.length === 1) return { org: orgs[0], orgId: ids[0], acc: sumup.accountFor(orgs[0]) };
+    const accs = orgs.map((o) => sumup.accountFor(o));
+    if (accs[0] && accs.every((a) => a === accs[0])) return { org: orgs[0], orgId: null, acc: accs[0], mixed: true };
+    return { error: 'Diese Bestellung hat Artikel von Verkäufern mit eigenen SumUp-Konten. Ein Terminal kassiert nur für ein Konto: bitte je Verkäufer am eigenen Kartengerät kassieren und dann „Karte anderes Gerät“ tippen.', orgId: null };
+  }
+  // Kassieren alle Verkäufer der Veranstaltung über ein gemeinsames SumUp-Konto?
+  function sharedSumUpAccount(ev) {
+    const ids = [...new Set(ev.drinks.filter((d) => D.isPaidItem(d, ev) || (d.depositCents || 0) > 0).map((d) => d.sellerOrgId).filter(Boolean))];
+    const accs = ids.map((id) => sumup.accountFor(ev.organizations.find((o) => o.id === id) || null));
+    return !!accs.length && !!accs[0] && accs.every((a) => a === accs[0]);
   }
   function readersFor(ev, order, sellerOrgId) {
     const all = D.paymentSettings(ev).readers;
@@ -1483,14 +1495,14 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     if (D.paymentSettings(ev).mode !== 'sumup_cloud') throw new HttpError(409, 'Kartenzahlung per SumUp ist für diese Veranstaltung nicht eingeschaltet.');
     const p = order.payment || {};
     if (!p.amountCents) throw new HttpError(409, 'Diese Bestellung ist kostenlos.', { code: 'free' });
-    if (D.PAYMENT_SETTLED.includes(p.status)) throw new HttpError(409, 'Diese Bestellung ist schon bezahlt.', { code: 'settled' });
+    if (D.PAYMENT_DONE.includes(p.status)) throw new HttpError(409, p.status === 'refunded' ? 'Diese Bestellung ist schon erstattet.' : 'Diese Bestellung ist schon bezahlt.', { code: 'settled' });
     if (p.status === 'pending') throw new HttpError(409, 'Am Terminal läuft schon eine Zahlung für diese Bestellung.', { code: 'pending' });
     const seller = orderSeller(ev, order);
     if (seller.error) throw new HttpError(409, seller.error, { code: 'mixed_sellers' });
     const readers = readersFor(ev, order, seller.orgId);
     const reader = body.readerId ? readers.find((r) => r.id === body.readerId) : readers[0];
-    if (!reader) throw new HttpError(409, 'Für diesen Verkäufer ist kein Terminal gekoppelt (Administration, „Drinks & Kategorien“, Bezahlung).', { code: 'no_reader' });
-    const acc = sumup.accountFor(seller.org);
+    if (!reader) throw new HttpError(409, seller.mixed ? 'Für Bestellungen mehrerer Verkäufer braucht es ein Terminal ohne festen Verkäufer („alle Verkäufer“).' : 'Für diesen Verkäufer ist kein Terminal gekoppelt (Administration, „Drinks & Kategorien“, Bezahlung).', { code: 'no_reader' });
+    const acc = seller.acc;
     let clientTransactionId;
     try {
       clientTransactionId = await sumup.checkout(acc, reader.id, { amountCents: p.amountCents, currency: p.currency || 'EUR', description: D.checkoutDescription(order) });
@@ -1521,7 +1533,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const p = order.payment || {};
     if (p.status !== 'pending') throw new HttpError(409, 'Am Terminal läuft gerade keine Zahlung.');
     const seller = orderSeller(ev, order);
-    try { await sumup.terminate(sumup.accountFor(seller.org), p.readerId); } catch { /* Terminal evtl. schon fertig, das Ergebnis kommt über die Abfrage */ }
+    try { await sumup.terminate(seller.acc || sumup.accountFor(null), p.readerId); } catch { /* Terminal evtl. schon fertig, das Ergebnis kommt über die Abfrage */ }
     const updated = await setPayment(order.id, (pp) => {
       if (pp.status !== 'pending') return false;
       pp.status = 'open';
@@ -1541,17 +1553,17 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       const ev = await repo.getActiveEvent();
       if (!ev || D.paymentSettings(ev).mode !== 'sumup_cloud') return;
       const now = Date.now();
-      const orders = (await repo.listOrders({ eventId: ev.id })).filter((o) => o.payment && o.payment.clientTransactionId && !D.PAYMENT_SETTLED.includes(o.payment.status)
+      const orders = (await repo.listOrders({ eventId: ev.id })).filter((o) => o.payment && o.payment.clientTransactionId && !D.PAYMENT_DONE.includes(o.payment.status)
         && (o.payment.attempts || []).some((a) => a.clientTransactionId === o.payment.clientTransactionId && now - Date.parse(a.at) < PAY_LATE_MS));
       let any = false;
       for (const o of orders) {
         const seller = orderSeller(ev, o);
-        const acc = sumup.accountFor(seller.org);
+        const acc = seller.acc || sumup.accountFor(null);
         let t = null;
         try { t = await sumup.transaction(acc, o.payment.clientTransactionId); } catch { continue; }
         const started = Date.parse(((o.payment.attempts || []).find((a) => a.clientTransactionId === o.payment.clientTransactionId) || {}).at || 0);
         const updated = await setPayment(o.id, (pp) => {
-          if (pp.clientTransactionId !== o.payment.clientTransactionId || D.PAYMENT_SETTLED.includes(pp.status)) return false;
+          if (pp.clientTransactionId !== o.payment.clientTransactionId || D.PAYMENT_DONE.includes(pp.status)) return false;
           if (t && t.status === 'SUCCESSFUL') {
             pp.status = 'paid';
             pp.paidAt = D.nowIso();
@@ -1715,7 +1727,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       if (p.method !== 'sumup_cloud' || !p.transactionId) throw new HttpError(409, 'Diese Bestellung wurde nicht am SumUp-Terminal bezahlt. Pfand am Kartengerät erstatten und hier bestätigen.', { code: 'external_needed' });
       const seller = orderSeller(ev, order);
       try {
-        await sumup.refund(sumup.accountFor(seller.org), p.transactionId, cents);
+        await sumup.refund(seller.acc || sumup.accountFor(seller.org), p.transactionId, cents);
       } catch (err) {
         throw new HttpError(409, `SumUp hat die Erstattung nicht ausgeführt: ${err.message} Pfand im SumUp-Konto oder in der SumUp-App erstatten und hier „anderswo erstattet“ wählen.`, { code: 'refund_failed' });
       }

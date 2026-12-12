@@ -2,6 +2,13 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.16.3 – 2026-12-12
+Befunde der Generalprobe am Laptop:
+- **Erstattung bleibt erstattet:** Wurde eine am SumUp-Terminal bezahlte Bestellung kurz danach (innerhalb von 10 Minuten) storniert und als „Erstattet“ erfasst, setzte der SumUp-Abgleich sie wieder auf „bezahlt“. Dadurch zählten Umsatz-Export, Summen und DATEV den Betrag als Umsatz. Der Abgleich lässt erstattete Bestellungen jetzt in Ruhe, und am Terminal lassen sie sich nicht erneut kassieren.
+- **Mehrere Verkäufer am Terminal:** Bestellungen mit Artikeln verschiedener Verkäufer (z. B. Thekenbestellung Brezel + Tasche) lassen sich jetzt am Terminal kassieren, wenn alle Verkäufer über ein gemeinsames SumUp-Konto laufen (Terminal ohne festen Verkäufer). Mit eigenen Konten je Verkäufer zeigt die Bar statt eines fehlenden Knopfs einen Hinweis, wie zu kassieren ist; ebenso, wenn für einen Verkäufer kein Terminal gekoppelt ist.
+- **Spendentext bei Bestellungen mit Preis:** Unter Bestellungen mit Preis oder Pfand steht nicht mehr „Dein Drink ist und bleibt kostenlos“, sondern der neue **Text nach einem Kauf** (Freiwillige Spende, nur mit kostenpflichtigen Artikeln). Der Abholmonitor lässt „der Drink bleibt kostenlos“ weg, sobald es Artikel mit Preis oder Pfand gibt (nur beim Standardtext).
+- **Adresse der Bestellseite:** Die Prüfung vor dem Öffnen warnt, wenn die WLAN- oder öffentliche Adresse nicht auf „/m“ endet. Sonst führen Verfolgen-QR, Mitglieder- und Gruppenlinks auf die Geräteauswahl.
+
 ## 1.16.2 – 2026-12-12
 - **Bestelltexte je Artikelart:** Am Gäste-iPad und Handy heißt der Bestellknopf nur bei einem Drink „Drink bestellen“, bei Snacks, Speisen und Fanartikeln „Jetzt bestellen“ (seit 1.15.0, jetzt mit Browser-Test abgesichert). Neu: Die Bestätigung am Handy sagt bei Bestellungen mit Snack, Speise oder Fanartikel „Deine Bestellung wird vorbereitet / ist abholbereit“ statt „Dein Drink“, der Hinweis zum Signalton ebenso. Die Überschrift zur Geschichte lautet ohne Drink „Warum gibt es das bei uns?“. Der Browser-Tab heißt „Bestellen“. Der Standard-Abholhinweis sagt „wann deine Bestellung bereit ist“; Veranstaltungen mit dem alten, unveränderten Standardtext werden beim Start umgestellt, eigene Texte bleiben.
 

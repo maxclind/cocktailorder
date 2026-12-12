@@ -583,7 +583,7 @@
       <p style="margin-top:1rem"><button class="btn btn-primary" data-act="add-offer">+ Angebot hinzufügen</button></p>`;
   }
 
-  const DONATION_DEFAULTS = { enabled: false, headline: 'Magst du die Vereinsarbeit unterstützen?', text: 'Dein Drink ist und bleibt kostenlos. Wenn du magst, freuen wir uns über eine Spende, ganz freiwillig.', options: [], monitorOptionId: null, monitorText: 'Unterstütze die Vereinsarbeit: QR-Code scannen und spenden. Ganz freiwillig, der Drink bleibt kostenlos.' };
+  const DONATION_DEFAULTS = { enabled: false, headline: 'Magst du die Vereinsarbeit unterstützen?', text: 'Dein Drink ist und bleibt kostenlos. Wenn du magst, freuen wir uns über eine Spende, ganz freiwillig.', options: [], monitorOptionId: null, monitorText: 'Unterstütze die Vereinsarbeit: QR-Code scannen und spenden. Ganz freiwillig, der Drink bleibt kostenlos.', paidText: 'Danke für deinen Einkauf! Wenn du magst, freuen wir uns zusätzlich über eine Spende für die Vereinsarbeit, ganz freiwillig.' };
   const DONATION_TYPES = {
     girocode: { title: 'GiroCode (SEPA-Überweisung)', help: 'QR-Code für die Banking-App. Kostenlos, kein Anbieterkonto nötig. Das Geld kommt direkt aufs Vereinskonto.' },
     paypal: { title: 'PayPal-Spendenlink', help: 'Link aus dem PayPal-Spenden-Button (paypal.com/donate/?hosted_button_id=…) oder ein paypal.me-Link.' },
@@ -597,12 +597,13 @@
     dn.options = dn.options || [];
     const issues = (state.saved && state.saved.issues ? state.saved.issues : []).filter((i) => i.path.startsWith('settings.donation'));
     return html`<h2>Freiwillige Spende</h2>
-      <p class="muted">Nach der Bestellung sehen Gäste unter der Bestätigung, wie sie die Vereinsarbeit unterstützen können: auf dem iPad als QR-Code, auf dem Handy als Link bzw. Bankdaten. Der Drink bleibt immer kostenlos, die App fragt nie nach Geld und erfährt nichts über Zahlungen. Bezahlt wird direkt bei der Bank, bei PayPal oder bei SumUp.</p>
+      <p class="muted">Nach der Bestellung sehen Gäste unter der Bestätigung, wie sie die Vereinsarbeit unterstützen können: auf dem iPad als QR-Code, auf dem Handy als Link bzw. Bankdaten. Die Spende ist immer freiwillig, die App erfährt nichts über Spendenzahlungen. Bezahlt wird direkt bei der Bank, bei PayPal oder bei SumUp.</p>
       <section class="card stack">
         ${check('settings.donation.enabled', 'Spendenmöglichkeiten nach der Bestellung anzeigen', 'data-rerender')}
         <div class="form-grid">
           ${f('Überschrift', text('settings.donation.headline', 'maxlength="100"'), '', true)}
           ${f('Text', area('settings.donation.text', 'rows="2" maxlength="300"'), 'Bitte deutlich machen, dass es freiwillig ist.', true)}
+          ${d.settings.features && d.settings.features.paid ? f('Text nach einem Kauf', area('settings.donation.paidText', 'rows="2" maxlength="300"'), 'Erscheint statt „Text“, wenn die Bestellung etwas kostet (Preis oder Pfand). Dort also nicht „kostenlos“ schreiben.', true) : ''}
         </div>
       </section>
       ${issues.length ? html`<ul class="issues">${issueItems(issues)}</ul>` : ''}
