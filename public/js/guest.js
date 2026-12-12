@@ -234,13 +234,13 @@
 
   // Preisangabe (Endpreis inkl. MwSt.) und Menge
   function priceLine(d) {
-    const parts = [d.priceText, d.volume].filter(Boolean);
+    const parts = [d.priceText, d.volume, d.depositText].filter(Boolean);
     return parts.length ? html`<div class="drink-price">${parts.join(' · ')}</div>` : '';
   }
   // Pflichthinweise über der Karte: nur Kartenzahlung, Jugendschutz
   function legalNotes() {
     const items = (ev() && ev().drinks) || [];
-    const paid = items.some((d) => d.priceCents > 0);
+    const paid = items.some((d) => d.priceCents > 0 || d.depositCents > 0);
     const alcohol = items.some((d) => (d.kind || 'drink') === 'drink' && !d.alcoholFree);
     return html`${paid ? html`<p class="pay-note">💳 Bezahlung nur mit Karte oder Handy, kein Bargeld. Alle Preise sind Endpreise.</p>` : ''}${alcohol ? html`<p class="age-note">🔞 Alkoholische Drinks gibt es nur ab 18 Jahren. Bitte Ausweis bereithalten.</p>` : ''}`;
   }
@@ -449,7 +449,7 @@
     return '';
   }
   const money = (cents) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: ev().currency || 'EUR' }).format((cents || 0) / 100);
-  const cartTotal = () => state.cart.reduce((n, x) => n + ((drinkById(x.id) || {}).priceCents || 0), 0);
+  const cartTotal = () => state.cart.reduce((n, x) => n + ((drinkById(x.id) || {}).priceCents || 0) + ((drinkById(x.id) || {}).depositCents || 0), 0);
   function choiceLabelOf(d, c) {
     if (!c) return '';
     const o = choiceOptions(d);
@@ -481,7 +481,7 @@
         const d = drinkById(x.id);
         if (!d) return '';
         const label = choiceLabelOf(d, x.choice);
-        return html`<li class="cart-line"><div><strong>${d.name}</strong>${label ? html` <span class="choice-text">${label}</span>` : ''}${d.soldOut ? html` <span class="pill pill-danger">ausverkauft</span>` : ''}<div class="small muted">${d.priceText ? [d.priceText, d.volume].filter(Boolean).join(' · ') : d.sponsorLine}</div></div>
+        return html`<li class="cart-line"><div><strong>${d.name}</strong>${label ? html` <span class="choice-text">${label}</span>` : ''}${d.soldOut ? html` <span class="pill pill-danger">ausverkauft</span>` : ''}<div class="small muted">${d.priceText || d.depositText ? [d.priceText, d.volume, d.depositText].filter(Boolean).join(' · ') : d.sponsorLine}</div></div>
           <button type="button" class="btn btn-sm btn-ghost" data-act="cart-remove" data-index="${i}" aria-label="${d.name} entfernen">Entfernen</button></li>`;
       })}</ul>
       ${total ? html`<p class="cart-total">Zu zahlen: <strong>${money(total)}</strong><br><span class="small muted">Bezahlt wird an der Theke, nur mit Karte oder Handy.</span></p>` : ''}
@@ -538,7 +538,7 @@
       <p style="font-size:1.6rem;font-weight:800;margin:.25rem 0">${d.name}</p>
       ${choiceLabel(d) ? html`<p class="choice-text" style="font-size:1.2rem;margin:0 0 .5rem">${choiceLabel(d)}</p>` : ''}
       ${sponsorBlock(d, { big: true })}
-      ${d.priceText ? html`<p class="cart-total">Zu zahlen: <strong>${[d.priceText, d.volume].filter(Boolean).join(' · ')}</strong><br><span class="small muted">Bezahlt wird an der Theke, nur mit Karte oder Handy.</span></p>` : ''}
+      ${d.priceText || d.depositText ? html`<p class="cart-total">Zu zahlen: <strong>${[d.priceText, d.volume, d.depositText].filter(Boolean).join(' · ')}</strong><br><span class="small muted">Bezahlt wird an der Theke, nur mit Karte oder Handy.</span></p>` : ''}
       ${privileged() ? html`<p class="member-note">★ ${accGroup().name}: Wir bereiten deine Bestellung bevorzugt zu.</p>${renderExtraDrinks(d)}` : ''}
       <form id="orderForm" class="stack" style="margin-top:1.25rem" autocomplete="off">
         <div class="field">
@@ -598,6 +598,7 @@
         ? html`<p class="small muted sound-note">🔔 Ton ist an. Lass diese Seite offen und den Bildschirm an, dann meldet sich dein Handy, sobald dein Drink abholbereit ist.</p>`
         : html`<p class="sound-note"><button class="btn btn-lg" data-act="sound-on">🔔 Ton einschalten</button><span class="small muted" style="display:block;margin-top:.4rem">Dann meldet sich dein Handy mit einem Signalton, sobald dein Drink abholbereit ist. Seite bitte offen lassen.</span></p>`) : ''}
       <p class="muted" style="font-size:1.1rem">${e.texts.pickupHint}</p>
+      ${MODE === 'mobile' && o.receiptUrl ? html`<p><a class="btn" href="${o.receiptUrl}" target="_blank" rel="noopener">🧾 Beleg ansehen</a></p>` : ''}
       ${o.member ? html`<p class="member-note">★ Mitgliederbestellung: Du bist an der Bar vorgezogen. Danke, dass du dabei bist!</p>` : ''}
       ${o.test ? html`<p class="pill pill-warn">Testbestellung</p>` : ''}
       ${MODE === 'kiosk' && e.trackOnPhone && o.idempotencyKey && o.status !== 'cancelled' ? html`<div class="card offer track-phone" data-track="${trackLink(o)}" style="max-width:640px;margin:1.5rem auto 0;text-align:left"><img class="qr" src="${qrUrl(trackLink(o))}" alt="QR-Code: Bestellung am Handy verfolgen"><div><strong>📱 Bestellung am Handy verfolgen</strong><p class="small muted" style="margin:.3rem 0 0">Scannen und die Seite offen lassen: Dein Handy meldet sich mit einem Signalton, sobald ${o.number} abholbereit ist.</p></div></div>` : ''}

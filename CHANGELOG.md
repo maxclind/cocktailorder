@@ -2,6 +2,12 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.16.0 – 2026-12-12
+- **Pfand:** neues Artikelfeld „Pfand in € je Stück“ (z. B. Becherpfand), auch bei gesponserten Drinks. Gäste sehen „zzgl. 2,00 € Pfand“, der Betrag kommt zur Bestellung dazu, SumUp zeigt „Pfand“ in der Beschreibung. **Pfandrückgabe nur auf die Karte der Bestellung, nie bar:** Mit dem SumUp-Terminal bezahlt, erstattet die Bar das Pfand über SumUp (Teil-Erstattung); sonst wird die Erstattung am Kartengerät festgehalten. Pfand und Rückgaben stehen im Umsatz-Export als eigene Zeilen. Eine volle Erstattung ist nach einer Pfandrückgabe gesperrt.
+- **Beleg für Gäste:** Jede bezahlte Bestellung hat einen Beleg unter einer zufälligen Adresse (/beleg/…) mit Verkäufer, Anschrift, Steuernummer, Artikeln, Steuersätzen, Pfand und SumUp-Transaktion. Am Handy „Beleg ansehen“, an der Bar „Beleg-QR zeigen“. Neue Felder „Anschrift“ und „Steuernummer oder USt-IdNr.“ bei den Organisationen; die Prüfung warnt, wenn ein Verkäufer keine Anschrift hat. Über den Internetzugang ist der Beleg ebenfalls erreichbar (Caddyfile ergänzt).
+- **DATEV-Export:** unter „Auswertung & Export“ je Verkäufer ein Buchungsstapel im DATEV-Format (EXTF 700) mit Kontenrahmen SKR 03/04, einstellbaren Konten sowie Berater- und Mandantennummer je Verkäufer.
+- **Barcode-Scanner an der Bar:** Feld „🔎 Scannen oder Nr.“ oben in der Bar. Artikel-Barcode öffnet die Thekenbestellung mit dem Artikel, Beleg-QR oder Bestellnummer öffnet die Bestellung mit Pfandrückgabe und Beleg. Neues Artikelfeld „Barcode“. Die Thekenbestellung nimmt jetzt mehrere Artikel auf (bis zu 10, die Drink-Grenze gilt weiter).
+
 ## 1.15.0 – 2026-12-12
 - **Nur Kartenzahlung:** Die App nimmt kein Bargeld mehr an, damit sie keine Kasse mit TSE-Pflicht ist (§ 146a AO). An der Bar heißt „Bezahlt“ jetzt **💳 Karte bezahlt** bzw. neben dem SumUp-Terminal **Karte anderes Gerät** (statt „Bar bezahlt“); gespeichert wird die Zahlart „Karte (anderes Gerät)“. Hinweis „Nur Kartenzahlung, kein Bargeld annehmen“ an jeder offenen Zahlung.
 - **Bezahlte Verkäufe bleiben erhalten:** Veranstaltungen mit bezahlten Verkäufen lassen sich nicht mehr löschen. Storno einer bezahlten Bestellung nur mit Grund. Neu **Erstattet …** mit Pflichtgrund; mit SumUp bezahlte Bestellungen lassen sich nicht mehr „zurück auf offen“ setzen, erlassen nur offene. Jede Änderung steht mit Zeit, Station und Grund im Zahlungsverlauf.

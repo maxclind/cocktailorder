@@ -13,7 +13,7 @@
     { id: 'perDrink', title: 'Sponsoren pro Drink festlegen', help: 'Jeder Drink bekommt eine oder mehrere Organisationen.' },
   ];
   // Leerer Drink (gleiche Felder wie emptyDrink im Server)
-  const newDrink = () => ({ id: `drk_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: '', categoryId: state.draft && state.draft.categories[0] ? state.draft.categories[0].id : null, shortDescription: '', ingredients: [], allergens: '', alcoholFree: false, alcoholNote: '', imageUrl: '', story: '', recipe: { amounts: '', steps: '', garnish: '', glass: '', items: [] }, status: 'hidden', soldOut: false, sponsorOrgIds: [], kind: 'drink', stationId: 'bar', stock: null, initialStock: null, priceCents: null, vatRate: null, sellerOrgId: null, maxPerOrder: null, allergenCodes: [] });
+  const newDrink = () => ({ id: `drk_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: '', categoryId: state.draft && state.draft.categories[0] ? state.draft.categories[0].id : null, shortDescription: '', ingredients: [], allergens: '', alcoholFree: false, alcoholNote: '', imageUrl: '', story: '', recipe: { amounts: '', steps: '', garnish: '', glass: '', items: [] }, status: 'hidden', soldOut: false, sponsorOrgIds: [], kind: 'drink', stationId: 'bar', stock: null, initialStock: null, priceCents: null, vatRate: null, sellerOrgId: null, maxPerOrder: null, allergenCodes: [], depositCents: null, barcode: '' });
   const CBY = window.CB_COCKTAILBERRY;
   // Rezeptzeilen geändert → Mengentext für die Bar neu erzeugen
   const syncRecipeText = (dr) => { if (dr.recipe && (dr.recipe.items || []).length) dr.recipe.amounts = CBY.amountsText(dr.recipe.items); };
@@ -393,6 +393,8 @@
           ${f('Anzeigename (Pflicht)', text(`organizations.#${o.id}.name`, 'required'), 'So erscheint die Organisation beim Drink, z. B. „verdigado eG“.')}
           ${f('Kurzname (optional)', text(`organizations.#${o.id}.shortName`))}
           ${f('Website', url(`organizations.#${o.id}.website`))}
+          ${feat(d).paid ? f('Anschrift (für Belege)', area(`organizations.#${o.id}.address`, 'rows="3" maxlength="300" placeholder="Straße Nr.\nPLZ Ort"'), 'Pflichtangabe auf dem Beleg, wenn die Organisation verkauft.') : ''}
+          ${feat(d).paid ? f('Steuernummer oder USt-IdNr. (freiwillig)', text(`organizations.#${o.id}.taxId`, 'maxlength="40"'), 'Erscheint auf dem Beleg, wenn eingetragen.') : ''}
           ${f('Logo', media(`organizations.#${o.id}.logoUrl`, 'image/*'), 'Ergänzt den Namen, ersetzt ihn aber nicht.', true)}
           ${f('Kurzvorstellung', area(`organizations.#${o.id}.description`), '', true)}
         </div></div>`)}
@@ -533,7 +535,9 @@
             ${fe.paid ? f('Preis in € (leer = kostenlos)', html`<input type="text" inputmode="decimal" data-priceeuro="${dr.id}" value="${euro(dr.priceCents)}" placeholder="z. B. 3,50">`) : ''}
             ${f('Menge für die Preisangabe', text(`drinks.#${dr.id}.volume`, 'maxlength="20" placeholder="z. B. 0,3 l"'), fe.paid ? 'Wird neben dem Preis gezeigt. Bei Getränken mit Preis Pflicht (Preisangabenverordnung).' : 'Freiwillig, z. B. 0,3 l.')}
             ${fe.paid ? f('Mehrwertsteuer', select(`drinks.#${dr.id}.vatRate`, [{ value: '19', label: '19 %' }, { value: '7', label: '7 %' }, { value: '0', label: '0 %' }], { empty: '– nicht angegeben –' })) : ''}
-            ${fe.paid ? f('Verkäufer (bei Preis Pflicht)', select(`drinks.#${dr.id}.sellerOrgId`, orgOptions(), { empty: '– keiner –' })) : ''}
+            ${fe.paid ? f('Pfand in € je Stück (leer = kein Pfand)', html`<input type="text" inputmode="decimal" data-depositeuro="${dr.id}" value="${euro(dr.depositCents)}" placeholder="z. B. 2,00">`, 'Z. B. Becherpfand. Geht auch bei gesponserten Drinks. Zurück gibt es das Pfand nur auf die Karte der Bestellung, nie bar.') : ''}
+            ${fe.paid ? f('Verkäufer (bei Preis oder Pfand Pflicht)', select(`drinks.#${dr.id}.sellerOrgId`, orgOptions(), { empty: '– keiner –' })) : ''}
+            ${fe.paid ? f('Barcode (freiwillig)', text(`drinks.#${dr.id}.barcode`, 'maxlength="40" inputmode="numeric" placeholder="z. B. EAN vom Etikett"'), 'Für den Barcode-Scanner an der Theke: Scannen legt den Artikel in die Thekenbestellung.') : ''}
             ${fe.stations ? f('Station', select(`drinks.#${dr.id}.stationId`, stationOpts, { empty: false }), 'Wo der Artikel zubereitet bzw. ausgegeben wird.') : ''}
             ${fe.machine && (dr.kind || 'drink') === 'drink' ? html`<div class="f"><label class="check"><input type="checkbox" data-bind="drinks.#${dr.id}.viaMachine" ${dr.viaMachine !== false ? 'checked' : ''}> Mixt die Maschine</label><small>Nur mit Zutaten und Mengen. Aus: die Bar mixt von Hand.</small></div>` : ''}
             ${f('Höchstens pro Bestellung', num(`drinks.#${dr.id}.maxPerOrder`, 'min="1" placeholder="ohne Grenze"'))}
@@ -1142,6 +1146,31 @@ Bis bald am Stand!`;
     return html`<div class="bars">${rows.map((r) => html`<div class="barrow"><span>${r[labelKey]}</span><div class="barfill" style="width:${(r[valueKey] / max) * 100}%"></div><strong>${r[valueKey]}</strong></div>`)}</div>`;
   }
 
+  // DATEV-Export: Kontenrahmen, Konten und je Verkäufer Berater- und Mandantennummer
+  function datevPanel(d) {
+    const dv = (d.settings && d.settings.datev) || {};
+    const def = dv.chart === 'SKR04' ? { transit: '1460', revenue19: '4400', revenue7: '4300', revenue0: '4200' } : { transit: '1360', revenue19: '8400', revenue7: '8300', revenue0: '8200' };
+    const sellerIds = [...new Set(d.drinks.filter((x) => x.sellerOrgId && ((x.priceCents || 0) > 0 || (x.depositCents || 0) > 0)).map((x) => x.sellerOrgId))];
+    const sellers = d.organizations.filter((o) => sellerIds.includes(o.id));
+    const acc = (k, label) => f(label, text(`settings.datev.${k}`, `inputmode="numeric" maxlength="8" placeholder="${def[k]}"`));
+    return html`<details class="card" style="margin:0 0 1rem"><summary><strong>DATEV-Export für die Steuerberatung</strong></summary>
+      <p class="small muted">Buchungsstapel im DATEV-Format, je Verkäufer eine Datei: je Bestellung und Steuersatz eine Buchung Geldtransit an Erlöse, Erstattungen und Pfandrückgaben als Gegenbuchung. Leere Konten = Standardkonten. Vor dem ersten Einsatz einmal mit der Steuerberatung testweise importieren und die Konten abstimmen.</p>
+      <div class="form-grid">
+        ${f('Kontenrahmen', select('settings.datev.chart', [{ value: 'SKR03', label: 'SKR 03' }, { value: 'SKR04', label: 'SKR 04' }], { empty: false, rerender: true }))}
+        ${acc('transit', 'Geldtransit (SumUp-Auszahlungen)')}
+        ${acc('revenue19', 'Erlöse 19 %')}
+        ${acc('revenue7', 'Erlöse 7 %')}
+        ${acc('revenue0', 'Erlöse ohne Steuer')}
+      </div>
+      ${sellers.length ? sellers.map((o) => html`<div class="row" style="margin-top:.75rem;align-items:flex-end;flex-wrap:wrap">
+        <strong style="min-width:10rem">${o.name}</strong>
+        ${f('Beraternummer', text(`settings.datev.sellers.${o.id}.advisorNumber`, 'inputmode="numeric" maxlength="7"'))}
+        ${f('Mandantennummer', text(`settings.datev.sellers.${o.id}.clientNumber`, 'inputmode="numeric" maxlength="5"'))}
+        <a class="btn btn-sm" href="/api/admin/events/${d.id}/datev.csv?seller=${encodeURIComponent(o.id)}">DATEV-Datei herunterladen</a></div>`) : html`<p class="small muted">Noch kein Artikel mit Preis oder Pfand und Verkäufer.</p>`}
+      <p class="small muted">Erst speichern, dann herunterladen.</p>
+    </details>`;
+  }
+
   function viewStats() {
     const st = state.stats;
     const d = state.draft;
@@ -1150,7 +1179,7 @@ Bis bald am Stand!`;
       <div class="row" style="margin-bottom:1rem"><button class="btn btn-sm" data-act="reload-stats">Aktualisieren</button>
         <a class="btn btn-sm" href="/api/admin/events/${d.id}/orders.csv">Bestellungen als CSV</a>
         ${feat(d).paid ? html`<a class="btn btn-sm" href="/api/admin/events/${d.id}/umsaetze.csv">Umsätze je Position (Buchhaltung)</a><a class="btn btn-sm" href="/api/admin/events/${d.id}/umsaetze-summen.csv">Umsatzsummen je Verkäufer</a>` : ''}</div>
-      ${feat(d).paid ? html`<p class="small muted" style="margin:-.5rem 0 1rem">Nach jeder Veranstaltung mit Verkauf beide Umsatz-Dateien an die Buchhaltung beider Verkäufer geben. Sie werden dort 10 Jahre aufbewahrt. Veranstaltungen mit bezahlten Verkäufen lassen sich nicht löschen.</p>` : ''}
+      ${feat(d).paid ? html`<p class="small muted" style="margin:-.5rem 0 1rem">Nach jeder Veranstaltung mit Verkauf beide Umsatz-Dateien an die Buchhaltung beider Verkäufer geben. Sie werden dort 10 Jahre aufbewahrt. Veranstaltungen mit bezahlten Verkäufen lassen sich nicht löschen.</p>${datevPanel(d)}` : ''}
       <div>
         <a class="btn btn-sm" href="/api/admin/events/${d.id}/export.json">Veranstaltung exportieren (JSON)</a></div>
       <div class="kpis">
@@ -1236,6 +1265,12 @@ Bis bald am Stand!`;
   // Eingaben in gebundene Felder
   main.addEventListener('input', (e) => {
     const el = e.target;
+    if (el.dataset.depositeuro) {
+      const dr = state.draft.drinks.find((x) => x.id === el.dataset.depositeuro);
+      const v = el.value.trim().replace(/\s|€/g, '').replace(',', '.');
+      if (dr) { dr.depositCents = v === '' ? null : Number.isFinite(Number(v)) ? Math.round(Number(v) * 100) : dr.depositCents; changed(); }
+      return;
+    }
     if (el.dataset.priceeuro) {
       const dr = state.draft.drinks.find((x) => x.id === el.dataset.priceeuro);
       const v = el.value.trim().replace(/\s|€/g, '').replace(',', '.');

@@ -76,6 +76,9 @@ Die **Stand-iPads bleiben immer der lokale Bestellweg**, auch wenn Internet oder
 * **Mitgliederlinks verschicken**: Für Links, die per E-Mail rausgehen, die öffentliche HTTPS-Adresse (Variante B) verwenden. Ein Link mit der WLAN-Adresse funktioniert nur am Stand.
 * **Storno** und **Rückgängig**: Jede Karte hat „Stornieren“ (mit Rückfrage). „Doch nicht ausgegeben“ und „Storno zurücknehmen“ stehen im Verlauf.
 * **Bezahlung** (nur wenn in der Administration eingeschaltet): kostenpflichtige Bestellungen zeigen Betrag und Zahlstatus, nach der Kartenzahlung „Karte bezahlt“ (bzw. „Karte anderes Gerät“) tippen, sonst „Erlassen“. **Kein Bargeld annehmen**, auch nicht nebenbei über die App. Storno einer bezahlten Bestellung und „Erstattet …“ brauchen einen Grund; Geld zuerst im SumUp-Konto bzw. am Kartengerät zurückbuchen. Mit „Vor der Zubereitung“ lässt sich eine unbezahlte Bestellung nicht weiterschalten. Ab zwei Stationen filtert „Station“ oben die Karten.
+* **Pfand zurück** (ab 1.16.0): nur gegen Beleg oder Bestellnummer und **nur auf die Karte der Bestellung, nie bar**. Beleg-QR oder Nummer ins Feld „🔎 Scannen oder Nr.“ oben in der Bar scannen oder tippen, Stückzahl wählen. Mit dem SumUp-Terminal bezahlt: „Auf die Karte erstatten (SumUp)“. Lehnt SumUp ab oder wurde anders bezahlt: erst in der SumUp-App bzw. im SumUp-Konto erstatten, dann „Am Kartengerät erstattet“. Becher ohne Beleg: kein Geld zurück, gern als Spende behalten.
+* **Beleg**: Gäste am Handy sehen nach der Zahlung „Beleg ansehen“. Für Gäste vom iPad oder der Theke: Bestellung öffnen, „Beleg-QR zeigen“, Gast scannt.
+* **Barcode-Scanner** (USB oder Bluetooth, arbeitet als Tastatur): ins Feld „🔎 Scannen oder Nr.“ scannen. Ein Artikel-Barcode öffnet die Thekenbestellung, weitere Scans in deren Feld „Barcode scannen“ legen Artikel dazu. Für Beleg-QR-Codes braucht es einen 2D-Scanner.
 * **Zwei Geräte gleichzeitig**: Wenn ein anderes Gerät die Bestellung inzwischen geändert hat, erscheint ein Hinweis und die Ansicht lädt neu. Nichts wird doppelt verbucht.
 
 ## Netzprobleme: was passiert und was tun
@@ -104,6 +107,6 @@ Logos, Drinkbilder und Einstiegsvideos am besten in der Administration **hochlad
 ## Nach einer Veranstaltung mit Verkauf
 
 1. Veranstaltung beenden.
-2. In der Administration unter „Auswertung & Export“ **Umsätze je Position** und **Umsatzsummen je Verkäufer** herunterladen.
+2. In der Administration unter „Auswertung & Export“ **Umsätze je Position** und **Umsatzsummen je Verkäufer** herunterladen, falls die Steuerberatung DATEV nutzt zusätzlich je Verkäufer die **DATEV-Datei** (Berater- und Mandantennummer einmal eintragen).
 3. Beide Dateien an die Buchhaltung beider Verkäufer geben (je Verkäufer die eigenen Zeilen). Dort 10 Jahre aufbewahren, zusammen mit den Tagesberichten aus dem SumUp-Konto.
 4. Die Veranstaltung bleibt in der App erhalten und lässt sich nicht löschen. Die Datenschutz-Löschung entfernt nur Rufnamen und Kennungen, die Verkaufsdaten bleiben.

@@ -103,6 +103,11 @@ function createSumUp({ apiUrl = 'https://api.sumup.com', apiKey = '', merchantCo
       if (!id) throw new SumUpError('SumUp hat die Zahlung ohne Kennung angenommen. Bitte am Terminal prüfen.', { code: 'NO_ID' });
       return id;
     },
+    // Teil-Erstattung einer Kartenzahlung (z. B. Pfand). SumUp erwartet den Betrag in Euro, Antwort 204.
+    async refund(acc, transactionId, amountCents) {
+      if (!transactionId) throw new SumUpError('Zu dieser Zahlung fehlt die SumUp-Transaktions-ID.', { code: 'NO_ID' });
+      await call(acc, 'POST', `/v0.1/me/refund/${encodeURIComponent(transactionId)}`, { amount: Number((Math.round(amountCents) / 100).toFixed(2)) });
+    },
     async terminate(acc, readerId) {
       await call(acc, 'POST', `${m(acc)}/readers/${encodeURIComponent(readerId)}/terminate`);
     },

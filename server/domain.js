@@ -92,6 +92,12 @@ const PAYMENT_SETTLED = ['free', 'paid', 'waived'];
 const PAYMENT_METHOD_LABELS = { sumup_cloud: 'Karte (SumUp-Terminal)', card_external: 'Karte (anderes Gerät)', manual: 'von Hand bestätigt' };
 const DEFAULT_PAYMENT = { mode: 'none', timing: 'at_pickup', readers: [] };
 const DEFAULT_STATIONS = [{ id: 'bar', name: 'Bar' }];
+// DATEV-Export (Buchungsstapel). Leere Konten = Standardkonten des Kontenrahmens.
+const DATEV_CHARTS = {
+  SKR03: { transit: '1360', revenue19: '8400', revenue7: '8300', revenue0: '8200' },
+  SKR04: { transit: '1460', revenue19: '4400', revenue7: '4300', revenue0: '4200' },
+};
+const DEFAULT_DATEV = { chart: 'SKR03', transit: '', revenue19: '', revenue7: '', revenue0: '', sellers: {} };
 // Die 14 Hauptallergene nach LMIV (Anhang II)
 const ALLERGENS = [
   ['gluten', 'Glutenhaltiges Getreide'], ['crustaceans', 'Krebstiere'], ['eggs', 'Eier'], ['fish', 'Fisch'],
@@ -165,6 +171,14 @@ function migrateFeatures(event) {
 // Ein Artikel ist nur kostenpflichtig, wenn er einen Preis hat und die Veranstaltung bezahlte Artikel erlaubt.
 const isPaidItem = (item, event) => Number.isInteger(item && item.priceCents) && item.priceCents > 0 && (!event || features(event).paid);
 
+// Pfand je Stück (Cent), nur mit eingeschalteten kostenpflichtigen Artikeln. Pfand gibt es auch auf
+// gesponserte Drinks (Becherpfand); die Bestellung ist dann kostenpflichtig, der Drink bleibt kostenlos.
+const depositOf = (item, event) => (Number.isInteger(item && item.depositCents) && item.depositCents > 0 && (!event || features(event).paid) ? item.depositCents : 0);
+// Kostet der Artikel etwas (Preis oder Pfand)? Dann braucht er einen Verkäufer.
+const hasCharge = (item, event) => isPaidItem(item, event) || depositOf(item, event) > 0;
+// Steuersatz für Pfand: wie der Artikel (Pfand teilt das Schicksal der Hauptleistung), sonst der übliche Satz der Art.
+const depositVatRate = (item) => (item.vatRate == null || item.vatRate === '' ? ITEM_KIND_INFO[kindOf(item)].vatRate : Number(item.vatRate));
+
 // Gruppe wirkt nur, wenn sie aktiv ist und bevorzugte Gruppen eingeschaltet sind.
 const groupOn = (event, g) => !!(g && g.active) && features(event).groups;
 
@@ -219,7 +233,7 @@ function migrateItems(event) {
       delete d.station;
       changed = true;
     }
-    for (const [k, v] of [['vatRate', null], ['sellerOrgId', null], ['maxPerOrder', null], ['initialStock', null], ['allergenCodes', []]]) {
+    for (const [k, v] of [['vatRate', null], ['sellerOrgId', null], ['maxPerOrder', null], ['initialStock', null], ['allergenCodes', []], ['depositCents', null], ['barcode', '']]) {
       if (!(k in d)) { d[k] = v; changed = true; }
     }
   }
@@ -658,6 +672,7 @@ function emptyEvent(name) {
       maxItemsPerOrder: 1, // Artikel je normaler Bestellung (Gruppen: drinksPerOrder)
       maxDrinksPerOrder: 1, // davon Getränke je normaler Bestellung (Rest: Snacks)
       payment: { ...DEFAULT_PAYMENT, readers: [] },
+      datev: { ...DEFAULT_DATEV, sellers: {} }, // DATEV-Export, siehe datevSettings()
       privacy: { retentionDays: DEFAULT_RETENTION_DAYS, text: '' }, // leer = Standardtext DEFAULT_PRIVACY_TEXT
       exclusiveWindows: [],
       donation: { ...DEFAULT_DONATION, options: [] },
@@ -708,11 +723,13 @@ function emptyDrink() {
     sellerOrgId: null, // Verkäufer (ein SumUp-Konto gehört genau einem Händler), Pflicht bei Preis
     maxPerOrder: null, // höchstens so viele je Bestellung
     allergenCodes: [], // 14 Hauptallergene nach LMIV, zusätzlich zum Freitext
+    depositCents: null, // Pfand je Stück in Cent (z. B. Becher), null = kein Pfand
+    barcode: '', // Artikelcode für den Barcode-Scanner an der Theke (z. B. EAN)
   };
 }
 
 function emptyOrganization() {
-  return { id: newId('org'), name: '', shortName: '', logoUrl: '', description: '', website: '' };
+  return { id: newId('org'), name: '', shortName: '', logoUrl: '', description: '', website: '', address: '', taxId: '' };
 }
 
 function emptyOffer() {
@@ -935,6 +952,11 @@ function validateEvent(event) {
     const label = d.name ? `„${d.name}“` : 'ohne Namen';
     if (features(event).stations && d.stationId && !stationIds.has(d.stationId)) issues.push(issue(`drinks.${d.id}.stationId`, `Artikel ${label}: Die Station gibt es nicht mehr.`));
     if (d.priceCents != null && !(Number.isInteger(d.priceCents) && d.priceCents >= 0)) issues.push(issue(`drinks.${d.id}.priceCents`, `Artikel ${label}: Der Preis ist ungültig.`));
+    if (d.depositCents != null && !(Number.isInteger(d.depositCents) && d.depositCents >= 0)) issues.push(issue(`drinks.${d.id}.depositCents`, `Artikel ${label}: Das Pfand ist ungültig.`));
+    if (!isPaidItem(d, event) && depositOf(d, event)) {
+      if (!d.sellerOrgId) issues.push(issue(`drinks.${d.id}.sellerOrgId`, `Artikel ${label}: Beim Pfand muss ein Verkäufer (Organisation) gewählt sein. Er bekommt das Pfand und erstattet es.`));
+      if (pay.mode === 'none') issues.push(issue(`settings.payment.mode`, `Artikel ${label} hat Pfand, aber die Bezahlung ist aus. Bitte Bezahlart wählen oder das Pfand entfernen.`));
+    }
     if (isPaidItem(d, event)) {
       if (!d.sellerOrgId) issues.push(issue(`drinks.${d.id}.sellerOrgId`, `Artikel ${label}: Bei einem Preis muss ein Verkäufer (Organisation) gewählt sein.`));
       else if (!orgs.some((o) => o.id === d.sellerOrgId)) issues.push(issue(`drinks.${d.id}.sellerOrgId`, `Artikel ${label}: Der Verkäufer gehört nicht mehr zur Veranstaltung.`));
@@ -945,8 +967,23 @@ function validateEvent(event) {
     }
     if ((d.allergenCodes || []).some((c) => !ALLERGEN_IDS.includes(c))) issues.push(issue(`drinks.${d.id}.allergenCodes`, `Artikel ${label}: Unbekanntes Allergen.`));
   }
+  // Barcodes müssen eindeutig sein, sonst weiß der Scanner nicht, welcher Artikel gemeint ist.
+  const codes = new Map();
+  for (const d of event.drinks || []) {
+    const c = String(d.barcode || '').trim();
+    if (!c) continue;
+    if (codes.has(c)) issues.push(issue(`drinks.${d.id}.barcode`, `Artikel „${d.name}“: Den Barcode ${c} hat schon „${codes.get(c)}“.`));
+    else codes.set(c, d.name);
+  }
+  // Belege: Name und Anschrift des Verkäufers gehören auf jeden Beleg (Kleinbetragsrechnung, § 33 UStDV).
+  if (pay.mode !== 'none') {
+    for (const id of new Set(published.filter((d) => hasCharge(d, event) && d.sellerOrgId).map((d) => d.sellerOrgId))) {
+      const o = orgs.find((x) => x.id === id);
+      if (o && !String(o.address || '').trim()) issues.push(issue(`organizations.${o.id}.address`, `Organisation „${o.name}“ verkauft, aber die Anschrift fehlt. Sie steht auf dem Beleg für Gäste.`, 'warning'));
+    }
+  }
   if (pay.mode === 'sumup_cloud') {
-    const paidSellers = new Set(published.filter((d) => isPaidItem(d, event) && d.sellerOrgId).map((d) => d.sellerOrgId));
+    const paidSellers = new Set(published.filter((d) => hasCharge(d, event) && d.sellerOrgId).map((d) => d.sellerOrgId));
     if (paidSellers.size && !pay.readers.length) issues.push(issue('settings.payment.readers', 'Kartenzahlung per SumUp: Es ist noch kein Terminal gekoppelt. Bis dahin kassiert die Bar von Hand.', 'warning'));
     for (const id of paidSellers) if (pay.readers.length && !pay.readers.some((r) => !r.sellerOrgId || r.sellerOrgId === id)) issues.push(issue('settings.payment.readers', `Kartenzahlung: Für ${(orgs.find((o) => o.id === id) || {}).name || 'einen Verkäufer'} ist kein Terminal gekoppelt.`, 'warning'));
     if (paidSellers.size > 1 && Number(s.maxItemsPerOrder || 1) > 1) issues.push(issue('settings.payment.readers', 'Mehrere Verkäufer und Warenkorb: Bestellungen mit Artikeln verschiedener Verkäufer kassiert die Bar von Hand, weil ein Terminal nur für ein Konto kassiert.', 'warning'));
@@ -1085,6 +1122,8 @@ function publicEventView(event) {
           choices: mach && M.recipeVolume(d) > 0 ? { virgin: mach.allowVirgin && M.virginPossible(d) } : null,
           priceCents: isPaidItem(d, event) ? d.priceCents : null,
           priceText: isPaidItem(d, event) ? formatPrice(d.priceCents, s.currency || 'EUR') : '',
+          depositCents: depositOf(d, event) || null,
+          depositText: depositOf(d, event) ? `${isPaidItem(d, event) ? 'zzgl. ' : ''}${formatPrice(depositOf(d, event), s.currency || 'EUR')} Pfand` : '',
           volume: d.volume || '',
           allergenCodes: d.allergenCodes || [],
           allergenNames: (d.allergenCodes || []).map((c) => (ALLERGENS.find((a) => a.id === c) || {}).name).filter(Boolean),
@@ -1258,42 +1297,76 @@ function splitVat(grossCents, rate) {
   return { netCents, vatCents: grossCents - netCents };
 }
 
+// Pfand einer Bestellung: je Position Stückzahl, Betrag und schon zurückgegebene Stück.
+// payment.depositReturns = [{ at, units, cents, method, by, lines: [{ lineId, units, cents, vatRate }] }]
+function depositSummary(order) {
+  const returned = new Map();
+  for (const r of (order.payment && order.payment.depositReturns) || []) for (const x of r.lines || []) returned.set(x.lineId, (returned.get(x.lineId) || 0) + x.units);
+  const lines = [];
+  for (const l of order.lines || []) {
+    if (!(l.depositCents > 0)) continue;
+    const units = l.quantity || 1;
+    const back = Math.min(units, returned.get(l.lineId) || 0);
+    lines.push({ lineId: l.lineId, name: l.name, unitCents: l.depositCents, vatRate: l.depositVatRate == null ? null : Number(l.depositVatRate), units, returnedUnits: back, openUnits: units - back });
+  }
+  const sum = (f) => lines.reduce((n, x) => n + f(x), 0);
+  return { lines, units: sum((x) => x.units), cents: sum((x) => x.units * x.unitCents), returnedUnits: sum((x) => x.returnedUnits), returnedCents: sum((x) => x.returnedUnits * x.unitCents), openUnits: sum((x) => x.openUnits) };
+}
+
+// Verteilt eine Pfandrückgabe von n Stück auf die Positionen (in Bestellreihenfolge).
+function allocateDepositReturn(order, units) {
+  const out = [];
+  let left = units;
+  for (const x of depositSummary(order).lines) {
+    if (left <= 0) break;
+    const n = Math.min(left, x.openUnits);
+    if (n > 0) { out.push({ lineId: x.lineId, units: n, cents: n * x.unitCents, vatRate: x.vatRate }); left -= n; }
+  }
+  return left > 0 ? null : out;
+}
+
+const RETURN_METHOD_LABELS = { sumup_refund: 'Erstattung SumUp', card_external: 'Erstattung anderes Gerät' };
+
 // Eine Zeile je kostenpflichtiger Position echter Bestellungen (ohne Test), die bezahlt, erstattet
 // oder storniert-und-bezahlt ist. Erlassene und offene Bestellungen sind kein Umsatz und fehlen.
+// Pfand steht als eigene Zeile („Pfand …“), Pfandrückgaben als negative Zeile am Tag der Rückgabe.
 function salesRows(event, orders) {
   const orgName = (id) => (((event.organizations || []).find((o) => o.id === id)) || {}).name || '';
   const rows = [];
   for (const o of orders) {
     const p = o.payment || {};
     if (o.test || !p.amountCents || !['paid', 'refunded'].includes(p.status)) continue;
+    const base = (l) => ({
+      number: o.number,
+      paidAt: p.paidAt || o.createdAt,
+      seller: orgName(l.sellerOrgId),
+      sellerOrgId: l.sellerOrgId || null,
+      paymentStatus: p.status,
+      method: PAYMENT_METHOD_LABELS[p.method] || p.method || '',
+      transactionCode: p.transactionCode || '',
+      transactionId: p.transactionId || '',
+      clientTransactionId: p.method === 'sumup_cloud' ? p.clientTransactionId || '' : '',
+      cancelled: o.status === 'cancelled',
+      cancelReason: o.cancelReason || '',
+      refundReason: p.refundReason || '',
+      refundedAt: p.refundedAt || null,
+    });
+    const row = (l, item, kind, qty, unit, rate, extra = {}) => {
+      const gross = unit * qty;
+      const { netCents, vatCents } = splitVat(gross, rate);
+      rows.push({ ...base(l), item, kind, quantity: qty, unitPriceCents: unit, vatRate: rate == null ? null : Number(rate), grossCents: gross, netCents, vatCents, ...extra });
+    };
     for (const l of o.lines) {
-      if (!(l.unitPriceCents > 0)) continue;
       const qty = l.quantity || 1;
-      const gross = l.unitPriceCents * qty;
-      const { netCents, vatCents } = splitVat(gross, l.vatRate);
-      rows.push({
-        number: o.number,
-        paidAt: p.paidAt || o.createdAt,
-        seller: orgName(l.sellerOrgId),
-        sellerOrgId: l.sellerOrgId || null,
-        item: l.name,
-        kind: l.kind || 'drink',
-        quantity: qty,
-        unitPriceCents: l.unitPriceCents,
-        vatRate: l.vatRate == null ? null : Number(l.vatRate),
-        grossCents: gross,
-        netCents,
-        vatCents,
-        paymentStatus: p.status,
-        method: PAYMENT_METHOD_LABELS[p.method] || p.method || '',
-        transactionCode: p.transactionCode || '',
-        transactionId: p.transactionId || '',
-        clientTransactionId: p.method === 'sumup_cloud' ? p.clientTransactionId || '' : '',
-        cancelled: o.status === 'cancelled',
-        cancelReason: o.cancelReason || '',
-        refundReason: p.refundReason || '',
-        refundedAt: p.refundedAt || null,
-      });
+      if (l.unitPriceCents > 0) row(l, l.name, l.kind || 'drink', qty, l.unitPriceCents, l.vatRate);
+      if (l.depositCents > 0) row(l, `Pfand ${l.name}`, 'deposit', qty, l.depositCents, l.depositVatRate);
+    }
+    const lineById = new Map(o.lines.map((l) => [l.lineId, l]));
+    for (const r of p.depositReturns || []) {
+      for (const x of r.lines || []) {
+        const l = lineById.get(x.lineId) || {};
+        row(l, `Pfandrückgabe ${l.name || ''}`.trim(), 'deposit_return', -x.units, l.depositCents || Math.round(x.cents / x.units), x.vatRate, { paidAt: r.at, method: RETURN_METHOD_LABELS[r.method] || r.method || '' });
+      }
     }
   }
   return rows.sort((a, b) => String(a.paidAt).localeCompare(String(b.paidAt)) || String(a.number).localeCompare(String(b.number)));
@@ -1326,6 +1399,12 @@ function checkoutDescription(order, max = 100) {
     if (!groups.has(k)) groups.set(k, { name: l.name, cents: l.unitPriceCents, qty: 0 });
     groups.get(k).qty += l.quantity || 1;
   }
+  for (const l of order.lines || []) {
+    if (!(l.depositCents > 0)) continue;
+    const k = `Pfand|${l.depositCents}`;
+    if (!groups.has(k)) groups.set(k, { name: 'Pfand', cents: l.depositCents, qty: 0 });
+    groups.get(k).qty += l.quantity || 1;
+  }
   let out = `${order.number}:`;
   let first = true;
   for (const g of groups.values()) {
@@ -1335,6 +1414,149 @@ function checkoutDescription(order, max = 100) {
     first = false;
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Beleg für Gäste (freiwillig, ohne TSE; die App ist keine Kasse, weil sie kein Bargeld annimmt)
+
+// Nur für bezahlte oder erstattete Bestellungen. Enthält, was auf eine Kleinbetragsrechnung gehört:
+// Name und Anschrift des Verkäufers, Datum, Menge und Bezeichnung, Endbetrag und Steuersatz.
+function receiptView(event, order) {
+  const p = order.payment || {};
+  if (!p.amountCents || !['paid', 'refunded'].includes(p.status)) return null;
+  const cur = p.currency || (event.settings && event.settings.currency) || 'EUR';
+  const orgs = event.organizations || [];
+  const bySeller = new Map();
+  const seller = (id) => {
+    if (!bySeller.has(id)) {
+      const o = orgs.find((x) => x.id === id) || {};
+      bySeller.set(id, { name: o.name || '', address: o.address || '', taxId: o.taxId || '', lines: [], vat: new Map(), totalCents: 0 });
+    }
+    return bySeller.get(id);
+  };
+  const add = (sl, name, qty, unit, rate) => {
+    const total = unit * qty;
+    sl.lines.push({ name, quantity: qty, unitCents: unit, totalCents: total, vatRate: rate == null ? null : Number(rate) });
+    sl.totalCents += total;
+    if (total) {
+      const k = rate == null ? '' : String(Number(rate));
+      const v = sl.vat.get(k) || { vatRate: rate == null ? null : Number(rate), grossCents: 0 };
+      v.grossCents += total;
+      sl.vat.set(k, v);
+    }
+  };
+  const free = [];
+  for (const l of order.lines || []) {
+    const qty = l.quantity || 1;
+    if (l.unitPriceCents > 0) add(seller(l.sellerOrgId || ''), l.name, qty, l.unitPriceCents, l.vatRate);
+    else free.push({ name: l.name, quantity: qty, sponsors: (l.sponsors || []).map((x) => x.name).filter(Boolean) });
+    if (l.depositCents > 0) add(seller(l.sellerOrgId || ''), `Pfand ${l.name}`, qty, l.depositCents, l.depositVatRate);
+  }
+  const sellers = [...bySeller.values()].map((sl) => ({
+    ...sl,
+    vat: [...sl.vat.values()].map((v) => ({ ...v, ...splitVat(v.grossCents, v.vatRate) })).sort((a, b) => (b.vatRate || 0) - (a.vatRate || 0)),
+  }));
+  const dep = depositSummary(order);
+  return {
+    number: order.number,
+    eventName: event.name || '',
+    test: !!order.test,
+    paidAt: p.paidAt || order.createdAt,
+    currency: cur,
+    status: p.status,
+    method: PAYMENT_METHOD_LABELS[p.method] || '',
+    transactionCode: p.transactionCode || '',
+    sellers,
+    free,
+    totalCents: p.amountCents,
+    depositReturns: (p.depositReturns || []).map((r) => ({ at: r.at, units: r.units, cents: r.cents, method: RETURN_METHOD_LABELS[r.method] || '' })),
+    depositOpenUnits: dep.openUnits,
+    refundedAt: p.status === 'refunded' ? p.refundedAt || null : null,
+    refundReason: p.status === 'refunded' ? p.refundReason || '' : '',
+  };
+}
+
+// ---------------------------------------------------------------------------
+// DATEV-Export (Buchungsstapel im DATEV-Format, Formatversion 700, Kategorie 21)
+
+function datevSettings(event) {
+  const raw = (event.settings && event.settings.datev) || {};
+  const chart = DATEV_CHARTS[raw.chart] ? raw.chart : 'SKR03';
+  const def = DATEV_CHARTS[chart];
+  const acc = (k) => (/^\d{4,8}$/.test(String(raw[k] || '').trim()) ? String(raw[k]).trim() : def[k]);
+  const sellers = {};
+  for (const [id, v] of Object.entries(raw.sellers || {})) {
+    sellers[id] = { advisorNumber: String((v && v.advisorNumber) || '').replace(/\D/g, '').slice(0, 7), clientNumber: String((v && v.clientNumber) || '').replace(/\D/g, '').slice(0, 5) };
+  }
+  return { chart, transit: acc('transit'), revenue19: acc('revenue19'), revenue7: acc('revenue7'), revenue0: acc('revenue0'), sellers };
+}
+
+const berlinParts = (iso) => {
+  const parts = new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', year: 'numeric' }).formatToParts(new Date(iso));
+  const get = (t) => (parts.find((x) => x.type === t) || {}).value;
+  return { d: get('day'), m: get('month'), y: get('year') };
+};
+
+// Buchungen eines Verkäufers: je Bestellung, Steuersatz und Tag eine Buchung Geldtransit an Erlöse
+// (Soll), Erstattungen und Pfandrückgaben als Gegenbuchung (Haben) am Tag der Erstattung.
+function datevBookings(event, orders, sellerOrgId) {
+  const cfg = datevSettings(event);
+  const account = (rate) => (Number(rate) === 19 ? cfg.revenue19 : Number(rate) === 7 ? cfg.revenue7 : cfg.revenue0);
+  const rows = salesRows(event, orders).filter((r) => (r.sellerOrgId || '') === (sellerOrgId || ''));
+  const m = new Map();
+  const put = (at, sign, r, cents, text) => {
+    const date = berlinParts(at);
+    const k = `${r.number}|${r.vatRate}|${sign}|${date.y}${date.m}${date.d}`;
+    if (!m.has(k)) m.set(k, { at, date, sign, number: r.number, vatRate: r.vatRate, account: account(r.vatRate), cents: 0, text: '' });
+    const b = m.get(k);
+    b.cents += cents;
+    b.text = text;
+  };
+  for (const r of rows) {
+    const code = r.transactionCode ? ` SumUp ${r.transactionCode}` : '';
+    if (r.kind === 'deposit_return') { put(r.paidAt, 'H', r, -r.grossCents, `Pfandrückgabe ${r.number}${code}`); continue; }
+    put(r.paidAt, 'S', r, r.grossCents, `Verkauf ${r.number}${code}`);
+    if (r.paymentStatus === 'refunded') put(r.refundedAt || r.paidAt, 'H', r, r.grossCents, `Erstattung ${r.number}${code}`);
+  }
+  return [...m.values()].filter((b) => b.cents > 0).sort((a, b) => String(a.at).localeCompare(String(b.at)) || a.number.localeCompare(b.number));
+}
+
+// Liefert den Dateiinhalt (Text) oder wirft { code, message }, wenn Berater- oder Mandantennummer fehlen.
+function datevCsv(event, orders, sellerOrgId, { now = new Date() } = {}) {
+  const cfg = datevSettings(event);
+  const sel = cfg.sellers[sellerOrgId] || {};
+  if (!sel.advisorNumber || !sel.clientNumber) {
+    const err = new Error('Für diesen Verkäufer fehlen Berater- und Mandantennummer (Auswertung & Export, DATEV).');
+    err.code = 'datev_numbers';
+    throw err;
+  }
+  const bookings = datevBookings(event, orders, sellerOrgId);
+  const q = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+  const pad = (n, l = 2) => String(n).padStart(l, '0');
+  const created = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}${pad(now.getMilliseconds(), 3)}`;
+  const ymd = (d) => `${d.y}${d.m}${d.d}`;
+  const first = bookings.length ? bookings[0].date : berlinParts(now.toISOString());
+  const last = bookings.length ? bookings[bookings.length - 1].date : first;
+  const orgName = ((event.organizations || []).find((o) => o.id === sellerOrgId) || {}).name || '';
+  const header = ['"EXTF"', 700, 21, q('Buchungsstapel'), 13, created, '', q('RE'), q(''), q(''), sel.advisorNumber, sel.clientNumber, `${first.y}0101`, cfg.transit.length, ymd(first), ymd(last), q(`${event.name || 'Veranstaltung'} ${orgName}`.slice(0, 30)), q(''), 1, 0, 0, q('EUR'), '', q(''), '', '', q(cfg.chart === 'SKR04' ? '04' : '03'), '', '', q(''), q('')];
+  const cols = ['Umsatz (ohne Soll/Haben-Kz)', 'Soll/Haben-Kennzeichen', 'WKZ Umsatz', 'Kurs', 'Basis-Umsatz', 'WKZ Basis-Umsatz', 'Konto', 'Gegenkonto (ohne BU-Schlüssel)', 'BU-Schlüssel', 'Belegdatum', 'Belegfeld 1', 'Belegfeld 2', 'Skonto', 'Buchungstext'];
+  const lines = [header.join(';'), cols.join(';')];
+  for (const b of bookings) {
+    lines.push([(b.cents / 100).toFixed(2).replace('.', ','), q(b.sign), q('EUR'), '', '', q(''), cfg.transit, b.account, q(''), `${b.date.d}${b.date.m}`, q(b.number.slice(0, 36)), q(''), '', q(b.text.slice(0, 60))].join(';'));
+  }
+  return { text: `${lines.join('\r\n')}\r\n`, bookings: bookings.length, from: ymd(first), until: ymd(last) };
+}
+
+// DATEV erwartet Windows-1252 (ANSI). Zeichen außerhalb werden zu „?“.
+function toWindows1252(str) {
+  const special = { 0x20ac: 0x80, 0x201a: 0x82, 0x201e: 0x84, 0x2026: 0x85, 0x2013: 0x96, 0x2014: 0x97, 0x2018: 0x91, 0x2019: 0x92, 0x201c: 0x93, 0x201d: 0x94, 0x2022: 0x95 };
+  const out = Buffer.alloc(str.length * 2);
+  let n = 0;
+  for (const ch of str) {
+    const c = ch.codePointAt(0);
+    out[n++] = c < 0x80 || (c >= 0xa0 && c <= 0xff) ? c : special[c] || 0x3f;
+  }
+  return out.subarray(0, n);
 }
 
 // Hat die Veranstaltung echte Verkäufe? Dann darf sie wegen der Aufbewahrungspflicht nicht gelöscht werden.
@@ -1365,6 +1587,15 @@ module.exports = {
   PAYMENT_METHOD_LABELS,
   splitVat,
   salesRows,
+  depositSummary,
+  allocateDepositReturn,
+  receiptView,
+  datevSettings,
+  datevBookings,
+  datevCsv,
+  toWindows1252,
+  DATEV_CHARTS,
+  DEFAULT_DATEV,
   salesTotals,
   hasRecordedSales,
   checkoutDescription,
@@ -1372,6 +1603,9 @@ module.exports = {
   ALLERGENS,
   ALLERGEN_IDS,
   isPaidItem,
+  depositOf,
+  hasCharge,
+  depositVatRate,
   DEFAULT_RETENTION_DAYS,
   DEFAULT_PRIVACY_TEXT,
   privacySettings,

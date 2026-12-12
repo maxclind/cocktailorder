@@ -43,6 +43,7 @@ Optionen: `--port 8080`, `--host 0.0.0.0`, `--data ./data`, `--admin-password �
 | `/monitor` | Bildschirm für Gäste | Vollbild mit Nummern „In Zubereitung“ und „Abholbereit“. Farben, Headergrafik, Überschriften und Fußzeile pro Veranstaltung unter „Abholmonitor gestalten“ (mit Live-Vorschau). Rufnamen nur, wenn ausdrücklich eingeschaltet |
 | `/admin` | Standorganisation (Admin-Passwort) | Veranstaltungen anlegen, duplizieren, importieren. Organisationen, Sponsorregel, Drinks, Angebote, freiwillige Spende, Einstieg mit iPad-Vorschau, Gästezugang mit Mitgliederbestellung, Texte, Prüfen und Öffnen, Auswertung und Export. Dazu „★ Mitglieder“ (für alle Veranstaltungen) |
 | `/poster` | Drucker | Stand-Poster mit WLAN-QR-Code und Bestell-QR-Codes |
+| `/beleg/<code>` | Gästehandy | Beleg einer bezahlten Bestellung (Verkäufer mit Anschrift, Artikel, Steuersätze, Pfand, SumUp-Transaktion), Adresse zufällig |
 
 ## Zwischen den Ansichten wechseln
 

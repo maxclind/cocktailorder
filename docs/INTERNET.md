@@ -104,7 +104,7 @@ Zum Schluss in der Administration unter „Gästezugang & QR-Codes“ die öffen
 
 ## Welche Pfade durchgelassen werden
 
-Im Caddyfile steht die Liste im Block `@gast`: `/m`, `/e/<kurzname>/m`, `/api/guest/…`, `/api/stream` (Live-Updates), `/api/health`, `/api/session`, `/api/qr.svg`, `/go/…` (Angebots- und Spendenlinks), `/js/…`, `/css/…`, `/media/…`. Alles andere beantwortet Caddy mit 404.
+Im Caddyfile steht die Liste im Block `@gast`: `/m`, `/e/<kurzname>/m`, `/beleg/…` (Belege), `/api/guest/…`, `/api/receipt/…`, `/api/stream` (Live-Updates), `/api/health`, `/api/session`, `/api/qr.svg`, `/go/…` (Angebots- und Spendenlinks), `/js/…`, `/css/…`, `/media/…`. Alles andere beantwortet Caddy mit 404.
 
 Kommt in der Gästeseite eine neue Schnittstelle dazu, muss sie hier ergänzt werden. `test/internet.test.js` prüft das bei jedem `npm test`: Es liest die Liste aus dem Caddyfile, vergleicht sie mit den Aufrufen in `public/js/guest.js` und spielt eine Bestellung über einen nachgebauten Proxy durch.
 
