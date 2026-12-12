@@ -52,4 +52,8 @@ Der Stand-Server braucht keine aus dem Internet erreichbare Adresse: Er fragt da
 
 ## Noch nicht enthalten
 
-Erstattungen (in der SumUp-App möglich, in der App dann „Zurück auf offen“), Trinkgeld, Belege per E-Mail.
+Volle Erstattungen über die Schnittstelle (in der SumUp-App erstatten, in der App „Erstattet …“ mit Grund), Trinkgeld, Belege per E-Mail.
+
+## Pfandrückgabe (seit 1.16.0)
+
+Für Pfand erstattet die App eine Teilsumme über `POST /v0.1/me/refund/{Transaktions-ID}` mit `{"amount": 2.00}` (Betrag in Euro, Antwort 204). SumUp nennt dafür in der Doku einen Zugang über den Autorisierungsablauf; ob ein geheimer API-Schlüssel reicht, ist mit dem Sandbox-Konto noch zu prüfen. Lehnt SumUp ab, zeigt die Bar den Grund, und das Team erstattet in der SumUp-App und bestätigt „Am Kartengerät erstattet“. Bargeld gibt es nie zurück.

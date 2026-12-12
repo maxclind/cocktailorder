@@ -367,6 +367,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       member: !!order.member,
       priority: !!order.priority,
       payment: order.payment ? { status: order.payment.status, amountCents: order.payment.amountCents || 0, currency: order.payment.currency || 'EUR' } : { status: 'free', amountCents: 0 },
+      receiptUrl: order.receiptToken && order.payment && ['paid', 'refunded'].includes(order.payment.status) ? `/beleg/${order.receiptToken}` : '',
       priorityLabel: order.priorityLabel || '',
       priorityGroup: order.priorityGroupName || order.guestGroupName || '',
       createdAt: order.createdAt,
@@ -426,7 +427,8 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const itemIds = (Array.isArray(input.itemIds) && input.itemIds.length ? input.itemIds : [input.itemId]).map(String).slice(0, 10);
     // Höchstmengen: Artikel insgesamt (Snacks und Getränke) und davon Getränke. Bevorzugte Gruppen
     // dürfen so viele Getränke wie bei der Gruppe eingestellt, Snacks wie alle anderen.
-    const maxItems = Math.max(1, Math.min(10, Number(ev.settings.maxItemsPerOrder) || 1));
+    // Theke: bis zu 10 Artikel (z. B. Fanartikel per Scanner), die Grenze für Drinks gilt weiter.
+    const maxItems = channel === 'counter' ? 10 : Math.max(1, Math.min(10, Number(ev.settings.maxItemsPerOrder) || 1));
     const maxDrinks = group ? Math.max(1, Math.min(4, Number(group.drinksPerOrder) || 1)) : Math.max(1, Math.min(maxItems, Number(ev.settings.maxDrinksPerOrder) || 1));
     const perOrder = Math.max(maxItems, maxDrinks);
     const kindOf = (id) => ((ev.drinks.find((d) => d.id === id) || {}).kind || 'drink');
@@ -508,6 +510,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       claimedBy: '',
       history: [{ status: 'new', at: now, by: channel }],
       payment: newPayment(ev, drinks),
+      receiptToken: drinks.some((d) => D.hasCharge(d, ev)) ? crypto.randomBytes(18).toString('base64url') : null, // Beleg-Adresse /beleg/<token>
       lines: drinks.map((drink, i) => ({
         lineId: D.newId('lin'),
         itemId: drink.id,
@@ -524,7 +527,9 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         sponsorText: snapshots[i].length ? D.sponsorLine(ev, D.kindOf(drink) !== 'drink' ? 'confirmSponsorLineSnack' : 'confirmSponsorLine', drink.name, snapshots[i].map((s) => s.name), callName) : D.isPaidItem(drink, ev) ? D.fillTemplate(({ ...D.DEFAULT_TEXTS, ...(ev.settings.texts || {}) }).priceLine, { artikel: drink.name, drink: drink.name, preis: D.formatPrice(drink.priceCents, ev.settings.currency || 'EUR') }) : '',
         unitPriceCents: D.isPaidItem(drink, ev) ? drink.priceCents : 0,
         vatRate: D.isPaidItem(drink, ev) ? (drink.vatRate == null ? null : Number(drink.vatRate)) : null,
-        sellerOrgId: D.isPaidItem(drink, ev) ? drink.sellerOrgId || null : null,
+        depositCents: D.depositOf(drink, ev),
+        depositVatRate: D.depositOf(drink, ev) ? D.depositVatRate(drink) : null,
+        sellerOrgId: D.hasCharge(drink, ev) ? drink.sellerOrgId || null : null,
         choice: choices[i],
         choiceText: M.choiceText(choices[i]),
         // Auftrag an die Cocktailmaschine (Warteschlange, siehe pumpMachine)
@@ -549,7 +554,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
 
   // Bezahlstatus einer neuen Bestellung (Bezahlung selbst ist vorbereitet, nicht gebaut)
   function newPayment(ev, items) {
-    const amountCents = items.reduce((n, d) => n + (D.isPaidItem(d, ev) ? d.priceCents : 0), 0);
+    const amountCents = items.reduce((n, d) => n + (D.isPaidItem(d, ev) ? d.priceCents : 0) + D.depositOf(d, ev), 0);
     return {
       status: amountCents > 0 ? 'open' : 'free',
       amountCents,
@@ -623,6 +628,9 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         d.maxPerOrder = Number(d.maxPerOrder) > 0 ? Math.floor(Number(d.maxPerOrder)) : null;
         d.initialStock = d.initialStock === '' || d.initialStock == null ? null : Math.max(0, Math.floor(Number(d.initialStock))) || 0;
         d.allergenCodes = (Array.isArray(d.allergenCodes) ? d.allergenCodes : []).filter((c) => D.ALLERGEN_IDS.includes(c));
+        const dep = d.depositCents === '' || d.depositCents == null ? null : Math.round(Number(d.depositCents));
+        d.depositCents = Number.isFinite(dep) && dep > 0 ? Math.min(dep, 10000) : null;
+        d.barcode = String(d.barcode || '').replace(/\s/g, '').slice(0, 40);
       }
     }
     if (input.settings) {
@@ -712,6 +720,12 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         const mm = M.machineSettings({ settings: { machine: next.settings.machine || {} } }, { raw: true });
         next.settings.machine = { mode: mm.mode, url: mm.url.slice(0, 200), autoReady: mm.autoReady, requireGlass: mm.requireGlass, swapWarnDrinks: mm.swapWarnDrinks, lowWarnDrinks: mm.lowWarnDrinks, sizes: mm.sizes, strengths: mm.strengths, allowVirgin: mm.allowVirgin, leaderboard: mm.leaderboard, leaderboardHours: mm.leaderboardHours, paymentAt: mm.paymentAt };
       }
+      {
+        const dv = D.datevSettings({ settings: { datev: { ...D.DEFAULT_DATEV, ...(next.settings.datev || {}) } } });
+        const raw = next.settings.datev || {};
+        const accOrEmpty = (k) => (/^\d{4,8}$/.test(String(raw[k] || '').trim()) ? String(raw[k]).trim() : '');
+        next.settings.datev = { chart: dv.chart, transit: accOrEmpty('transit'), revenue19: accOrEmpty('revenue19'), revenue7: accOrEmpty('revenue7'), revenue0: accOrEmpty('revenue0'), sellers: dv.sellers };
+      }
       next.settings.payment = {
         mode: pay.mode,
         timing: pay.timing,
@@ -733,7 +747,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       if (!base.ingredients.length && base.recipe.items.length) base.ingredients = base.recipe.items.map((x) => x.name);
       return base;
     });
-    next.organizations = (next.organizations || []).map((o) => ({ ...D.emptyOrganization(), ...o, name: String(o.name || '').trim() }));
+    next.organizations = (next.organizations || []).map((o) => ({ ...D.emptyOrganization(), ...o, name: String(o.name || '').trim(), address: String(o.address || '').trim().slice(0, 300), taxId: String(o.taxId || '').trim().slice(0, 40) }));
     next.offers = (next.offers || []).map((o) => ({ ...D.emptyOffer(), ...o }));
     next.categories = (next.categories || []).filter((c) => c && c.id && String(c.name || '').trim());
     next.sponsorRule = { mode: null, singleOrgId: null, jointOrgIds: [], ...(next.sponsorRule || {}) };
@@ -960,6 +974,22 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     throw new HttpError(404, 'Angebot nicht gefunden');
   });
 
+  // Beleg für Gäste (öffentlich über die zufällige Adresse, auch über den Internetzugang)
+  route('GET', '/api/receipt/:token', async (req, res, { params }) => {
+    if (!/^[A-Za-z0-9_-]{16,64}$/.test(params.token)) throw new HttpError(404, 'Beleg nicht gefunden');
+    const ip = clientIp(req);
+    if (!rateLimit(`receipt:${ip}`, 60, 10 * 60 * 1000)) throw new HttpError(429, 'Zu viele Anfragen. Bitte später erneut versuchen.');
+    let found = null;
+    for (const ev of await repo.listEvents()) {
+      const o = (await repo.listOrders({ eventId: ev.id })).find((x) => x.receiptToken === params.token);
+      if (o) { found = { ev, o }; break; }
+    }
+    const view = found && D.receiptView(found.ev, found.o);
+    if (!view) throw new HttpError(404, 'Beleg nicht gefunden oder noch nicht bezahlt.', { code: 'not_found' });
+    res.setHeader('Cache-Control', 'no-store');
+    send(res, 200, { receipt: view });
+  });
+
   route('GET', '/api/qr.svg', async (req, res, { query }) => {
     const data = String(query.get('data') || '').slice(0, 1000);
     if (!data) throw new HttpError(400, 'data fehlt');
@@ -1031,8 +1061,9 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         stations: D.stations(ev),
         payment: { mode: D.paymentSettings(ev).mode, timing: D.paymentSettings(ev).timing, readers: D.paymentSettings(ev).readers.map((r) => ({ id: r.id, name: r.name, stationId: r.stationId, sellerOrgId: r.sellerOrgId })), sumupReady: sumup.configured() },
         priorityGroups: D.priorityGroups(ev).filter((g) => D.groupOn(ev, g)).map((g) => ({ id: g.id, name: g.name, label: g.label, access: g.access, state: D.groupState(g), window: g.window, from: g.from, until: g.until })),
-        drinks: ev.drinks.map((d) => ({ id: d.id, name: d.name, status: d.status, soldOut: d.soldOut, noStock: noStock.has(d.id), stock: d.stock, stationId: D.itemStation(ev, d), priceCents: D.isPaidItem(d, ev) ? d.priceCents : null, kind: d.kind, recipe: d.recipe, sponsors: D.resolveSponsors(ev, d).map((o) => o.name) })),
+        drinks: ev.drinks.map((d) => ({ id: d.id, name: d.name, status: d.status, soldOut: d.soldOut, noStock: noStock.has(d.id), stock: d.stock, stationId: D.itemStation(ev, d), priceCents: D.isPaidItem(d, ev) ? d.priceCents : null, depositCents: D.depositOf(d, ev) || null, kind: d.kind, recipe: d.recipe, sponsors: D.resolveSponsors(ev, d).map((o) => o.name) })),
         categories: ev.categories,
+        guestBase: (() => { try { const ga = ev.settings.guestAccess || {}; return new URL(ga.publicUrl || ga.localUrl).origin; } catch { return ''; } })(),
         machine: machineView(ev),
       },
       orders,
@@ -1419,7 +1450,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
 
   // Verkäufer einer Bestellung: genau eine Organisation, sonst kann ein Terminal nicht kassieren
   function orderSeller(ev, order) {
-    const ids = [...new Set(order.lines.filter((l) => (l.unitPriceCents || 0) > 0).map((l) => l.sellerOrgId || null))];
+    const ids = [...new Set(order.lines.filter((l) => (l.unitPriceCents || 0) > 0 || (l.depositCents || 0) > 0).map((l) => l.sellerOrgId || null))];
     if (ids.length !== 1) return { error: ids.length ? 'Diese Bestellung hat Artikel von mehreren Verkäufern. Bitte von Hand kassieren.' : 'Nichts zu bezahlen.' };
     return { org: ev.organizations.find((o) => o.id === ids[0]) || null, orgId: ids[0] };
   }
@@ -1644,6 +1675,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     if (body.status === 'refunded') {
       if (from !== 'paid') throw new HttpError(409, 'Nur bezahlte Bestellungen können erstattet werden.');
       if (reason.length < 3) throw new HttpError(400, 'Bitte einen Grund für die Erstattung angeben.', { code: 'reason_required' });
+      if ((p.depositReturns || []).length) throw new HttpError(409, 'Für diese Bestellung wurde schon Pfand erstattet. Den Rest bitte im SumUp-Konto erstatten und die Buchhaltung informieren.', { code: 'deposit_returned' });
     }
     if (body.status === 'open' && from === 'paid' && p.method === 'sumup_cloud') {
       throw new HttpError(409, 'Mit SumUp bezahlt. Geld zurück bitte im SumUp-Konto erstatten und hier „Erstattet“ wählen.', { code: 'sumup_paid' });
@@ -1659,6 +1691,61 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     await repo.updateOrder(order);
     broadcast('orders', order.eventId);
     send(res, 200, { order });
+  });
+
+  // Pfandrückgabe: Erstattung auf die Karte der Bestellung, nie bar (sonst wäre die App eine Kasse
+  // mit TSE-Pflicht). Mit SumUp-Terminal bezahlt: Teil-Erstattung über die SumUp-Schnittstelle.
+  // Sonst (oder wenn SumUp ablehnt) erstattet das Team am Kartengerät und bestätigt hier (external).
+  route('POST', '/api/bar/orders/:id/deposit-return', async (req, res, { params }) => {
+    requireStaff(req);
+    const body = await readJson(req);
+    const order = await repo.getOrder(params.id);
+    if (!order) throw new HttpError(404, 'Bestellung nicht gefunden');
+    const ev = await repo.getEvent(order.eventId);
+    const p = order.payment || {};
+    if (p.status !== 'paid') throw new HttpError(409, 'Pfand gibt es nur für bezahlte Bestellungen zurück.', { code: 'not_paid' });
+    const dep = D.depositSummary(order);
+    if (!dep.openUnits) throw new HttpError(409, dep.units ? 'Das Pfand dieser Bestellung ist schon vollständig zurückgegeben.' : 'Diese Bestellung hat kein Pfand.', { code: 'no_deposit' });
+    const units = Math.max(1, Math.floor(Number(body.units) || 1));
+    if (units > dep.openUnits) throw new HttpError(409, `Für diese Bestellung ist nur noch Pfand für ${dep.openUnits} Stück offen.`, { code: 'too_many' });
+    const lines = D.allocateDepositReturn(order, units);
+    const cents = lines.reduce((n, x) => n + x.cents, 0);
+    const external = !!body.external;
+    if (!external) {
+      if (p.method !== 'sumup_cloud' || !p.transactionId) throw new HttpError(409, 'Diese Bestellung wurde nicht am SumUp-Terminal bezahlt. Pfand am Kartengerät erstatten und hier bestätigen.', { code: 'external_needed' });
+      const seller = orderSeller(ev, order);
+      try {
+        await sumup.refund(sumup.accountFor(seller.org), p.transactionId, cents);
+      } catch (err) {
+        throw new HttpError(409, `SumUp hat die Erstattung nicht ausgeführt: ${err.message} Pfand im SumUp-Konto oder in der SumUp-App erstatten und hier „anderswo erstattet“ wählen.`, { code: 'refund_failed' });
+      }
+    }
+    const by = String(body.station || '').slice(0, 30);
+    const updated = await setPayment(order.id, (pp, o) => {
+      const now = D.allocateDepositReturn(o, units);
+      if (!now) return false; // inzwischen von einem anderen Gerät zurückgegeben
+      pp.depositReturns = [...(pp.depositReturns || []), { at: D.nowIso(), units, cents, method: external ? 'card_external' : 'sumup_refund', by, lines: now }];
+      pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'deposit_returned', method: external ? 'card_external' : 'sumup_refund', by, cents, units }];
+    });
+    broadcast('orders', order.eventId);
+    send(res, 200, { order: updated, returnedCents: cents });
+  }, { lock: false });
+
+  // Scanner und Suche an der Bar: Artikel-Barcode, Bestellnummer oder Beleg-QR (…/beleg/<token>)
+  route('GET', '/api/bar/lookup', async (req, res, { query }) => {
+    requireStaff(req);
+    const ev = await resolveEvent({ query });
+    if (!ev) throw new HttpError(404, 'Keine aktive Veranstaltung');
+    const q = String(query.get('q') || '').trim().slice(0, 300);
+    if (!q) throw new HttpError(400, 'Bitte etwas eingeben oder scannen.');
+    const item = ev.drinks.find((d) => d.barcode && d.barcode === q.replace(/\s/g, ''));
+    if (item) return send(res, 200, { item: { id: item.id, name: item.name, published: item.status === 'published', soldOut: !!item.soldOut || item.stock === 0 } });
+    const token = (q.match(/beleg\/([A-Za-z0-9_-]{16,64})/) || [])[1];
+    const orders = await repo.listOrders({ eventId: ev.id });
+    const number = q.toUpperCase().replace(/\s/g, '');
+    const order = token ? orders.find((o) => o.receiptToken === token) : orders.find((o) => o.number.toUpperCase() === number || o.number.toUpperCase().replace('-', '') === number);
+    if (!order) throw new HttpError(404, token ? 'Diesen Beleg gibt es bei dieser Veranstaltung nicht.' : `Keine Bestellung und kein Artikel zu „${q}“.`, { code: 'not_found' });
+    send(res, 200, { order, deposit: D.depositSummary(order) });
   });
 
   route('POST', '/api/bar/orders', async (req, res, { query }) => {
@@ -1962,6 +2049,23 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const totals = D.salesTotals(D.salesRows(ev, await repo.listOrders({ eventId: ev.id })));
     const header = ['Verkäufer', 'Steuersatz %', 'Menge', 'Brutto', 'Netto', 'Umsatzsteuer', 'Erstattet brutto (nicht im Umsatz)'];
     sendCsv(res, `umsaetze-summen-${ev.slug}.csv`, header, totals.map((t) => [t.seller, t.vatRate == null ? 'nicht angegeben' : t.vatRate, t.quantity, centsDe(t.grossCents), t.vatRate == null ? '' : centsDe(t.netCents), t.vatRate == null ? '' : centsDe(t.vatCents), centsDe(t.refundedCents)]));
+  });
+
+  // DATEV-Buchungsstapel je Verkäufer (eigener Mandant)
+  route('GET', '/api/admin/events/:id/datev.csv', async (req, res, { params, query }) => {
+    requireStaff(req, 'admin');
+    const ev = await getEventOr404(params.id);
+    const sellerId = String(query.get('seller') || '');
+    const org = ev.organizations.find((o) => o.id === sellerId);
+    if (!org) throw new HttpError(400, 'Bitte einen Verkäufer wählen.');
+    let out;
+    try { out = D.datevCsv(ev, await repo.listOrders({ eventId: ev.id }), sellerId); } catch (err) {
+      if (err.code === 'datev_numbers') throw new HttpError(409, err.message, { code: err.code });
+      throw err;
+    }
+    const name = `EXTF_Buchungsstapel_${D.slugify(org.shortName || org.name) || 'verkaeufer'}_${ev.slug || ev.id}.csv`;
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=windows-1252', 'Content-Disposition': `attachment; filename="${name}"` });
+    res.end(D.toWindows1252(out.text));
   });
 
   route('GET', '/api/admin/events/:id/orders.csv', async (req, res, { params }) => {
@@ -2291,6 +2395,9 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
           return res.end('Diese Veranstaltung gibt es nicht (mehr).');
         }
         if (!scoped[2]) { res.writeHead(302, { Location: `/e/${scopedSlug}/m` }); return res.end(); }
+      }
+      if (/^\/beleg\/[A-Za-z0-9_-]{16,64}$/.test(pagePath)) {
+        return serveFile(req, res, path.join(PUBLIC_DIR, 'beleg.html'), { 'Cache-Control': 'no-store', 'Content-Security-Policy': PAGE_CSP, 'Referrer-Policy': 'no-referrer' });
       }
       const page = PAGES[pagePath];
       if (page) {

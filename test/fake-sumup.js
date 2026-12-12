@@ -3,7 +3,7 @@
 const http = require('node:http');
 
 function fakeSumUp() {
-  const st = { readers: [], checkouts: [], tx: new Map(), offline: false, calls: [], terminated: 0 };
+  const st = { readers: [], checkouts: [], tx: new Map(), offline: false, calls: [], terminated: 0, refunds: [], refundFail: false };
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
@@ -27,6 +27,11 @@ function fakeSumUp() {
         const id = `ctx_${st.checkouts.length + 1}`;
         st.checkouts.push({ id, reader: m[1], body: JSON.parse(body) });
         return send(201, { data: { client_transaction_id: id } });
+      }
+      if (req.method === 'POST' && (m = u.pathname.match(/^\/v0\.1\/me\/refund\/([\w-]+)$/))) {
+        if (st.refundFail) return send(403, { error_code: 'FORBIDDEN', message: 'refund not allowed' });
+        st.refunds.push({ transactionId: m[1], amount: JSON.parse(body || '{}').amount });
+        return send(204);
       }
       if (req.method === 'POST' && /\/readers\/[\w-]+\/terminate$/.test(u.pathname)) { st.terminated++; return send(202); }
       if (req.method === 'GET' && /^\/v2\.1\/merchants\/\w+\/transactions$/.test(u.pathname)) {

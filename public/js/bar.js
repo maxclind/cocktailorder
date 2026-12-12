@@ -123,10 +123,75 @@
     const methodLabel = p.status === 'paid' || p.status === 'refunded' ? { sumup_cloud: 'Karte', card_external: 'Karte, anderes Gerät' }[p.method] || '' : '';
     const refundForm = state.confirmRefund === o.id ? html`<div class="stack pay-refund"><div class="small">Geld zuerst ${p.method === 'sumup_cloud' ? 'im SumUp-Konto' : 'am Kartengerät'} erstatten, dann hier mit Grund festhalten.</div>
       <div class="row"><input type="text" maxlength="200" data-refund-reason="${o.id}" value="${state.reasons[o.id] || ''}" placeholder="Grund, z. B. falscher Betrag" aria-label="Grund der Erstattung"><button class="btn btn-sm btn-danger" data-do="refund" data-id="${o.id}" ${dis}>Erstattung speichern</button><button class="btn btn-sm" data-do="refund-abort">Abbrechen</button></div></div>` : '';
-    return html`<div class="row pay-row ${open ? 'pay-open' : ''}"><strong>${money(p.amountCents, p.currency)}</strong><span class="pill ${open ? 'pill-warn' : ''}">${PAY_LABEL[p.status] || p.status}</span>${methodLabel ? html`<span class="small muted">${methodLabel}</span>` : ''}${p.status === 'refunded' && p.refundReason ? html`<span class="small muted">${p.refundReason}</span>` : ''}<span class="spacer"></span>${terminal}${cardBtn}${after}</div>
+    const dep = depositInfo(o);
+    if (dep.units && p.status === 'paid') after.push(html`<button class="btn btn-sm" data-orderinfo="${o.id}" ${dis}>♻️ Pfand ${dep.openUnits ? `zurück (${dep.openUnits} offen)` : 'erledigt'}</button>`);
+    if (o.receiptToken && (p.status === 'paid' || p.status === 'refunded')) after.push(html`<button class="btn btn-sm btn-ghost" data-orderinfo="${o.id}" data-showreceipt="1">🧾 Beleg</button>`);
+    return html`<div class="row pay-row ${open ? 'pay-open' : ''}"><strong>${money(p.amountCents, p.currency)}</strong>${dep.units ? html`<span class="small muted">inkl. Pfand ${money(dep.cents, p.currency)}</span>` : ''}<span class="pill ${open ? 'pill-warn' : ''}">${PAY_LABEL[p.status] || p.status}</span>${methodLabel ? html`<span class="small muted">${methodLabel}</span>` : ''}${p.status === 'refunded' && p.refundReason ? html`<span class="small muted">${p.refundReason}</span>` : ''}<span class="spacer"></span>${terminal}${cardBtn}${after}</div>
       ${open && active ? html`<div class="small muted">Nur Kartenzahlung, kein Bargeld annehmen.</div>` : ''}
       ${refundForm}
       ${p.error && open ? html`<div class="small pay-error">${p.error}</div>` : ''}`;
+  }
+
+  // Pfand einer Bestellung (wie D.depositSummary auf dem Server)
+  function depositInfo(o) {
+    const back = new Map();
+    for (const r of (o.payment && o.payment.depositReturns) || []) for (const x of r.lines || []) back.set(x.lineId, (back.get(x.lineId) || 0) + x.units);
+    let units = 0; let cents = 0; let openUnits = 0; let returnedCents = 0;
+    for (const l of o.lines || []) {
+      if (!(l.depositCents > 0)) continue;
+      const n = l.quantity || 1;
+      const b = Math.min(n, back.get(l.lineId) || 0);
+      units += n; cents += n * l.depositCents; openUnits += n - b; returnedCents += b * l.depositCents;
+    }
+    return { units, cents, openUnits, returnedCents };
+  }
+
+  // Beleg-Adresse: dieselbe Adresse, über die Gäste die App erreichen
+  const receiptUrl = (o) => `${(state.event && state.event.guestBase) || location.origin}/beleg/${o.receiptToken}`;
+
+  // Bestellung im Fenster: Pfandrückgabe und Beleg-QR (aus dem Scanner, der Suche oder einer Karte)
+  function showOrder(o, { receipt = false } = {}) {
+    const p = o.payment || {};
+    const cur = p.currency;
+    const dep = depositInfo(o);
+    const paid = p.status === 'paid';
+    const sumupPaid = paid && p.method === 'sumup_cloud' && p.transactionCode;
+    modal.innerHTML = String(html`<div class="sheet-backdrop"><div class="sheet stack" id="orderSheet" data-id="${o.id}">
+      <h2>Bestellung ${o.number}</h2>
+      <p class="muted">${statusLabel(o.status)} · ${fmtTime(o.createdAt)}${o.callName ? ` · ${o.callName}` : ''}</p>
+      <ul>${o.lines.map((l) => html`<li>${l.name}${l.unitPriceCents > 0 ? ` · ${money(l.unitPriceCents, cur)}` : ''}${l.depositCents > 0 ? ` · Pfand ${money(l.depositCents, cur)}` : ''}</li>`)}</ul>
+      ${p.amountCents ? html`<p><strong>${money(p.amountCents, cur)}</strong> · ${PAY_LABEL[p.status] || p.status}${p.transactionCode ? ` · SumUp ${p.transactionCode}` : ''}</p>` : html`<p class="muted">Kostenlose Bestellung.</p>`}
+      ${dep.units ? html`<div class="card stack">
+        <strong>♻️ Pfand: ${dep.units} Stück, ${money(dep.cents, cur)}${dep.returnedCents ? ` · zurück ${money(dep.returnedCents, cur)}` : ''}</strong>
+        ${!paid ? html`<p class="small muted">Pfand gibt es nur für bezahlte Bestellungen zurück.</p>`
+          : !dep.openUnits ? html`<p class="small muted">Das Pfand ist vollständig zurückgegeben.</p>`
+          : html`<label class="f"><span>Zurückgegebene Stück</span><select id="depUnits">${Array.from({ length: dep.openUnits }, (_, i) => html`<option value="${i + 1}" ${i + 1 === dep.openUnits ? 'selected' : ''}>${i + 1}</option>`)}</select></label>
+            <div class="row">${sumupPaid ? html`<button class="btn btn-primary" data-depret="sumup">Auf die Karte erstatten (SumUp)</button>` : ''}
+              <button class="btn ${sumupPaid ? '' : 'btn-primary'}" data-depret="external">Am Kartengerät erstattet</button></div>
+            <p class="small muted">Nie bar auszahlen. ${sumupPaid ? 'SumUp bucht den Betrag auf die Karte der Bestellung zurück. Klappt das nicht, im SumUp-Konto erstatten und „Am Kartengerät erstattet“ wählen.' : 'Erst am Kartengerät bzw. im SumUp-Konto erstatten, dann hier bestätigen.'}</p>`}
+      </div>` : ''}
+      ${o.receiptToken && (paid || p.status === 'refunded') ? (receipt
+        ? html`<div style="text-align:center"><img class="qr" style="width:220px;height:220px" src="/api/qr.svg?data=${encodeURIComponent(receiptUrl(o))}" alt="QR-Code: Beleg"><p class="small muted">Gast scannt den Code und bekommt den Beleg aufs Handy.</p></div>`
+        : html`<p><button class="btn" data-receiptqr>🧾 Beleg-QR zeigen</button></p>`) : ''}
+      <div class="sheet-actions"><button type="button" class="btn" data-close>Schließen</button></div>
+    </div></div>`);
+  }
+
+  async function lookup(q, { fromTheke = false } = {}) {
+    const query = String(q || '').trim();
+    if (!query) return;
+    try {
+      const data = await api(`/api/bar/lookup?q=${encodeURIComponent(query)}`);
+      if (data.item) {
+        if (!data.item.published || data.item.soldOut) { CB.toast(`${data.item.name} ist ${data.item.soldOut ? 'ausverkauft' : 'nicht auf der Karte'}.`, 'error', 4000); return; }
+        if (fromTheke || document.getElementById('manualForm')) addToTheke(data.item.id);
+        else openTheke([data.item.id]);
+        return;
+      }
+      const known = state.orders.find((o) => o.id === data.order.id);
+      if (known) Object.assign(known, data.order); else state.orders.push(data.order);
+      showOrder(data.order);
+    } catch (err) { CB.toast(err.message, 'error', 5000); }
   }
 
   // --- Cocktailmaschine
@@ -443,34 +508,98 @@
     render();
   });
 
-  // Thekenbestellung: für Gäste ohne Gerät oder wenn das Gäste-iPad ausfällt.
-  document.getElementById('manualBtn').addEventListener('click', () => {
+  // Thekenbestellung: für Gäste ohne Gerät oder wenn das Gäste-iPad ausfällt. Mehrere Artikel
+  // (z. B. Fanartikel per Barcode-Scanner) in einer Bestellung.
+  let theke = null; // { items: [id], key }
+  const availItems = () => ((state.event && state.event.drinks) || []).filter((d) => d.status === 'published' && !d.soldOut && d.stock !== 0 && !d.noStock);
+  function renderThekeItems() {
+    const box = document.getElementById('thekeItems');
+    if (!box || !theke) return;
+    const e = state.event;
+    const byId = new Map(e.drinks.map((d) => [d.id, d]));
+    const total = theke.items.reduce((n, id) => n + ((byId.get(id) || {}).priceCents || 0) + ((byId.get(id) || {}).depositCents || 0), 0);
+    box.innerHTML = String(theke.items.length ? html`<ul class="theke-items">${theke.items.map((id, i) => { const d = byId.get(id) || {}; return html`<li class="row"><span>${d.name}</span><span class="small muted">${d.sponsors && d.sponsors.length ? d.sponsors.join(' & ') : d.priceCents ? money(d.priceCents, e.currency) : ''}${d.depositCents ? ` + Pfand ${money(d.depositCents, e.currency)}` : ''}</span><span class="spacer"></span><button type="button" class="btn btn-sm btn-ghost" data-thekeremove="${i}" aria-label="${d.name} entfernen">✕</button></li>`; })}</ul>${total ? html`<p><strong>Zu zahlen: ${money(total, e.currency)}</strong></p>` : ''}` : html`<p class="small muted">Noch kein Artikel. Unten wählen oder scannen.</p>`);
+  }
+  function addToTheke(id) {
+    if (!theke) return openTheke([id]);
+    theke.items.push(id);
+    renderThekeItems();
+  }
+  function openTheke(initial = []) {
     const e = state.event;
     if (!e) return;
-    const avail = e.drinks.filter((d) => d.status === 'published' && !d.soldOut && d.stock !== 0);
+    const avail = availItems();
+    theke = { items: [...initial], key: CB.uuid() };
     modal.innerHTML = String(html`<div class="sheet-backdrop"><form class="sheet stack" id="manualForm">
       <h2>Bestellung an der Theke erfassen</h2>
-      <label class="f"><span>Drink</span><select name="itemId" required>${avail.map((d) => html`<option value="${d.id}">${d.name} · ${d.sponsors.length ? d.sponsors.join(' & ') : d.priceCents ? money(d.priceCents, e.currency) : ''}</option>`)}</select></label>
+      <div id="thekeItems"></div>
+      <div class="row" style="align-items:flex-end"><label class="f" style="flex:1"><span>Artikel</span><select id="thekeSelect">${avail.map((d) => html`<option value="${d.id}">${d.name} · ${d.sponsors.length ? d.sponsors.join(' & ') : d.priceCents ? money(d.priceCents, e.currency) : ''}</option>`)}</select></label>
+        <button type="button" class="btn" data-thekeadd>Hinzufügen</button></div>
+      <label class="f"><span>Barcode scannen (freiwillig)</span><input type="text" data-scan data-scan-theke inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="Scanner hier hineinscannen"></label>
       <label class="f"><span>Rufname (freiwillig)</span><input type="text" name="callName" maxlength="30"></label>
       ${(e.priorityGroups || []).length ? html`<label class="f"><span>★ Bevorzugte Gruppe (wird oben einsortiert)</span><select name="priorityGroupId"><option value="">– normaler Gast –</option>${e.priorityGroups.map((g) => html`<option value="${g.id}">${g.name} (${g.label}${g.window === 'time' ? `, ${g.from.slice(11)}–${g.until.slice(11)}` : ''}${g.window === 'time' && g.state === 'active' ? ', jetzt' : ''})</option>`)}</select></label>
         ${e.priorityGroups.some((g) => g.access === 'personal') ? html`<label class="f"><span>Persönlicher Code (freiwillig, ordnet die Person zu)</span><input type="text" name="memberCode" maxlength="20" autocapitalize="characters" spellcheck="false"></label>` : ''}` : ''}
       <div class="sheet-actions"><button type="button" class="btn" data-close>Abbrechen</button><button class="btn btn-primary">Anlegen</button></div>
     </form></div>`);
+    renderThekeItems();
     const form = document.getElementById('manualForm');
-    const key = CB.uuid();
+    if (initial.length) { const sc = form.querySelector('[data-scan-theke]'); if (sc) sc.focus(); }
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
+      if (ev.submitter && ev.submitter.dataset.thekeadd !== undefined) return;
       const fd = new FormData(form);
+      const items = theke.items.length ? theke.items : [document.getElementById('thekeSelect').value].filter(Boolean);
+      if (!items.length) { CB.toast('Bitte einen Artikel wählen.', 'error'); return; }
       form.querySelector('.btn-primary').disabled = true;
       try {
-        const { order } = await api('/api/bar/orders', { method: 'POST', body: { eventId: e.id, itemId: fd.get('itemId'), callName: fd.get('callName'), memberCode: fd.get('memberCode') || undefined, priorityGroupId: fd.get('priorityGroupId') || undefined, idempotencyKey: key } });
-        modal.innerHTML = String(html`<div class="sheet-backdrop"><div class="sheet" style="text-align:center"><p>Bestellnummer für den Gast:</p><div class="num" style="font-size:5rem;font-weight:900">${order.number}</div><p class="handover text">${order.lines[0].sponsorText}</p><button class="btn btn-primary btn-lg" data-close>OK</button></div></div>`);
+        const { order } = await api('/api/bar/orders', { method: 'POST', body: { eventId: e.id, itemIds: items, itemId: items[0], callName: fd.get('callName'), memberCode: fd.get('memberCode') || undefined, priorityGroupId: fd.get('priorityGroupId') || undefined, idempotencyKey: theke.key } });
+        theke = null;
+        modal.innerHTML = String(html`<div class="sheet-backdrop"><div class="sheet" style="text-align:center"><p>Bestellnummer für den Gast:</p><div class="num" style="font-size:5rem;font-weight:900">${order.number}</div>${order.lines.map((l) => html`<p class="handover text">${l.sponsorText}</p>`)}<button class="btn btn-primary btn-lg" data-close>OK</button></div></div>`);
         load();
       } catch (err) {
         CB.toast(err.message, 'error', 6000);
         form.querySelector('.btn-primary').disabled = false;
       }
     });
+  }
+  document.getElementById('manualBtn').addEventListener('click', () => openTheke());
+
+  // Scanner: Barcode-Scanner tippen wie eine Tastatur und schicken am Ende Enter.
+  document.addEventListener('keydown', (e) => {
+    const t = e.target;
+    if (e.key !== 'Enter' || !t || t.dataset.scan === undefined) return;
+    e.preventDefault();
+    const v = t.value;
+    t.value = '';
+    lookup(v, { fromTheke: t.dataset.scanTheke !== undefined });
+  });
+
+  modal.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-thekeadd],[data-thekeremove],[data-depret],[data-receiptqr]');
+    if (!b) return;
+    if (b.dataset.thekeadd !== undefined) { const sel = document.getElementById('thekeSelect'); if (sel && sel.value) addToTheke(sel.value); return; }
+    if (b.dataset.thekeremove !== undefined) { theke.items.splice(Number(b.dataset.thekeremove), 1); renderThekeItems(); return; }
+    const sheet = document.getElementById('orderSheet');
+    const o = sheet && state.orders.find((x) => x.id === sheet.dataset.id);
+    if (!o) return;
+    if (b.dataset.receiptqr !== undefined) { showOrder(o, { receipt: true }); return; }
+    if (b.dataset.depret) {
+      const units = Number((document.getElementById('depUnits') || {}).value || 1);
+      b.disabled = true;
+      try {
+        const { order, returnedCents } = await api(`/api/bar/orders/${o.id}/deposit-return`, { method: 'POST', body: { units, external: b.dataset.depret === 'external', station: stationInput.value.trim() } });
+        Object.assign(o, order);
+        CB.toast(`Pfand ${money(returnedCents, (o.payment || {}).currency)} ${b.dataset.depret === 'external' ? 'als erstattet festgehalten' : 'auf die Karte erstattet'}.`, 'ok', 5000);
+        showOrder(o);
+        render();
+      } catch (err) { CB.toast(err.message, 'error', 8000); b.disabled = false; }
+    }
+  });
+  main.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-orderinfo]');
+    if (!b) return;
+    const o = state.orders.find((x) => x.id === b.dataset.orderinfo);
+    if (o) showOrder(o, { receipt: !!b.dataset.showreceipt });
   });
   modal.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) modal.innerHTML = ''; });
 

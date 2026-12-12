@@ -12,7 +12,7 @@ drinks.example.org {
 	# Liste der Gäste-Pfade (bei neuen Gäste-Schnittstellen hier ergänzen)
 	@gast {
 		method GET HEAD POST
-		path /m /e/*/m /api/guest/* /api/stream /api/health /api/session /api/qr.svg /go/* /js/* /css/* /media/*
+		path /m /e/*/m /beleg/* /api/guest/* /api/receipt/* /api/stream /api/health /api/session /api/qr.svg /go/* /js/* /css/* /media/*
 	}
 
 	handle @gast {

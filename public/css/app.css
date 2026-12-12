@@ -412,3 +412,17 @@ table.t th { background: #f6f7f4; font-size: .85rem; }
 .cart-total { font-size: 1.2rem; margin: 1rem 0 0; }
 .pay-error { color: var(--danger); margin-top: -.2rem; }
 .pay-wait { font-weight: 600; }
+
+/* Beleg für Gäste (/beleg/…) */
+.receipt-page { background: #fff; }
+.receipt { max-width: 640px; margin: 0 auto; padding: 1.25rem; }
+.receipt h1 { margin: 0 0 .25rem; }
+.receipt-seller { margin: 1.25rem 0; }
+.receipt-seller h2 { margin: 0; font-size: 1.15rem; }
+.receipt-address { white-space: pre-line; margin: .2rem 0; }
+.receipt-table { width: 100%; border-collapse: collapse; margin-top: .5rem; font-size: .95rem; }
+.receipt-table th, .receipt-table td { text-align: left; padding: .3rem .25rem; border-bottom: 1px solid #ddd; }
+.receipt-table .num { text-align: right; white-space: nowrap; }
+.receipt-total { font-size: 1.3rem; margin: 1rem 0 .25rem; }
+@media print { .no-print { display: none; } .receipt { padding: 0; } }
+.scan-input { width: 11rem; }
