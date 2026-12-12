@@ -1301,6 +1301,28 @@ function salesTotals(rows) {
   return [...m.values()].sort((a, b) => a.seller.localeCompare(b.seller) || (b.vatRate || 0) - (a.vatRate || 0));
 }
 
+// Beschreibung für die Kartenzahlung bei SumUp (dort unter „Umsätze“ sichtbar, höchstens 100 Zeichen):
+// Bestellnummer und kostenpflichtige Artikel, gleiche Artikel zusammengefasst, z. B.
+// „A-001: 2× Mule 4,50; 1× Brezel 2,50“. Passt nicht alles hinein, endet sie mit „…“.
+function checkoutDescription(order, max = 100) {
+  const groups = new Map();
+  for (const l of order.lines || []) {
+    if (!(l.unitPriceCents > 0)) continue;
+    const k = `${l.name}|${l.unitPriceCents}`;
+    if (!groups.has(k)) groups.set(k, { name: l.name, cents: l.unitPriceCents, qty: 0 });
+    groups.get(k).qty += l.quantity || 1;
+  }
+  let out = `${order.number}:`;
+  let first = true;
+  for (const g of groups.values()) {
+    const part = `${first ? ' ' : '; '}${g.qty}× ${g.name} ${(g.cents / 100).toFixed(2).replace('.', ',')}`;
+    if ((out + part).length > max) return out.length + 2 <= max ? `${out}${first ? ' ' : '; '}…`.slice(0, max) : `${out.slice(0, max - 1)}…`;
+    out += part;
+    first = false;
+  }
+  return out;
+}
+
 // Hat die Veranstaltung echte Verkäufe? Dann darf sie wegen der Aufbewahrungspflicht nicht gelöscht werden.
 function hasRecordedSales(orders) {
   return orders.some((o) => !o.test && o.payment && o.payment.amountCents > 0 && (['paid', 'refunded'].includes(o.payment.status) || (o.payment.attempts || []).some((a) => a.status === 'paid')));
@@ -1329,6 +1351,7 @@ module.exports = {
   salesRows,
   salesTotals,
   hasRecordedSales,
+  checkoutDescription,
   DEFAULT_PAYMENT,
   ALLERGENS,
   ALLERGEN_IDS,

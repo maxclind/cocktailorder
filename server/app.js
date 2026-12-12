@@ -1462,7 +1462,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const acc = sumup.accountFor(seller.org);
     let clientTransactionId;
     try {
-      clientTransactionId = await sumup.checkout(acc, reader.id, { amountCents: p.amountCents, currency: p.currency || 'EUR', description: `${ev.name} · ${order.number}` });
+      clientTransactionId = await sumup.checkout(acc, reader.id, { amountCents: p.amountCents, currency: p.currency || 'EUR', description: D.checkoutDescription(order) });
     } catch (err) {
       await setPayment(order.id, (pp) => { pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'failed', method: 'sumup_cloud', readerId: reader.id, error: err.message }]; });
       broadcast('orders', order.eventId);

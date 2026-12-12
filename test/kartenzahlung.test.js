@@ -144,3 +144,12 @@ test('hasRecordedSales: nur echte Verkäufe sperren das Löschen', () => {
   assert.equal(D.hasRecordedSales([{ test: false, payment: { amountCents: 300, status: 'open', attempts: [{ status: 'paid' }] } }]), true);
   assert.equal(D.hasRecordedSales([{ test: false, payment: { amountCents: 0, status: 'free' } }]), false);
 });
+
+test('checkoutDescription: Artikelliste für SumUp, höchstens 100 Zeichen', () => {
+  const line = (name, cents) => ({ name, unitPriceCents: cents, quantity: 1 });
+  assert.equal(D.checkoutDescription({ number: 'A-001', lines: [line('Mule', 450), line('Mule', 450), line('Brezel', 250), line('Gartenfizz', 0)] }), 'A-001: 2× Mule 4,50; 1× Brezel 2,50');
+  const long = D.checkoutDescription({ number: 'A-002', lines: Array.from({ length: 12 }, (_, i) => line(`Sehr langer Artikelname ${i}`, 300 + i)) });
+  assert.ok(long.length <= 100, long);
+  assert.ok(long.startsWith('A-002: 1× Sehr langer Artikelname 0 3,00'));
+  assert.ok(long.endsWith('…'));
+});

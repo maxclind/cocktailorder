@@ -212,7 +212,7 @@ Preise, Verkäufer und Bezahlung erscheinen erst, wenn unter „Grunddaten“ **
 ## Kartenzahlung mit SumUp Solo
 - Der SumUp-Zugang wird beim Start des Servers gesetzt (SUMUP_API_KEY und SUMUP_MERCHANT_CODE, oder SUMUP_ACCOUNTS je Verkäufer), nie in der Administration. Anleitung: docs/SUMUP.md.
 - Terminal koppeln: Am Solo Menü → Verbindungen → API → Verbinden, den Code unter „Kartenterminals (SumUp Solo)“ eintragen. Jedes Terminal kassiert für einen Verkäufer (oder alle) und optional eine Station.
-- An der Bar: **💳 Karte am Terminal**, der Betrag erscheint auf dem Solo. Nach der Zahlung steht die Bestellung von selbst auf „bezahlt“. Abgelehnt oder ohne Karte nach 2,5 Minuten: „fehlgeschlagen“, neu starten oder an einem anderen Kartengerät kassieren und **Karte anderes Gerät** tippen.
+- An der Bar: **💳 Karte am Terminal**, der Betrag erscheint auf dem Solo. Nach der Zahlung steht die Bestellung von selbst auf „bezahlt“. In SumUp steht bei jeder Zahlung die Bestellnummer mit den Artikeln und Preisen. Abgelehnt oder ohne Karte nach 2,5 Minuten: „fehlgeschlagen“, neu starten oder an einem anderen Kartengerät kassieren und **Karte anderes Gerät** tippen.
 - Server und Terminal brauchen Internet. Ohne Internet kassiert die Bar an einem anderen Kartengerät (z. B. SumUp-App) und tippt **Karte anderes Gerät**.
 - Artikel verschiedener Verkäufer in einer Bestellung kassiert die Bar ebenso an einem anderen Kartengerät.
 

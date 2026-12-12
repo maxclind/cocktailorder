@@ -42,10 +42,11 @@ Mit mehreren Stationen lässt sich jedes Terminal einer Station zuordnen.
 ## 3. An der Bar
 
 - Offene Zahlung: **💳 Karte am Terminal** (bei mehreren passenden Terminals ein Knopf je Terminal). Die Karte zeigt „Terminal wartet auf die Karte …“ mit **Abbrechen**.
-- Ergebnis: Der Server fragt alle 3 Sekunden bei SumUp nach (`client_transaction_id`). Erfolgreich → „bezahlt“; abgelehnt, am Terminal abgebrochen oder nach 2,5 Minuten ohne Karte → „fehlgeschlagen“ mit Grund, dann erneut starten oder von Hand kassieren.
+- Ergebnis: Der Server fragt alle 3 Sekunden bei SumUp nach (`client_transaction_id`). Erfolgreich → „bezahlt“; abgelehnt, am Terminal abgebrochen oder nach 2,5 Minuten ohne Karte → „fehlgeschlagen“ mit Grund, dann erneut starten oder an einem anderen Kartengerät kassieren.
+- Beschreibung der Zahlung bei SumUp (seit 1.15.0): Bestellnummer und kostenpflichtige Artikel mit Preis, z. B. „A-001: 2× Mule 4,50; 1× Brezel 2,50“, höchstens 100 Zeichen, sonst mit „…“ gekürzt. Die SumUp-Schnittstelle nimmt keine Positionen oder Steuersätze an, nur Betrag und diesen Text. Steuersätze und Netto liefert der Umsatz-Export der App.
 - Bricht die Bar ab und der Gast zahlt trotzdem noch, zählt die Zahlung (es wird 10 Minuten nachgeschaut).
 - Terminal offline oder kein Internet: klare Meldung, die Bestellung bleibt offen. **Karte anderes Gerät** (z. B. mit der SumUp-App kassiert) und **Erlassen** gehen immer. Bargeld nimmt die App seit 1.15.0 nicht an.
-- Bestellungen mit Artikeln verschiedener Verkäufer kann ein Terminal nicht kassieren (ein Terminal gehört zu einem Konto). Die Bar kassiert sie von Hand; die Prüfung weist darauf hin.
+- Bestellungen mit Artikeln verschiedener Verkäufer kann ein Terminal nicht kassieren (ein Terminal gehört zu einem Konto). Die Bar kassiert sie an einem anderen Kartengerät; die Prüfung weist darauf hin.
 
 Der Stand-Server braucht keine aus dem Internet erreichbare Adresse: Er fragt das Ergebnis selbst ab, statt auf einen Rückruf (`return_url`) zu warten.
 
