@@ -426,3 +426,15 @@ table.t th { background: #f6f7f4; font-size: .85rem; }
 .receipt-total { font-size: 1.3rem; margin: 1rem 0 .25rem; }
 @media print { .no-print { display: none; } .receipt { padding: 0; } }
 .scan-input { width: 11rem; }
+
+/* Pfand: QR am Handy, Bestätigung der Rückgabe, Liste „offenes Pfand“ an der Bar */
+.deposit-btn { background: #e7f5ec; border-color: #9fd3b3; white-space: nowrap; }
+.deposit-card { max-width: 640px; margin: 1rem auto; text-align: left; }
+.deposit-entry { margin: .5rem 0; }
+.deposit-qr { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.deposit-qr img.qr { width: 190px; height: 190px; flex: none; background: #fff; }
+.deposit-done { margin: .3rem 0; font-weight: 700; color: #17663a; }
+.deposit-list { list-style: none; padding: 0; margin: 0; display: grid; gap: .4rem; max-height: 50vh; overflow: auto; }
+.deposit-list .btn { width: 100%; text-align: left; white-space: normal; }
+.deposit-request { margin-top: .5rem; gap: .5rem; align-items: center; }
+.deposit-wait { margin: .3rem 0; font-weight: 700; color: #8a5a00; }

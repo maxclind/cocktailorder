@@ -1,0 +1,195 @@
+'use strict';
+// Browser-Durchlauf Pfand-Rückgabe (1.17.0): Pfand-QR am Handy, Knopf „Pfand zurückholen“ bleibt nach
+// Abholen und neuer Bestellung, Bestätigung der Rückgabe, Liste „offenes Pfand“ an der Bar, Becher-Tausch.
+//   node test/e2e.pfandtausch.browser.js [screenshot-ordner]
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const { createApp } = require('../server/app');
+const { loadConfig } = require('../server/config');
+
+let playwright;
+try { playwright = require('playwright'); } catch { playwright = require(process.env.PLAYWRIGHT_PATH || 'playwright'); }
+
+(async () => {
+  const shots = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'cb-shots'));
+  fs.mkdirSync(shots, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-e2e-pt-'));
+  const config = loadConfig({ argv: [], env: {}, overrides: { data: dir, port: 0 } });
+  config.adminPassword = 'messe-admin-2026';
+  config.barPassword = 'messe-bar-2026';
+  const app = await createApp({ config, log: () => {} });
+  const ev = await require('../server/seed').seedDemoEvent(app.repo);
+  const seller = ev.organizations[0];
+  seller.address = 'Musterweg 1\n12345 Musterstadt';
+  ev.settings.features = { ...(ev.settings.features || {}), paid: true };
+  ev.settings.payment = { mode: 'manual', timing: 'at_pickup', readers: [], depositDonation: true };
+  ev.settings.mobileOrdering = true;
+  const mule = ev.drinks.find((d) => d.name === 'Netzwerk-Mule');
+  Object.assign(mule, { depositCents: 200, vatRate: 19, sellerOrgId: seller.id });
+  ev.status = 'open';
+  await app.repo.saveEvent(ev);
+  await app.repo.setActiveEventId(ev.id);
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const browser = await playwright.chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
+  const errors = [];
+  const watch = (page, name) => {
+    page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(`${name}: ${m.text()}`); });
+    page.on('pageerror', (e) => errors.push(`${name}: ${e.message}`));
+  };
+  const shot = (page, name) => page.screenshot({ path: path.join(shots, `${name}.png`) });
+  const step = (s) => console.log(`✓ ${s}`);
+  const orderMule = async (page) => {
+    await page.waitForSelector('.drink:has-text("Netzwerk-Mule")');
+    await page.click('.drink:has-text("Netzwerk-Mule")');
+    await page.click('.sheet [data-act="choose"]');
+    await page.waitForSelector('.sheet .deposit-hint >> text=Gutschrift kann einige Tage dauern');
+    await page.fill('.sheet input[name="callName"]', 'Mara').catch(() => {});
+    await page.click('.sheet button[type="submit"]');
+    await page.waitForSelector('.number');
+    return (await page.textContent('.number')).trim();
+  };
+
+  try {
+    const phone = await (await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true })).newPage();
+    watch(phone, 'handy');
+    await phone.goto(`${base}/m`);
+    const start = await phone.$('[data-act="menu"]');
+    if (start) await start.click();
+    const num = await orderMule(phone);
+    assert.equal(await phone.$('.deposit-btn'), null); // unbezahlt: noch kein Pfand offen
+    step(`Handy: Drink mit Pfand bestellt (${num})`);
+
+    const bar = await (await browser.newContext({ viewport: { width: 1280, height: 860 } })).newPage();
+    watch(bar, 'bar');
+    await bar.goto(`${base}/login?next=/bar`);
+    await bar.fill('input[type=password]', 'messe-bar-2026');
+    await bar.press('input[type=password]', 'Enter');
+    await bar.waitForSelector(`.order:has-text("${num}") >> text=Becher getauscht`);
+    await bar.click(`.order:has-text("${num}") >> [data-pay=paid]`);
+    await bar.waitForSelector(`.order:has-text("${num}") >> text=Pfand zurück (1 offen)`);
+
+    // Handy: Pfand-QR auf der Bestellseite und Knopf oben
+    await phone.waitForSelector('.deposit-card img.qr');
+    await phone.waitForSelector('.deposit-btn >> text=Pfand zurückholen (1)');
+    await shot(phone, '110-handy-pfand-qr');
+    step('Handy: Pfand-QR und Knopf „Pfand zurückholen (1)“ nach dem Bezahlen');
+
+    // Ausgegeben, Seite neu geladen (Browser war zu): Karte erscheint, Knopf bleibt
+    const oid = (await app.repo.listOrders({ eventId: ev.id })).find((x) => x.number === num).id;
+    await bar.evaluate((id) => fetch(`/api/bar/orders/${id}/status`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'picked_up' }) }), oid);
+    await phone.reload();
+    const again = await phone.waitForSelector('[data-act="menu"], .drink');
+    if (await again.getAttribute('data-act') === 'menu') await again.click();
+    await phone.waitForSelector('.deposit-btn >> text=Pfand zurückholen (1)');
+    await phone.click('.deposit-btn');
+    await phone.waitForSelector(`.sheet .deposit-qr >> text=${num}`);
+    const qrSrc = await phone.getAttribute('.sheet .deposit-qr img.qr', 'src');
+    assert.match(decodeURIComponent(qrSrc), /\/beleg\/[A-Za-z0-9_-]{24}$/);
+    await shot(phone, '111-handy-pfand-zurueckholen');
+    await phone.click('.sheet .sheet-actions [data-act="close-modal"]');
+    step('Handy: nach Abholen und Neuladen bleibt der Knopf, Fenster zeigt den Pfand-QR');
+
+    // Bar: Liste „offenes Pfand“, Suche nach Rufname, Rückgabe
+    await bar.click('#depositsBtn');
+    await bar.waitForSelector('#depositSheet >> text=1 Becher noch draußen');
+    await bar.fill('#depositSearch', 'niemand');
+    await bar.waitForSelector('#depositRows >> text=Nichts gefunden');
+    await bar.fill('#depositSearch', 'mar');
+    await bar.waitForSelector(`#depositRows [data-depopen] >> text=${num}`);
+    await shot(bar, '112-bar-offenes-pfand');
+    await bar.click('#depositRows [data-depopen]');
+    await bar.waitForSelector('#orderSheet >> text=Pfand: 1 Stück');
+    await bar.click('#orderSheet [data-depret=external]');
+    await bar.waitForSelector('#orderSheet >> text=vollständig zurückgegeben');
+    await bar.click('#orderSheet [data-close]');
+    step('Bar: Bestellung über „♻️ Pfand“ und Rufname gefunden, Pfand zurück');
+
+    // Handy: Bestätigung der Rückgabe mit Link zum Beleg
+    await phone.waitForSelector('.deposit-btn >> text=Pfand erledigt');
+    await phone.click('.deposit-btn');
+    await phone.waitForSelector('.sheet .deposit-done >> text=1 Becher zurückgegeben');
+    await phone.waitForSelector('.sheet a[href^="/beleg/"]');
+    await shot(phone, '113-handy-pfand-bestaetigung');
+    await phone.click('.sheet .sheet-actions [data-act="close-modal"]');
+    step('Handy: Bestätigung „✓ 1 Becher zurückgegeben“ mit Beleg als Nachweis');
+
+    // Becher-Tausch: neue Bestellung, Becher abgegeben → kein neues Pfand, keine Zahlung nötig
+    const num2 = await orderMule(phone);
+    await bar.waitForSelector(`.order:has-text("${num2}") >> text=Becher getauscht`);
+    await bar.click(`.order:has-text("${num2}") >> text=Becher getauscht`);
+    await bar.waitForSelector('#orderSheet #swapUnits');
+    await bar.selectOption('#swapUnits', '1');
+    await shot(bar, '114-bar-becher-getauscht');
+    await bar.click('#orderSheet [data-depswap]');
+    await bar.waitForSelector(`.order:has-text("${num2}") >> text=1 Becher getauscht, kein neues Pfand`);
+    const o2 = (await app.repo.listOrders({ eventId: ev.id })).find((x) => x.number === num2);
+    assert.deepEqual([o2.payment.status, o2.payment.amountCents], ['free', 0]);
+    await shot(bar, '115-bar-tausch-kostenlos');
+    // zurücknehmen
+    await bar.click(`.order:has-text("${num2}") >> text=Ändern`);
+    await bar.selectOption('#swapUnits', '0');
+    await bar.click('#orderSheet [data-depswap]');
+    await bar.waitForSelector(`.order:has-text("${num2}") >> text=inkl. Pfand`);
+    step('Bar: Becher getauscht macht die Bestellung kostenlos, Tausch lässt sich zurücknehmen');
+
+    // Selbstbedienung mit iPad-Bestellung: am iPad bestellt, per QR aufs Handy geholt, Rückgabe am Handy angemeldet
+    const r3 = await fetch(`${base}/api/guest/orders`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ eventId: ev.id, itemId: mule.id, idempotencyKey: 'ipad-bestellung-3', channel: 'kiosk', callName: 'Jo' }) });
+    const o3k = (await r3.json()).order;
+    const num3 = o3k.number;
+    await bar.click(`.order:has-text("${num3}") >> [data-pay=paid]`);
+    await bar.waitForSelector(`.order:has-text("${num3}") >> text=Pfand zurück (1 offen)`);
+    await phone.goto(`${base}/m?bestellung=ipad-bestellung-3`);
+    await phone.waitForSelector(`.number >> text=${num3}`);
+    await phone.waitForSelector('.deposit-card img.qr');
+    assert.equal(await phone.$('.deposit-card [data-act="pfand-request"]'), null); // erst nach der Ausgabe
+    await bar.evaluate((id) => fetch(`/api/bar/orders/${id}/status`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'picked_up' }) }), o3k.id);
+    await phone.waitForSelector('.deposit-card [data-act="pfand-request"]');
+    await phone.click('.deposit-card [data-act="pfand-request"]');
+    await phone.waitForSelector('.deposit-wait >> text=Rückgabe angemeldet: 1 Becher');
+    await shot(phone, '118-handy-rueckgabe-angemeldet');
+    await bar.waitForSelector('#depositsBtn >> text=1 angemeldet');
+    await bar.click('#depositsBtn');
+    await bar.waitForSelector(`#depositRows [data-depopen]:has-text("${num3}") >> text=1 Becher angemeldet`);
+    await shot(bar, '119-bar-rueckgabe-angemeldet');
+    await bar.click(`#depositRows [data-depopen]:has-text("${num3}")`);
+    await bar.waitForSelector('#orderSheet >> text=am Handy angemeldet');
+    await bar.click('#orderSheet [data-depret=external]');
+    await bar.waitForSelector('#orderSheet >> text=vollständig zurückgegeben');
+    await bar.click('#orderSheet [data-close]');
+    await phone.waitForSelector('.deposit-card .deposit-done >> text=1 Becher zurückgegeben');
+    await bar.waitForSelector('#depositsBtn:not(:has-text("angemeldet"))');
+    step('Selbstbedienung: iPad-Bestellung am Handy verfolgt, Rückgabe angemeldet, Bar bestätigt, Handy zeigt die Erstattung');
+
+    // Pfand spenden am Handy: neue Bestellung bezahlt und ausgegeben, Gast spendet statt zurückzuholen
+    await bar.click(`.order:has-text("${num2}") >> [data-pay=paid]`);
+    await bar.waitForSelector(`.order:has-text("${num2}") >> text=Pfand zurück (1 offen)`);
+    await bar.evaluate((id) => fetch(`/api/bar/orders/${id}/status`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'picked_up' }) }), o2.id);
+    await phone.click('.deposit-btn');
+    await phone.waitForSelector(`.sheet .deposit-entry:has-text("${num2}") [data-act="pfand-donate"]`);
+    await phone.click(`.sheet .deposit-entry:has-text("${num2}") [data-act="pfand-donate"]`);
+    await phone.waitForSelector('.deposit-donate >> text=wirklich spenden');
+    await shot(phone, '116-handy-pfand-spenden');
+    await phone.click('[data-act="pfand-donate-yes"]');
+    await phone.waitForSelector('.deposit-done >> text=gespendet');
+    await shot(phone, '117-handy-pfand-gespendet');
+    const o3 = await app.repo.getOrder(o2.id);
+    assert.equal(o3.payment.depositDonations[0].cents, 200);
+    assert.equal((o3.payment.depositReturns || []).length, 0);
+    await bar.click('#depositsBtn');
+    await bar.waitForSelector('#depositSheet >> text=Kein Pfand offen');
+    await bar.click('#depositSheet [data-close]');
+    step('Handy: Pfand gespendet, nichts erstattet, an der Bar nicht mehr offen');
+
+    assert.deepEqual(errors, []);
+    console.log('Alle Schritte bestanden.');
+  } finally {
+    await browser.close();
+    app.closeStreams();
+    app.server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+})().catch((err) => { console.error(err); process.exit(1); });

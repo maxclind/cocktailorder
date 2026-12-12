@@ -8,6 +8,7 @@
   const PREVIEW_EVENT = params.get('eventId');
   const PENDING_KEY = `cb.pending.${MODE}`;
   const MY_ORDERS_KEY = 'cb.myOrders';
+  const DEPOSITS_KEY = 'cb.deposits'; // Bestellungen dieses Handys, für die noch Pfand offen sein kann
   const CLIENT_KEY = 'cb.clientId';
   const MEMBER_KEY = 'cb.member';
   const GROUP_KEY = 'cb.guestGroup';
@@ -18,6 +19,7 @@
     screen: 'loading', // loading | intro | menu | closed | pending | confirm
     category: 'all',
     modal: null, // { type: 'detail'|'summary', drinkId }
+    deposits: [], // Handy: eigene Bestellungen mit Pfand [{ number, receiptUrl, units (offen), returns, currency }]
     callName: '',
     submitting: false,
     order: null,
@@ -189,6 +191,7 @@
         if (state.pending) state.screen = 'pending';
         else if (MODE === 'mobile' && restoreMobileOrder()) state.screen = 'confirm';
         else state.screen = startScreen();
+        if (first) refreshDeposits();
       }
       document.title = event ? `${event.name} · Bestellen` : 'Bestellen';
       render();
@@ -254,6 +257,7 @@
         <span class="spacer"></span>
         ${privileged() ? html`<span class="member-badge" title="${accGroup().name}: bevorzugte Bestellung">★ ${accGroup().label}${isMember() && state.member.firstName ? html` · ${state.member.firstName}` : ''}</span>` : ''}
         ${!state.online ? html`<span class="conn conn-bad">Keine Verbindung</span>` : ''}
+        ${MODE === 'mobile' && state.deposits.length ? html`<button class="btn btn-sm deposit-btn" data-act="pfand">♻️ ${depositUnits() ? `Pfand zurückholen (${depositUnits()})` : 'Pfand erledigt ✓'}</button>` : ''}
         ${state.screen === 'menu' && MODE === 'kiosk' && e && e.intro.type !== 'none' ? html`<button class="btn btn-sm btn-ghost" data-act="intro">Zurück zum Start</button>` : ''}
       </header>`;
   }
@@ -484,7 +488,7 @@
         return html`<li class="cart-line"><div><strong>${d.name}</strong>${label ? html` <span class="choice-text">${label}</span>` : ''}${d.soldOut ? html` <span class="pill pill-danger">ausverkauft</span>` : ''}<div class="small muted">${d.priceText || d.depositText ? [d.priceText, d.volume, d.depositText].filter(Boolean).join(' · ') : d.sponsorLine}</div></div>
           <button type="button" class="btn btn-sm btn-ghost" data-act="cart-remove" data-index="${i}" aria-label="${d.name} entfernen">Entfernen</button></li>`;
       })}</ul>
-      ${total ? html`<p class="cart-total">Zu zahlen: <strong>${money(total)}</strong><br><span class="small muted">Bezahlt wird an der Theke, nur mit Karte oder Handy.</span></p>` : ''}
+      ${total ? html`<p class="cart-total">Zu zahlen: <strong>${money(total)}</strong><br><span class="small muted">Bezahlt wird an der Theke, nur mit Karte oder Handy.</span>${state.cart.some((x) => (drinkById(x.id) || {}).depositCents > 0) ? html`<br><span class="small muted deposit-hint">♻️ Pfand gibt es nur auf die Karte zurück, mit der bezahlt wurde. Die Gutschrift kann einige Tage dauern.</span>` : ''}</p>` : ''}
       <form id="orderForm" class="stack" style="margin-top:1rem" autocomplete="off">
         <div class="field">
           <label for="callName">Wie dürfen wir dich bei der Abholung rufen?</label>
@@ -502,11 +506,39 @@
     </div></div>`;
   }
 
+  // Pfand-QR am Handy: Die Bar scannt ihn und erstattet das Pfand auf die Karte der Bestellung.
+  const depositUnits = () => state.deposits.reduce((n, d) => n + d.units, 0);
+  const timeOf = (iso) => new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  // Bestätigung je Rückgabe: Nachweis für den Gast, falls die Gutschrift ausbleibt (Beleg nennt dasselbe)
+  const depositReturned = (d) => (d.returns || []).map((r) => html`<p class="deposit-done">✓ ${r.units} Becher zurückgegeben, ${timeOf(r.at)} Uhr: ${money(r.cents)} ${r.external ? 'am Kartengerät erstattet' : 'auf die Karte erstattet'}</p>`);
+  const depositQr = (d) => html`<div class="deposit-entry">
+    ${d.units > 0 ? html`<div class="deposit-qr"><img class="qr" src="${qrUrl(location.origin + d.receiptUrl)}" alt="Pfand-QR für Bestellung ${d.number}"><div><strong>${d.number} · Pfand offen für ${d.units} Becher</strong></div></div>` : html`<strong>${d.number}</strong>`}
+    ${depositReturned(d)}
+    ${(d.donations || []).map((r) => html`<p class="deposit-done">💚 Pfand für ${r.units} Becher gespendet, ${timeOf(r.at)} Uhr. Danke!</p>`)}
+    ${d.units > 0 && d.key && d.picked ? (d.requested
+      ? html`<div class="deposit-request"><p class="deposit-wait">🙋 Rückgabe angemeldet: ${d.requested} Becher. Stell ${d.requested === 1 ? 'ihn' : 'sie'} an die Rückgabe an der Bar. Sobald das Team bestätigt, steht hier die Erstattung.</p><button class="btn btn-sm btn-ghost" data-act="pfand-request" data-key="${d.key}" data-units="0">Anmeldung zurücknehmen</button></div>`
+      : html`<div class="deposit-request row">${d.units > 1 ? html`<select data-request-units="${d.key}" aria-label="Anzahl Becher">${Array.from({ length: d.units }, (_, i) => html`<option value="${i + 1}" ${i + 1 === d.units ? 'selected' : ''}>${i + 1} Becher</option>`)}</select>` : ''}<button class="btn btn-primary" data-act="pfand-request" data-key="${d.key}" data-units="${d.units}">🙋 Rückgabe anmelden</button></div><p class="small muted" style="margin:.2rem 0 0">Ohne Anstehen: anmelden, Becher an die Rückgabe stellen, die Bar bestätigt.</p>`) : ''}
+    ${d.units > 0 && d.key && d.picked && !d.requested && ev().depositDonation ? (state.confirmDonate === d.key
+      ? html`<div class="deposit-donate"><p style="margin:.2rem 0"><strong>Pfand für ${d.units} Becher wirklich spenden?</strong> Du bekommst dann nichts erstattet. Den Becher bitte an der Bar oder in der Sammelbox abgeben.</p><div class="row"><button class="btn btn-primary" data-act="pfand-donate-yes" data-key="${d.key}">Ja, spenden</button><button class="btn" data-act="pfand-donate-no">Nein</button></div></div>`
+      : html`<p style="margin:.4rem 0 0"><button class="btn btn-sm" data-act="pfand-donate" data-key="${d.key}">💚 Pfand spenden statt zurückholen</button></p>`) : ''}
+    ${(d.returns || []).length ? html`<p class="small" style="margin:0"><a href="${d.receiptUrl}" target="_blank" rel="noopener">🧾 Beleg mit Rückgabe ansehen (Nachweis)</a></p>` : ''}
+  </div>`;
+  function renderDepositModal() {
+    return html`<div class="sheet-backdrop" data-act="close-modal"><div class="sheet stack" role="dialog" aria-label="Pfand">
+      <h2>♻️ Pfand</h2>
+      ${depositUnits() ? html`<p>Bring den Becher zur Bar und zeig diesen Code. Das Pfand kommt auf die Karte zurück, mit der bezahlt wurde. Die Gutschrift kann einige Tage dauern.</p>` : html`<p>Kein Pfand mehr offen, danke! Eine Gutschrift auf der Karte kann einige Tage dauern. Der Beleg ist dein Nachweis.</p>`}
+      ${state.deposits.map(depositQr)}
+      ${depositUnits() ? html`<p class="small muted">Du bestellst noch einen Drink? Gib den Becher an der Bar ab, dann zahlst du kein neues Pfand.</p>` : ''}
+      <div class="sheet-actions"><button class="btn btn-primary" data-act="close-modal">Schließen</button></div>
+    </div></div>`;
+  }
+
   function renderModal() {
     if (!state.modal) return '';
     if (state.modal.type === 'cart') return renderCart();
     if (state.modal.type === 'member') return renderMemberModal();
     if (state.modal.type === 'privacy') return renderPrivacyModal();
+    if (state.modal.type === 'pfand') return renderDepositModal();
     const d = drinkById(state.modal.drinkId);
     if (!d) return '';
     const orderBlocked = !canOrder() || d.soldOut;
@@ -538,7 +570,7 @@
       <p style="font-size:1.6rem;font-weight:800;margin:.25rem 0">${d.name}</p>
       ${choiceLabel(d) ? html`<p class="choice-text" style="font-size:1.2rem;margin:0 0 .5rem">${choiceLabel(d)}</p>` : ''}
       ${sponsorBlock(d, { big: true })}
-      ${d.priceText || d.depositText ? html`<p class="cart-total">Zu zahlen: <strong>${d.priceCents ? money((d.priceCents || 0) + (d.depositCents || 0)) : d.depositText}</strong>${d.priceCents && d.depositCents ? html` <span class="small muted">(${d.priceText} + ${money(d.depositCents)} Pfand)</span>` : ''}${d.volume ? html` <span class="small muted">· ${d.volume}</span>` : ''}<br><span class="small muted">Bezahlt wird an der Theke, nur mit Karte oder Handy.</span></p>` : ''}
+      ${d.priceText || d.depositText ? html`<p class="cart-total">Zu zahlen: <strong>${d.priceCents ? money((d.priceCents || 0) + (d.depositCents || 0)) : d.depositText}</strong>${d.priceCents && d.depositCents ? html` <span class="small muted">(${d.priceText} + ${money(d.depositCents)} Pfand)</span>` : ''}${d.volume ? html` <span class="small muted">· ${d.volume}</span>` : ''}<br><span class="small muted">Bezahlt wird an der Theke, nur mit Karte oder Handy.</span>${d.depositCents > 0 ? html`<br><span class="small muted deposit-hint">♻️ Pfand gibt es nur auf die Karte zurück, mit der bezahlt wurde. Die Gutschrift kann einige Tage dauern.</span>` : ''}</p>` : ''}
       ${privileged() ? html`<p class="member-note">★ ${accGroup().name}: Wir bereiten deine Bestellung bevorzugt zu.</p>${renderExtraDrinks(d)}` : ''}
       <form id="orderForm" class="stack" style="margin-top:1.25rem" autocomplete="off">
         <div class="field">
@@ -603,10 +635,12 @@
         ? html`<p class="small muted sound-note">🔔 Ton ist an. Lass diese Seite offen und den Bildschirm an, dann meldet sich dein Handy, sobald ${whatLower} abholbereit ${isAre}.</p>`
         : html`<p class="sound-note"><button class="btn btn-lg" data-act="sound-on">🔔 Ton einschalten</button><span class="small muted" style="display:block;margin-top:.4rem">Dann meldet sich dein Handy mit einem Signalton, sobald ${whatLower} abholbereit ${isAre}. Seite bitte offen lassen.</span></p>`) : ''}
       <p class="muted" style="font-size:1.1rem">${e.texts.pickupHint}</p>
+      ${MODE === 'mobile' && o.receiptUrl && o.depositOpenUnits > 0 ? html`<div class="card deposit-card"><strong>♻️ Pfand zurückholen</strong>${depositQr({ key: o.idempotencyKey, picked: o.status === 'picked_up', requested: o.depositRequestUnits, number: o.number, receiptUrl: o.receiptUrl, units: o.depositOpenUnits, returns: o.depositReturns, donations: o.depositDonations, currency: o.payment.currency })}<p class="small muted" style="margin:0">Becher zur Bar bringen und diesen Code zeigen. Du findest ihn später oben unter „Pfand zurückholen“. Das Pfand kommt auf die Karte zurück.</p></div>` : ''}
+      ${MODE === 'mobile' && o.receiptUrl && !(o.depositOpenUnits > 0) && ((o.depositReturns || []).length || (o.depositDonations || []).length) ? html`<div class="card deposit-card">${depositQr({ number: o.number, receiptUrl: o.receiptUrl, units: 0, returns: o.depositReturns, donations: o.depositDonations, currency: o.payment.currency })}</div>` : ''}
       ${MODE === 'mobile' && o.receiptUrl ? html`<p><a class="btn" href="${o.receiptUrl}" target="_blank" rel="noopener">🧾 Beleg ansehen</a></p>` : ''}
       ${o.member ? html`<p class="member-note">★ Mitgliederbestellung: Du bist an der Bar vorgezogen. Danke, dass du dabei bist!</p>` : ''}
       ${o.test ? html`<p class="pill pill-warn">Testbestellung</p>` : ''}
-      ${MODE === 'kiosk' && e.trackOnPhone && o.idempotencyKey && o.status !== 'cancelled' ? html`<div class="card offer track-phone" data-track="${trackLink(o)}" style="max-width:640px;margin:1.5rem auto 0;text-align:left"><img class="qr" src="${qrUrl(trackLink(o))}" alt="QR-Code: Bestellung am Handy verfolgen"><div><strong>📱 Bestellung am Handy verfolgen</strong><p class="small muted" style="margin:.3rem 0 0">Scannen und die Seite offen lassen: Dein Handy meldet sich mit einem Signalton, sobald ${o.number} abholbereit ist.</p></div></div>` : ''}
+      ${MODE === 'kiosk' && e.trackOnPhone && o.idempotencyKey && o.status !== 'cancelled' ? html`<div class="card offer track-phone" data-track="${trackLink(o)}" style="max-width:640px;margin:1.5rem auto 0;text-align:left"><img class="qr" src="${qrUrl(trackLink(o))}" alt="QR-Code: Bestellung am Handy verfolgen"><div><strong>📱 Bestellung am Handy verfolgen${o.payment && o.payment.amountCents > 0 && e.drinks.some((d) => d.depositCents > 0 && o.lines.some((l) => l.itemId === d.id)) ? ' und Pfand-Code mitnehmen' : ''}</strong><p class="small muted" style="margin:.3rem 0 0">Scannen und die Seite offen lassen: Dein Handy meldet sich mit einem Signalton, sobald ${o.number} abholbereit ist.</p></div></div>` : ''}
       ${o.status !== 'cancelled' ? renderDonation(o) : ''}
       ${offers.length ? html`<h3 style="margin-top:2rem">Magst du noch mehr erfahren? Ganz freiwillig:</h3>
         <div class="offers">${offers.map((of) => {
@@ -670,7 +704,17 @@
     </div>`;
   }
 
+  // Während ein Finger oder die Maus gedrückt ist, nicht neu zeichnen: Sonst ersetzt eine Aktualisierung
+  // (neuer Status, Ton freigeschaltet) den Knopf zwischen Drücken und Loslassen und der Tipp geht verloren.
+  let pressing = false;
+  let renderWaiting = false;
+  let pressTimer = null;
+  const releasePress = () => { if (!pressing) return; pressing = false; clearTimeout(pressTimer); if (renderWaiting) { renderWaiting = false; setTimeout(render, 0); } };
+  window.addEventListener('pointerdown', () => { pressing = true; clearTimeout(pressTimer); pressTimer = setTimeout(releasePress, 1500); }, { capture: true, passive: true });
+  ['pointerup', 'pointercancel'].forEach((ty) => window.addEventListener(ty, () => setTimeout(releasePress, 0), { capture: true, passive: true }));
+
   function render() {
+    if (pressing) { renderWaiting = true; return; }
     let out = '';
     switch (state.screen) {
       case 'intro': out = renderIntro(); break;
@@ -682,6 +726,8 @@
     }
     const active = document.activeElement && document.activeElement.id === 'callName';
     const selStart = active ? document.activeElement.selectionStart : null;
+    // Pfand-Fenster gibt es auf jeder Seite (Karte, Bestätigung, Start), nicht nur auf der Karte
+    if (state.modal && state.modal.type === 'pfand' && state.screen !== 'menu') out = html`${out}${renderDepositModal()}`;
     app.innerHTML = String(out);
     if (state.screen === 'intro') setupVideo();
     const input = document.getElementById('callName');
@@ -893,7 +939,52 @@
 
   // Handy: eigene Bestellung merken und Status live anzeigen.
   let seenKey = null; // Bestellung, deren Status diese Seite schon kennt
+  // Merkt sich Bestellungen dieses Handys, solange Pfand offen sein kann (auch nach dem Abholen und
+  // nach einer neuen Bestellung), damit der Pfand-QR auffindbar bleibt.
+  function rememberDeposit(order) {
+    if (!order || !order.idempotencyKey || !(order.payment && order.payment.amountCents > 0)) return;
+    const list = (loadJson(DEPOSITS_KEY) || []).filter((x) => x && x.key !== order.idempotencyKey);
+    list.unshift({ key: order.idempotencyKey, eventId: order.eventId, number: order.number });
+    saveJson(DEPOSITS_KEY, list.slice(0, 12));
+  }
+  let depositsBusy = false;
+  let depositsAgain = false;
+  async function refreshDeposits() {
+    if (MODE !== 'mobile' || !ev()) return;
+    if (depositsBusy) { depositsAgain = true; return; } // läuft schon: danach noch einmal, damit nichts Neues verloren geht
+    const list = loadJson(DEPOSITS_KEY) || [];
+    if (!list.length) { if (state.deposits.length) { state.deposits = []; render(); } return; }
+    depositsBusy = true;
+    const keep = [];
+    const open = [];
+    for (const x of list) {
+      if (x.eventId !== ev().id) continue; // andere Veranstaltung: vergessen
+      try {
+        const { order } = await api(`/api/guest/orders/by-key/${encodeURIComponent(x.key)}?eventId=${encodeURIComponent(x.eventId)}`);
+        const units = order.depositOpenUnits || 0;
+        const waiting = ['open', 'pending', 'failed'].includes(order.payment.status) && order.status !== 'cancelled';
+        const returns = order.depositReturns || [];
+        const donations = order.depositDonations || [];
+        if ((units > 0 || returns.length || donations.length) && order.receiptUrl) open.push({ key: x.key, picked: order.status === 'picked_up', requested: order.depositRequestUnits, number: order.number, receiptUrl: order.receiptUrl, units, returns, donations, currency: order.payment.currency });
+        if (units > 0 || waiting || returns.length || donations.length) keep.push(x); // Rückgaben bleiben als Nachweis stehen
+      } catch (err) {
+        if (err.status !== 404) keep.push(x); // ohne Verbindung nichts vergessen
+      }
+    }
+    depositsBusy = false;
+    if (depositsAgain) { depositsAgain = false; setTimeout(refreshDeposits, 0); }
+    // Während der Abfrage neu gemerkte Bestellungen nicht verlieren
+    const seen = new Set(list.map((x) => x.key));
+    const merged = [...(loadJson(DEPOSITS_KEY) || []).filter((x) => !seen.has(x.key)), ...keep];
+    saveJson(DEPOSITS_KEY, merged.length ? merged : null);
+    if (merged.length > keep.length) setTimeout(refreshDeposits, 0);
+    const changed = JSON.stringify(open) !== JSON.stringify(state.deposits);
+    state.deposits = open;
+    if (changed) render();
+  }
+
   function rememberMobileOrder(order) {
+    rememberDeposit(order);
     seenKey = order.idempotencyKey;
     saveJson(MY_ORDERS_KEY, { key: order.idempotencyKey, eventId: order.eventId, number: order.number });
   }
@@ -908,7 +999,10 @@
     if (!mine || !ev() || (mine.eventId && mine.eventId !== ev().id)) return;
     try {
       const { order } = await api(`/api/guest/orders/by-key/${encodeURIComponent(mine.key)}?eventId=${encodeURIComponent(mine.eventId || ev().id)}`);
+      // Inzwischen neu bestellt? Dann gehört diese Antwort zur alten Bestellung und darf die neue nicht verdrängen.
+      if (((loadJson(MY_ORDERS_KEY) || {}).key) !== mine.key) return;
       if (!mine.eventId) saveJson(MY_ORDERS_KEY, { ...mine, eventId: order.eventId, number: order.number });
+      rememberDeposit(order);
       const prev = state.order;
       if (['picked_up', 'cancelled'].includes(order.status) && state.screen !== 'confirm') return;
       state.order = order;
@@ -982,6 +1076,27 @@
       if (state.modal && state.modal.returnTo) { state.modal = state.modal.returnTo; render(); return; }
       state.modal = null; state.error = ''; render(); return;
     }
+    if (act === 'pfand-request') {
+      const key = t.dataset.key;
+      const sel = t.parentElement.querySelector('[data-request-units]');
+      const units = t.dataset.units === '0' ? 0 : Number(sel ? sel.value : t.dataset.units);
+      t.disabled = true;
+      api(`/api/guest/orders/by-key/${encodeURIComponent(key)}/deposit-request`, { method: 'POST', body: { eventId: ev().id, units } })
+        .then(({ order }) => { if (state.order && state.order.idempotencyKey === key) state.order = order; render(); return refreshDeposits(); })
+        .catch((err) => { CB.toast(err.message, 'error', 6000); render(); });
+      return;
+    }
+    if (act === 'pfand-donate') { state.confirmDonate = t.dataset.key; render(); return; }
+    if (act === 'pfand-donate-no') { state.confirmDonate = null; render(); return; }
+    if (act === 'pfand-donate-yes') {
+      const key = t.dataset.key;
+      t.disabled = true;
+      api(`/api/guest/orders/by-key/${encodeURIComponent(key)}/deposit-donate`, { method: 'POST', body: { eventId: ev().id } })
+        .then(({ order }) => { state.confirmDonate = null; if (state.order && state.order.idempotencyKey === key) state.order = order; CB.toast('Danke für deine Spende! Den Becher bitte abgeben.', 'success', 6000); render(); return refreshDeposits(); })
+        .catch((err) => { state.confirmDonate = null; CB.toast(err.message, 'error', 6000); render(); });
+      return;
+    }
+    if (act === 'pfand') { state.modal = { type: 'pfand' }; render(); refreshDeposits(); return; }
     if (act === 'privacy') { state.modal = { type: 'privacy', returnTo: state.modal || null }; render(); return; }
     if (act === 'menu') { state.screen = 'menu'; render(); bumpIdle(); return; }
     if (t.dataset.copy) { navigator.clipboard.writeText(t.dataset.copy).then(() => CB.toast('Kopiert.', 'success', 2000), () => CB.toast('Kopieren nicht möglich. Bitte markieren und kopieren.', 'error')); return; }
@@ -1051,7 +1166,7 @@
     },
     onChange: (msg) => {
       if (msg.topic === 'event' || msg.topic === 'reconnect' || msg.topic === 'poll') loadEvent();
-      if (MODE === 'mobile' && (msg.topic === 'orders' || msg.topic === 'reconnect' || msg.topic === 'poll')) refreshMobileOrder();
+      if (MODE === 'mobile' && (msg.topic === 'orders' || msg.topic === 'reconnect' || msg.topic === 'poll')) { refreshMobileOrder(); refreshDeposits(); }
     },
   });
 

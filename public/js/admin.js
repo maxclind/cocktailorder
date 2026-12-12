@@ -562,6 +562,7 @@
           ${f('Artikel pro Bestellung', num('settings.maxItemsPerOrder', 'min="1" max="10" data-rerender'), 'Standard 1. Ab 2 sammeln Gäste ihre Auswahl in einem Warenkorb, z. B. ein Drink und ein Snack.')}
           ${(d.settings.maxItemsPerOrder || 1) > 1 ? f('davon höchstens Drinks', num('settings.maxDrinksPerOrder', `min="1" max="${d.settings.maxItemsPerOrder}"`), fe.groups ? 'Standard 1. Bevorzugte Gruppen haben ihre eigene Drink-Zahl, Snacks wie alle.' : 'Standard 1. Der Rest sind Snacks.') : ''}
           ${fe.paid ? f('Bezahlung', select('settings.payment.mode', [{ value: 'manual', label: 'Karte an eigenem Gerät, an der Bar bestätigen' }, { value: 'sumup_cloud', label: 'SumUp-Kartenterminal (Solo)' }], { empty: false, rerender: true }), 'Nur Kartenzahlung. Die App nimmt kein Bargeld an, sonst bräuchte sie eine TSE (Kassensicherungsverordnung).') : ''}
+          ${fe.paid ? f('Pfand spenden', check('settings.payment.depositDonation', 'Gäste dürfen ihr Pfand dem Stand überlassen'), 'Am Handy und an der Bar erscheint „Pfand spenden“. Der Gast gibt den Becher ab (auch in eine Sammelbox) und bekommt nichts erstattet. Das Pfand bleibt Umsatz des Verkäufers; eine Spendenquittung gibt es dafür nicht.') : ''}
           ${fe.paid ? f('Wann bezahlen?', select('settings.payment.timing', [{ value: 'at_pickup', label: 'Bei der Ausgabe' }, { value: 'before_preparation', label: 'Vor der Zubereitung' }], { empty: false }), 'Offene Zahlungen sperren den entsprechenden Schritt an der Bar.') : ''}
         </div>
       </section>

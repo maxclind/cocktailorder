@@ -2,6 +2,19 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.17.0 – 2026-12-12
+Pfand-Rückgabe schneller und nachweisbar (Max 2026-12-12: „Handy-QR plus Becher-Tausch“):
+- **Becher-Tausch:** Bringt ein Gast einen Becher zurück und bestellt neu, tippt die Bar an der offenen Zahlung **♻️ Becher getauscht** und wählt die Stückzahl. Für so viele Becher entfällt das neue Pfand, der Betrag sinkt; ist sonst nichts zu zahlen, ist die Bestellung kostenlos und braucht keine Kartenzahlung. Das Pfand der früheren Bestellung bleibt offen und gilt für den neuen Becher. Geht nur vor dem Bezahlen und lässt sich bis dahin zurücknehmen; steht im Zahlungsverlauf.
+- **Pfand-QR am Handy:** Die Bestellseite am Handy zeigt nach dem Bezahlen den Pfand-QR (Beleg-Adresse), den die Bar ins Scanfeld scannt. Solange Pfand offen ist, steht oben fest der Knopf **♻️ Pfand zurückholen (Anzahl)**, auch nach dem Abholen, nach weiteren Bestellungen und nach dem Schließen des Browsers (gleiches Handy, kein Privatmodus).
+- **Bestätigung der Rückgabe:** Nach jeder Rückgabe zeigt das Handy „✓ 1 Becher zurückgegeben, Uhrzeit, Betrag auf die Karte erstattet“ mit Link zum Beleg als Nachweis; der Eintrag bleibt stehen.
+- **♻️ Pfand an der Bar:** neuer Knopf oben in der Bar mit allen bezahlten Bestellungen, für die noch Becher fehlen, und Suche nach Rufname oder Nummer. Für Gäste ohne Handy und ohne Beleg.
+- **Selbstbedienung „Rückgabe anmelden“:** Nach der Ausgabe kann der Gast am Handy die Rückgabe anmelden (Stückzahl wählbar) und die Becher an die Rückgabe stellen. Die Bar zeigt oben „♻️ Pfand · 1 angemeldet“, die Anmeldung steht in der Liste ganz oben, die Stückzahl ist vorgewählt; erstattet wird erst, wenn das Team bestätigt.
+- **Pfand spenden** (neuer Schalter unter „Drinks & Kategorien“, Bezahlung; Standard aus): Gäste können am Handy nach der Ausgabe „💚 Pfand spenden“ tippen, die Bar hat „💚 Gast spendet das Pfand“. Es wird nichts erstattet, das Pfand bleibt Umsatz des Verkäufers, der Beleg nennt es. Keine Spendenquittung.
+- **Hinweis zur Gutschrift:** Im Bestelldialog steht bei Artikeln mit Pfand „Pfand gibt es nur auf die Karte zurück, die Gutschrift kann einige Tage dauern“, ebenso im Pfand-Fenster, auf dem Beleg und in der Meldung an der Bar.
+- **Erster Tipp am Handy geht nicht mehr verloren:** Zeichnete die Bestellseite gerade neu (neuer Status, Ton freigeschaltet), verschluckte sie den Tipp auf einen Knopf. Jetzt wartet sie, bis der Finger wieder oben ist. Eine späte Antwort zur alten Bestellung verdrängt außerdem nicht mehr die Bestätigung einer neuen.
+- **Fester Ablauf:** `docs/PFAND.md` beschreibt den Pfand-Ablauf Schritt für Schritt mit Sonderfällen und Testfällen.
+- **Keine doppelte Erstattung:** Tippen zwei Geräte gleichzeitig auf die Pfandrückgabe derselben Bestellung, geht nur eine Erstattung an SumUp; das zweite Gerät bekommt einen Hinweis.
+
 ## 1.16.4 – 2026-12-12
 Kleine Befunde der Generalprobe:
 - **Pfand im Bestelldialog:** Bei Artikeln mit Preis und Pfand steht die Summe da („Zu zahlen: 5,00 € (3,00 € + 2,00 € Pfand)“).

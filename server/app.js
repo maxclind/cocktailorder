@@ -368,6 +368,11 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       priority: !!order.priority,
       payment: order.payment ? { status: order.payment.status, amountCents: order.payment.amountCents || 0, currency: order.payment.currency || 'EUR' } : { status: 'free', amountCents: 0 },
       receiptUrl: order.receiptToken && order.payment && ['paid', 'refunded'].includes(order.payment.status) ? `/beleg/${order.receiptToken}` : '',
+      // Offenes Pfand: Das Handy zeigt dafür den Pfand-QR (Beleg-Adresse), den die Bar scannt
+      depositOpenUnits: order.payment && order.payment.status === 'paid' ? D.depositSummary(order).openUnits : 0,
+      depositRequestUnits: order.payment && order.payment.depositRequest ? Math.min(order.payment.depositRequest.units, D.depositSummary(order).openUnits) : 0,
+      depositDonations: ((order.payment && order.payment.depositDonations) || []).map((r) => ({ at: r.at, units: r.units, cents: r.cents })),
+      depositReturns: ((order.payment && order.payment.depositReturns) || []).map((r) => ({ at: r.at, units: r.units, cents: r.cents, external: r.method !== 'sumup_refund' })),
       priorityLabel: order.priorityLabel || '',
       priorityGroup: order.priorityGroupName || order.guestGroupName || '',
       createdAt: order.createdAt,
@@ -949,6 +954,34 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     send(res, 200, { order: guestOrderView(order) });
   });
 
+  // „Pfand spenden“ am Gästehandy: Der Gast überlässt das offene Pfand dem Stand (keine Erstattung).
+  // Nur mit eingeschalteter Einstellung; der Bestellschlüssel ist der Nachweis des Gastes.
+  route('POST', '/api/guest/orders/by-key/:key/deposit-donate', async (req, res, { params }) => {
+    const body = await readJson(req);
+    const order = await repo.findOrderByKey(params.key, body.eventId || undefined);
+    if (!order) return send(res, 404, { error: 'Keine Bestellung zu diesem Schlüssel.', code: 'not_found' });
+    const updated = await donateDeposit(order, body.units, 'Gast');
+    send(res, 200, { order: guestOrderView(updated) });
+    }, { lock: false });
+
+  // Selbstbedienung: Der Gast meldet am Handy die Rückgabe an (units = Becher, 0 = zurücknehmen) und
+  // stellt die Becher hin. Erstattet wird erst, wenn die Bar die Becher gesehen und bestätigt hat.
+  route('POST', '/api/guest/orders/by-key/:key/deposit-request', async (req, res, { params }) => {
+    const body = await readJson(req);
+    const order = await repo.findOrderByKey(params.key, body.eventId || undefined);
+    if (!order) return send(res, 404, { error: 'Keine Bestellung zu diesem Schlüssel.', code: 'not_found' });
+    if (!order.payment || order.payment.status !== 'paid') throw new HttpError(409, 'Pfand gibt es erst nach dem Bezahlen zurück.', { code: 'not_paid' });
+    const open = D.depositSummary(order).openUnits;
+    const units = Math.max(0, Math.floor(Number(body.units) || 0));
+    if (units && !open) throw new HttpError(409, 'Für diese Bestellung ist kein Pfand mehr offen.', { code: 'no_deposit' });
+    if (units > open) throw new HttpError(409, `Für diese Bestellung ist nur noch Pfand für ${open} Stück offen.`, { code: 'too_many' });
+    const updated = await setPayment(order.id, (pp) => {
+      if (units) pp.depositRequest = { at: D.nowIso(), units }; else delete pp.depositRequest;
+    });
+    broadcast('orders', order.eventId);
+    send(res, 200, { order: guestOrderView(updated) });
+  }, { lock: false });
+
   // Spendenlink vom Gästehandy: zählen und weiterleiten (Zahlung passiert nur beim Anbieter).
   route('GET', '/go/spende/:optionId', async (req, res, { params }) => {
     for (const ev of await repo.listEvents()) {
@@ -1047,9 +1080,12 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const ev = await resolveEvent({ query });
     if (!ev) return send(res, 200, { event: null, orders: [] });
     const since = Date.now() - 6 * 3600 * 1000;
-    const orders = (await repo.listOrders({ eventId: ev.id })).filter((o) => D.ACTIVE_ORDER_STATUSES.includes(o.status) || Date.parse(o.pickedUpAt || o.cancelledAt || o.createdAt) > since);
+    const allOrders = await repo.listOrders({ eventId: ev.id });
+    const depositRequests = allOrders.filter((o) => o.payment && o.payment.status === 'paid' && o.payment.depositRequest && D.depositSummary(o).openUnits > 0).length;
+    const orders = allOrders.filter((o) => D.ACTIVE_ORDER_STATUSES.includes(o.status) || Date.parse(o.pickedUpAt || o.cancelledAt || o.createdAt) > since);
     const noStock = M.unavailableDrinkIds(ev);
     send(res, 200, {
+      depositRequests,
       event: {
         id: ev.id,
         slug: ev.slug,
@@ -1059,7 +1095,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         mobileOrdering: ev.settings.mobileOrdering,
         workflow: D.WORKFLOWS.includes(ev.settings.workflow) ? ev.settings.workflow : 'full',
         stations: D.stations(ev),
-        payment: { mode: D.paymentSettings(ev).mode, timing: D.paymentSettings(ev).timing, readers: D.paymentSettings(ev).readers.map((r) => ({ id: r.id, name: r.name, stationId: r.stationId, sellerOrgId: r.sellerOrgId })), sumupReady: sumup.configured(), sharedAccount: sharedSumUpAccount(ev) },
+        payment: { depositDonation: D.paymentSettings(ev).depositDonation, mode: D.paymentSettings(ev).mode, timing: D.paymentSettings(ev).timing, readers: D.paymentSettings(ev).readers.map((r) => ({ id: r.id, name: r.name, stationId: r.stationId, sellerOrgId: r.sellerOrgId })), sumupReady: sumup.configured(), sharedAccount: sharedSumUpAccount(ev) },
         priorityGroups: D.priorityGroups(ev).filter((g) => D.groupOn(ev, g)).map((g) => ({ id: g.id, name: g.name, label: g.label, access: g.access, state: D.groupState(g), window: g.window, from: g.from, until: g.until })),
         drinks: ev.drinks.map((d) => ({ id: d.id, name: d.name, status: d.status, soldOut: d.soldOut, noStock: noStock.has(d.id), stock: d.stock, stationId: D.itemStation(ev, d), priceCents: D.isPaidItem(d, ev) ? d.priceCents : null, depositCents: D.depositOf(d, ev) || null, kind: d.kind, recipe: d.recipe, allergens: D.allergenText(d), sponsors: D.resolveSponsors(ev, d).map((o) => o.name) })),
         categories: ev.categories,
@@ -1705,6 +1741,31 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     send(res, 200, { order });
   });
 
+  const depositBusy = new Set(); // Bestellungen, für die gerade eine Pfandrückgabe läuft
+
+  // Pfand dem Stand überlassen: keine Erstattung, das Pfand bleibt Umsatz und ist nicht mehr offen.
+  async function donateDeposit(order, wanted, by) {
+    const ev = await repo.getEvent(order.eventId);
+    if (!D.paymentSettings(ev).depositDonation) throw new HttpError(409, '„Pfand spenden“ ist für diese Veranstaltung nicht eingeschaltet.', { code: 'donation_off' });
+    if (!order.payment || order.payment.status !== 'paid') throw new HttpError(409, 'Pfand lässt sich erst nach dem Bezahlen spenden.', { code: 'not_paid' });
+    if (by === 'Gast' && order.status !== 'picked_up') throw new HttpError(409, 'Pfand lässt sich erst spenden, wenn die Bestellung ausgegeben ist.', { code: 'not_picked_up' });
+    if (depositBusy.has(order.id)) throw new HttpError(409, 'Für diese Bestellung läuft gerade eine Pfandrückgabe. Bitte kurz warten.', { code: 'busy' });
+    const open = D.depositSummary(order).openUnits;
+    if (!open) throw new HttpError(409, 'Für diese Bestellung ist kein Pfand mehr offen.', { code: 'no_deposit' });
+    const units = wanted == null ? open : Math.max(1, Math.floor(Number(wanted) || 1));
+    if (units > open) throw new HttpError(409, `Für diese Bestellung ist nur noch Pfand für ${open} Stück offen.`, { code: 'too_many' });
+    const updated = await setPayment(order.id, (pp, o) => {
+      const lines = D.allocateDepositReturn(o, units);
+      if (!lines) return false;
+      const cents = lines.reduce((n, x) => n + x.cents, 0);
+      delete pp.depositRequest;
+      pp.depositDonations = [...(pp.depositDonations || []), { at: D.nowIso(), units, cents, by, lines }];
+      pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'deposit_donated', method: 'manual', by, cents, units }];
+    });
+    broadcast('orders', order.eventId);
+    return updated;
+  }
+
   // Pfandrückgabe: Erstattung auf die Karte der Bestellung, nie bar (sonst wäre die App eine Kasse
   // mit TSE-Pflicht). Mit SumUp-Terminal bezahlt: Teil-Erstattung über die SumUp-Schnittstelle.
   // Sonst (oder wenn SumUp ablehnt) erstattet das Team am Kartengerät und bestätigt hier (external).
@@ -1720,28 +1781,82 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     if (!dep.openUnits) throw new HttpError(409, dep.units ? 'Das Pfand dieser Bestellung ist schon vollständig zurückgegeben.' : 'Diese Bestellung hat kein Pfand.', { code: 'no_deposit' });
     const units = Math.max(1, Math.floor(Number(body.units) || 1));
     if (units > dep.openUnits) throw new HttpError(409, `Für diese Bestellung ist nur noch Pfand für ${dep.openUnits} Stück offen.`, { code: 'too_many' });
+    if (body.donate) { // Gast überlässt das Pfand dem Stand: nichts erstatten
+      const given = await donateDeposit(order, units, String(body.station || '').slice(0, 30) || 'Bar');
+      send(res, 200, { order: given, returnedCents: 0, donatedUnits: units });
+      return;
+    }
     const lines = D.allocateDepositReturn(order, units);
     const cents = lines.reduce((n, x) => n + x.cents, 0);
     const external = !!body.external;
-    if (!external) {
-      if (p.method !== 'sumup_cloud' || !p.transactionId) throw new HttpError(409, 'Diese Bestellung wurde nicht am SumUp-Terminal bezahlt. Pfand am Kartengerät erstatten und hier bestätigen.', { code: 'external_needed' });
-      const seller = orderSeller(ev, order);
-      try {
-        await sumup.refund(seller.acc || sumup.accountFor(seller.org), p.transactionId, cents);
-      } catch (err) {
-        throw new HttpError(409, `SumUp hat die Erstattung nicht ausgeführt: ${err.message} Pfand im SumUp-Konto oder in der SumUp-App erstatten und hier „anderswo erstattet“ wählen.`, { code: 'refund_failed' });
+    // Zwei Geräte gleichzeitig: nur eine Rückgabe je Bestellung darf laufen, sonst erstattet SumUp doppelt.
+    if (depositBusy.has(order.id)) throw new HttpError(409, 'Für diese Bestellung läuft gerade eine Pfandrückgabe an einem anderen Gerät. Bitte kurz warten.', { code: 'busy' });
+    depositBusy.add(order.id);
+    try {
+      if (!external) {
+        if (p.method !== 'sumup_cloud' || !p.transactionId) throw new HttpError(409, 'Diese Bestellung wurde nicht am SumUp-Terminal bezahlt. Pfand am Kartengerät erstatten und hier bestätigen.', { code: 'external_needed' });
+        const seller = orderSeller(ev, order);
+        try {
+          await sumup.refund(seller.acc || sumup.accountFor(seller.org), p.transactionId, cents);
+        } catch (err) {
+          throw new HttpError(409, `SumUp hat die Erstattung nicht ausgeführt: ${err.message} Pfand im SumUp-Konto oder in der SumUp-App erstatten und hier „anderswo erstattet“ wählen.`, { code: 'refund_failed' });
+        }
       }
+      const by = String(body.station || '').slice(0, 30);
+      const updated = await setPayment(order.id, (pp, o) => {
+        const now = D.allocateDepositReturn(o, units);
+        if (!now) return false; // inzwischen von einem anderen Gerät zurückgegeben
+        delete pp.depositRequest; // Anmeldung des Gastes ist damit erledigt
+        pp.depositReturns = [...(pp.depositReturns || []), { at: D.nowIso(), units, cents, method: external ? 'card_external' : 'sumup_refund', by, lines: now }];
+        pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'deposit_returned', method: external ? 'card_external' : 'sumup_refund', by, cents, units }];
+      });
+      broadcast('orders', order.eventId);
+      send(res, 200, { order: updated, returnedCents: cents });
+    } finally {
+      depositBusy.delete(order.id);
     }
-    const by = String(body.station || '').slice(0, 30);
-    const updated = await setPayment(order.id, (pp, o) => {
-      const now = D.allocateDepositReturn(o, units);
-      if (!now) return false; // inzwischen von einem anderen Gerät zurückgegeben
-      pp.depositReturns = [...(pp.depositReturns || []), { at: D.nowIso(), units, cents, method: external ? 'card_external' : 'sumup_refund', by, lines: now }];
-      pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'deposit_returned', method: external ? 'card_external' : 'sumup_refund', by, cents, units }];
-    });
-    broadcast('orders', order.eventId);
-    send(res, 200, { order: updated, returnedCents: cents });
   }, { lock: false });
+
+  // Becher-Tausch: Der Gast bringt einen Becher zurück und bestellt neu. Für so viele Stück entfällt
+  // das neue Pfand; das Pfand der früheren Bestellung bleibt offen und gilt für den neuen Becher.
+  // Nur vor dem Bezahlen. units ist die Gesamtzahl getauschter Becher dieser Bestellung (0 = rückgängig).
+  route('POST', '/api/bar/orders/:id/deposit-swap', async (req, res, { params }) => {
+    requireStaff(req);
+    const body = await readJson(req);
+    const units = Math.floor(Number(body.units));
+    if (!Number.isInteger(units) || units < 0) throw new HttpError(400, 'Bitte die Zahl der getauschten Becher angeben.');
+    const order = await repo.getOrder(params.id);
+    if (!order) throw new HttpError(404, 'Bestellung nicht gefunden');
+    const p = order.payment || {};
+    const swapped = D.depositSwapUnits(order);
+    if (p.status === 'pending') throw new HttpError(409, 'Am Terminal läuft gerade eine Zahlung. Bitte erst abbrechen.', { code: 'pending' });
+    if (!(['open', 'failed'].includes(p.status) || (p.status === 'free' && swapped))) throw new HttpError(409, 'Becher tauschen geht nur, solange die Bestellung noch nicht bezahlt ist. Danach das Pfand zurückgeben.', { code: 'settled' });
+    const from = p.status;
+    const done = D.applyDepositSwap(order, units);
+    if (!done) throw new HttpError(409, 'So viele Becher mit Pfand hat diese Bestellung nicht.', { code: 'too_many' });
+    if (units === swapped) { send(res, 200, { order }); return; }
+    const by = String(body.station || '').slice(0, 30);
+    order.payment.attempts = [...(order.payment.attempts || []), { at: D.nowIso(), status: 'deposit_swapped', from, method: 'manual', by, units, cents: done.cents }];
+    await repo.updateOrder(order);
+    broadcast('orders', order.eventId);
+    send(res, 200, { order });
+  });
+
+  // Offenes Pfand: bezahlte Bestellungen der Veranstaltung, für die noch Becher fehlen (neueste oben).
+  // Für Gäste ohne Handy und ohne Nummer: Suche nach Rufname oder Bestellnummer.
+  route('GET', '/api/bar/deposits', async (req, res, { query }) => {
+    requireStaff(req);
+    const ev = await resolveEvent({ query });
+    if (!ev) throw new HttpError(404, 'Keine aktive Veranstaltung');
+    const q = String(query.get('q') || '').trim().toLowerCase().slice(0, 60);
+    const all = (await repo.listOrders({ eventId: ev.id }))
+      .filter((o) => o.payment && o.payment.status === 'paid' && D.depositSummary(o).openUnits > 0)
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+      // Vom Gast angemeldete Rückgaben zuerst, die älteste Anmeldung oben
+      .sort((a, b) => (a.payment.depositRequest ? 0 : 1) - (b.payment.depositRequest ? 0 : 1) || String((a.payment.depositRequest || {}).at || '').localeCompare(String((b.payment.depositRequest || {}).at || '')));
+    const hits = q ? all.filter((o) => String(o.callName || '').toLowerCase().includes(q) || o.number.toLowerCase().replace('-', '').includes(q.replace(/[\s-]/g, ''))) : all;
+    send(res, 200, { requests: all.filter((o) => o.payment.depositRequest).length, total: all.length, openUnits: all.reduce((n, o) => n + D.depositSummary(o).openUnits, 0), orders: hits.slice(0, 60) });
+  });
 
   // Scanner und Suche an der Bar: Artikel-Barcode, Bestellnummer oder Beleg-QR (…/beleg/<token>)
   route('GET', '/api/bar/lookup', async (req, res, { query }) => {

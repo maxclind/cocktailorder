@@ -1,0 +1,209 @@
+'use strict';
+// Becher-Tausch, Pfand-QR am Handy, Liste „offenes Pfand“ und Teilrückgaben (1.17.0)
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const D = require('../server/domain');
+const { createApp } = require('../server/app');
+const { loadConfig } = require('../server/config');
+const { fakeSumUp } = require('./fake-sumup');
+
+function client(base) {
+  let cookie = '';
+  return async function call(method, url, body) {
+    const res = await fetch(base + url, { method, headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
+    const sc = res.headers.get('set-cookie');
+    if (sc) cookie = sc.split(';')[0];
+    const text = await res.text();
+    let data = text;
+    try { data = JSON.parse(text); } catch { /* kein JSON */ }
+    return { status: res.status, data };
+  };
+}
+const until = async (fn, ms = 8000) => {
+  const end = Date.now() + ms;
+  for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error('Zeitüberschreitung'); await new Promise((r) => setTimeout(r, 50)); }
+};
+
+test('Becher-Tausch rechnet das Pfand heraus und lässt sich zurücknehmen', () => {
+  const order = {
+    lines: [
+      { lineId: 'a', name: 'Mule', quantity: 1, unitPriceCents: 0, depositCents: 200 },
+      { lineId: 'b', name: 'Spritz', quantity: 1, unitPriceCents: 450, depositCents: 200 },
+      { lineId: 'c', name: 'Brezel', quantity: 1, unitPriceCents: 250, depositCents: 0 },
+    ],
+    payment: { status: 'open', amountCents: 1100 },
+  };
+  assert.deepEqual(D.applyDepositSwap(order, 1), { units: 1, cents: 200 });
+  assert.equal(order.payment.amountCents, 900);
+  assert.equal(order.lines[0].depositCents, 0);
+  assert.equal(D.depositSwapUnits(order), 1);
+  assert.equal(D.depositSummary(order).units, 1); // nur noch ein Becher mit Pfand
+  assert.equal(D.applyDepositSwap(order, 3), null); // nur zwei Becher
+  assert.equal(order.payment.amountCents, 900); // unverändert nach Ablehnung
+  assert.equal(D.depositSwapUnits(order), 1);
+  D.applyDepositSwap(order, 2);
+  assert.equal(order.payment.amountCents, 700);
+  D.applyDepositSwap(order, 0);
+  assert.equal(order.payment.amountCents, 1100);
+  assert.equal(D.depositSwapUnits(order), 0);
+  // Nur Pfand zu zahlen: mit Tausch wird die Bestellung kostenlos, ohne wieder offen
+  const free = { lines: [{ lineId: 'a', quantity: 1, unitPriceCents: 0, depositCents: 200 }], payment: { status: 'open', amountCents: 200 } };
+  D.applyDepositSwap(free, 1);
+  assert.deepEqual([free.payment.status, free.payment.amountCents], ['free', 0]);
+  D.applyDepositSwap(free, 0);
+  assert.deepEqual([free.payment.status, free.payment.amountCents], ['open', 200]);
+});
+
+test('Tausch, Teilrückgaben, offenes Pfand und Bestätigung für den Gast über die Schnittstelle', async (t) => {
+  const fake = fakeSumUp();
+  await new Promise((r) => fake.server.listen(0, '127.0.0.1', r));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-pt-'));
+  const config = loadConfig({ argv: [], env: { SUMUP_API_URL: `http://127.0.0.1:${fake.server.address().port}`, SUMUP_API_KEY: 'sup_sk_test', SUMUP_MERCHANT_CODE: 'MTEST1' }, overrides: { data: dir, port: 0 } });
+  config.adminPassword = 'admin-geheim-1';
+  const app = await createApp({ config, log: () => {} });
+  const ev = await require('../server/seed').seedDemoEvent(app.repo);
+  const org = ev.organizations[0];
+  ev.settings.features.paid = true;
+  ev.settings.payment = { mode: 'sumup_cloud', timing: 'at_pickup', readers: [{ id: 'rdr_1', name: 'Solo', stationId: null, sellerOrgId: org.id }] };
+  ev.settings.maxItemsPerOrder = 4;
+  ev.settings.maxDrinksPerOrder = 4;
+  const cup = ev.drinks.find((d) => d.status === 'published');
+  Object.assign(cup, { depositCents: 200, sellerOrgId: org.id });
+  ev.status = 'open';
+  await app.repo.saveEvent(ev);
+  await app.repo.setActiveEventId(ev.id);
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  t.after(() => { app.closeStreams(); app.server.close(); fake.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const staff = client(base);
+  const guest = client(base);
+  assert.equal((await staff('POST', '/api/login', { password: 'admin-geheim-1' })).status, 200);
+  const pay = async (o, n) => {
+    const r = await staff('POST', `/api/bar/orders/${o.id}/terminal`, { station: 'Theke' });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    const co = fake.st.checkouts[fake.st.checkouts.length - 1];
+    fake.st.tx.set(co.id, { status: 'SUCCESSFUL', transaction_code: `TX${n}`, id: `tid-${n}` });
+    await until(async () => (await staff('GET', '/api/bar/state')).data.orders.find((x) => x.id === o.id).payment.status === 'paid');
+    return co;
+  };
+
+  // Drei Becher in einer Thekenbestellung, bezahlt: 6 € Pfand
+  let r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id, cup.id, cup.id], callName: 'Mara', idempotencyKey: 'k3' });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const three = r.data.order;
+  assert.equal(three.payment.amountCents, 600);
+  // Tausch geht nur vor dem Bezahlen
+  await pay(three, 1);
+  assert.equal((await staff('POST', `/api/bar/orders/${three.id}/deposit-swap`, { units: 1 })).data.code, 'settled');
+
+  // Gast sieht offenes Pfand und die Adresse für den Pfand-QR
+  let mine = (await guest('GET', `/api/guest/orders/by-key/k3?eventId=${ev.id}`)).data.order;
+  assert.equal(mine.depositOpenUnits, 3);
+  assert.match(mine.receiptUrl, /^\/beleg\//);
+  assert.deepEqual(mine.depositReturns, []);
+
+  // Liste „offenes Pfand“: Suche nach Rufname und Nummer
+  r = await staff('GET', '/api/bar/deposits');
+  assert.deepEqual([r.data.total, r.data.openUnits, r.data.orders[0].id], [1, 3, three.id]);
+  assert.equal((await staff('GET', '/api/bar/deposits?q=mar')).data.orders.length, 1);
+  assert.equal((await staff('GET', `/api/bar/deposits?q=${encodeURIComponent(three.number.toLowerCase())}`)).data.orders.length, 1);
+  assert.equal((await staff('GET', '/api/bar/deposits?q=niemand')).data.orders.length, 0);
+  assert.equal((await guest('GET', '/api/bar/deposits')).status, 401);
+
+  // Zwei von drei Bechern zurück, später der dritte: zwei Teil-Erstattungen auf dieselbe Zahlung
+  r = await staff('POST', `/api/bar/orders/${three.id}/deposit-return`, { units: 2, station: 'Theke' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.returnedCents, 400);
+  mine = (await guest('GET', `/api/guest/orders/by-key/k3?eventId=${ev.id}`)).data.order;
+  assert.equal(mine.depositOpenUnits, 1);
+  assert.deepEqual(mine.depositReturns.map((x) => [x.units, x.cents, x.external]), [[2, 400, false]]);
+  r = await staff('POST', `/api/bar/orders/${three.id}/deposit-return`, { units: 1 });
+  assert.equal(r.status, 200);
+  assert.deepEqual(fake.st.refunds, [{ transactionId: 'tid-1', amount: 4 }, { transactionId: 'tid-1', amount: 2 }]);
+  assert.equal((await staff('GET', '/api/bar/deposits')).data.total, 0);
+  mine = (await guest('GET', `/api/guest/orders/by-key/k3?eventId=${ev.id}`)).data.order;
+  assert.equal(mine.depositOpenUnits, 0);
+  assert.equal(mine.depositReturns.length, 2);
+
+  // Selbstbedienung: Gast meldet die Rückgabe an, Bar sieht sie zuerst, Erstattung erledigt die Anmeldung
+  r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id, cup.id], callName: 'Jo', idempotencyKey: 'ks' });
+  const self = r.data.order;
+  assert.equal((await guest('POST', '/api/guest/orders/by-key/ks/deposit-request', { eventId: ev.id, units: 1 })).data.code, 'not_paid');
+  await pay(self, 9);
+  assert.equal((await guest('POST', '/api/guest/orders/by-key/ks/deposit-request', { eventId: ev.id, units: 3 })).data.code, 'too_many');
+  r = await guest('POST', '/api/guest/orders/by-key/ks/deposit-request', { eventId: ev.id, units: 2 });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.order.depositRequestUnits, 2);
+  assert.equal((await staff('GET', '/api/bar/state')).data.depositRequests, 1);
+  r = await staff('GET', '/api/bar/deposits');
+  assert.deepEqual([r.data.requests, r.data.orders[0].id, r.data.orders[0].payment.depositRequest.units], [1, self.id, 2]);
+  r = await guest('POST', '/api/guest/orders/by-key/ks/deposit-request', { eventId: ev.id, units: 0 });
+  assert.equal(r.data.order.depositRequestUnits, 0);
+  await guest('POST', '/api/guest/orders/by-key/ks/deposit-request', { eventId: ev.id, units: 2 });
+  r = await staff('POST', `/api/bar/orders/${self.id}/deposit-return`, { units: 1 });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.order.payment.depositRequest, undefined);
+  assert.equal((await staff('GET', '/api/bar/state')).data.depositRequests, 0);
+
+  // Pfand spenden: nur mit Schalter, Gast erst nach der Ausgabe, nichts wird erstattet
+  assert.equal((await guest('POST', '/api/guest/orders/by-key/ks/deposit-donate', { eventId: ev.id })).data.code, 'donation_off');
+  const evd = await app.repo.getEvent(ev.id);
+  evd.settings.payment.depositDonation = true;
+  await app.repo.saveEvent(evd);
+  assert.equal((await guest('GET', '/api/guest/event')).data.event.depositDonation, true);
+  assert.equal((await guest('POST', '/api/guest/orders/by-key/ks/deposit-donate', { eventId: ev.id })).data.code, 'not_picked_up');
+  assert.equal((await staff('POST', `/api/bar/orders/${self.id}/status`, { status: 'picked_up' })).status, 200);
+  const refundsBefore = fake.st.refunds.length;
+  r = await guest('POST', '/api/guest/orders/by-key/ks/deposit-donate', { eventId: ev.id });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual([r.data.order.depositOpenUnits, r.data.order.depositDonations[0].units, r.data.order.depositDonations[0].cents], [0, 1, 200]);
+  assert.equal(fake.st.refunds.length, refundsBefore);
+  assert.equal((await staff('POST', `/api/bar/orders/${self.id}/deposit-return`, { units: 1 })).data.code, 'no_deposit');
+  // Umsatz: 2 Becher Pfand, einer erstattet, der gespendete bleibt Umsatz
+  const selfRows = D.salesRows(await app.repo.getEvent(ev.id), [await app.repo.getOrder(self.id)]);
+  assert.equal(selfRows.reduce((n, x) => n + x.grossCents, 0), 200);
+  const rc = await guest('GET', `/api/receipt/${(await app.repo.getOrder(self.id)).receiptToken}`);
+  if (rc.status === 200) assert.equal(rc.data.receipt ? rc.data.receipt.depositDonations.length : rc.data.depositDonations.length, 1);
+  // Bar: Gast spendet an der Theke
+  r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id], idempotencyKey: 'kd' });
+  await pay(r.data.order, 10);
+  r = await staff('POST', `/api/bar/orders/${r.data.order.id}/deposit-return`, { units: 1, donate: true, station: 'Theke' });
+  assert.deepEqual([r.status, r.data.returnedCents, r.data.order.payment.depositDonations[0].by], [200, 0, 'Theke']);
+  evd.settings.payment.depositDonation = false;
+  await app.repo.saveEvent(await app.repo.getEvent(ev.id).then((e) => { e.settings.payment.depositDonation = false; return e; }));
+
+  // Zwei Geräte gleichzeitig: nur eine Erstattung geht an SumUp
+  r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id], idempotencyKey: 'k1' });
+  const one = r.data.order;
+  await pay(one, 2);
+  const before = fake.st.refunds.length;
+  const both = await Promise.all([staff('POST', `/api/bar/orders/${one.id}/deposit-return`, { units: 1 }), staff('POST', `/api/bar/orders/${one.id}/deposit-return`, { units: 1 })]);
+  assert.deepEqual(both.map((x) => x.status).sort(), [200, 409]);
+  assert.equal(fake.st.refunds.length, before + 1);
+
+  // Becher-Tausch: zwei neue Drinks, ein Becher kommt zurück → nur 2 € Pfand
+  r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id, cup.id], idempotencyKey: 'k2' });
+  const two = r.data.order;
+  assert.equal((await staff('POST', `/api/bar/orders/${two.id}/deposit-swap`, { units: 3 })).data.code, 'too_many');
+  r = await staff('POST', `/api/bar/orders/${two.id}/deposit-swap`, { units: 1, station: 'Theke' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.order.payment.amountCents, 200);
+  assert.equal(r.data.order.payment.attempts.at(-1).status, 'deposit_swapped');
+  const co = await pay(two, 3);
+  assert.equal(co.body.total_amount.value, 200);
+  assert.equal((await staff('GET', '/api/bar/deposits')).data.openUnits, 1); // nur der neue, bezahlte Becher
+  const rows = D.salesRows(await app.repo.getEvent(ev.id), [await app.repo.getOrder(two.id)]);
+  assert.deepEqual(rows.map((x) => [x.item, x.grossCents]), [[`Pfand ${cup.name}`, 200]]);
+
+  // Alle Becher getauscht: nichts zu zahlen, die Bestellung ist kostenlos; Tausch zurücknehmen geht
+  r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id], idempotencyKey: 'k0' });
+  const zero = r.data.order;
+  r = await staff('POST', `/api/bar/orders/${zero.id}/deposit-swap`, { units: 1 });
+  assert.deepEqual([r.data.order.payment.status, r.data.order.payment.amountCents], ['free', 0]);
+  assert.equal((await staff('POST', `/api/bar/orders/${zero.id}/terminal`, {})).data.code, 'free');
+  r = await staff('POST', `/api/bar/orders/${zero.id}/deposit-swap`, { units: 0 });
+  assert.deepEqual([r.data.order.payment.status, r.data.order.payment.amountCents], ['open', 200]);
+});
