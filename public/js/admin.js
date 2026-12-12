@@ -512,7 +512,7 @@
         const open = state.openDrink === dr.id;
         const eff = effectiveSponsorIds(d, dr).map(orgName);
         return html`<div class="list-item">
-          <div class="list-head">${dr.imageUrl ? html`<img class="thumb" src="${dr.imageUrl}" alt="">` : ''}<h3>${dr.name || '(neuer Drink)'}</h3>
+          <div class="list-head">${dr.imageUrl ? html`<img class="thumb" src="${dr.imageUrl}" alt="">` : ''}<h3>${dr.name || ((dr.kind || 'drink') === 'drink' ? '(neuer Drink)' : '(neuer Artikel)')}</h3>
             <span class="pill ${dr.status === 'published' ? '' : 'pill-muted'}">${dr.status === 'published' ? 'veröffentlicht' : 'ausgeblendet'}</span>
             ${dr.soldOut ? html`<span class="pill pill-danger">ausverkauft</span>` : ''}
             ${dr.catalogId ? html`<span class="pill pill-muted" title="Stammt aus dem Produktkatalog">📦</span>${templateChanged(dr) ? html`<span class="pill pill-warn">Vorlage geändert</span>` : ''}` : ''}
@@ -531,15 +531,15 @@
             ${dr.kind === 'merch' ? '' : f('Hinweise zu Allergenen', text(`drinks.#${dr.id}.allergens`), ['snack', 'food'].includes(dr.kind) ? 'Für Gäste sichtbar. Ohne Allergene hier „keine“ eintragen.' : 'Redaktionell gepflegt, für Gäste sichtbar.')}
             ${dr.kind === 'merch' ? '' : html`<div class="f"><span>Alkohol</span>${check(`drinks.#${dr.id}.alcoholFree`, 'Alkoholfrei')}${text(`drinks.#${dr.id}.alcoholNote`, 'placeholder="Hinweis, z. B. „Garantiert ohne Alkohol“"')}</div>`}
             ${f('Bild (optional)', media(`drinks.#${dr.id}.imageUrl`, 'image/*'), '', true)}
-            ${f('Geschichte: Warum gibt es diesen Drink bei uns? (optional)', area(`drinks.#${dr.id}.story`), 'Steht direkt am Drink, kein Pflichtschritt beim Bestellen.', true)}
+            ${f(`Geschichte: Warum gibt es ${(dr.kind || 'drink') === 'drink' ? 'diesen Drink' : 'diesen Artikel'} bei uns? (optional)`, area(`drinks.#${dr.id}.story`), `Steht direkt am ${(dr.kind || 'drink') === 'drink' ? 'Drink' : 'Artikel'}, kein Pflichtschritt beim Bestellen.`, true)}
             <div class="f wide"><span>Sponsoren dieses Drinks (gilt im Modus „pro Drink“)</span>${drinkSponsorEditor(dr)}
               ${d.sponsorRule.mode !== 'perDrink' ? html`<small>Aktuell gilt die Regel „${(MODES.find((m) => m.id === d.sponsorRule.mode) || { title: 'keine' }).title}“. Diese Zuordnung bleibt gespeichert.</small>` : ''}</div>
             <div class="f wide"><span>Für das Barteam (nicht für Gäste sichtbar)</span></div>
-            ${f('Glas', text(`drinks.#${dr.id}.recipe.glass`))}
+            ${(dr.kind || 'drink') === 'drink' ? html`${f('Glas', text(`drinks.#${dr.id}.recipe.glass`))}
             ${f('Garnitur', text(`drinks.#${dr.id}.recipe.garnish`))}
             ${fe.cocktailberry ? recipeItemsEditor(dr) : ''}
-            ${f('Rezeptmengen', area(`drinks.#${dr.id}.recipe.amounts`, 'rows="2"'), fe.cocktailberry && ((dr.recipe && dr.recipe.items) || []).length ? 'Wird aus den Zutaten oben erzeugt.' : '', true)}
-            ${f('Arbeitsschritte', area(`drinks.#${dr.id}.recipe.steps`, 'rows="3"'), '', true)}
+            ${f('Rezeptmengen', area(`drinks.#${dr.id}.recipe.amounts`, 'rows="2"'), fe.cocktailberry && ((dr.recipe && dr.recipe.items) || []).length ? 'Wird aus den Zutaten oben erzeugt.' : '', true)}` : ''}
+            ${f((dr.kind || 'drink') === 'drink' ? 'Arbeitsschritte' : 'Hinweise zur Ausgabe', area(`drinks.#${dr.id}.recipe.steps`, 'rows="3"'), '', true)}
             <div class="f wide"><span>${fe.paid ? 'Verkauf, Menge und Bestand' : 'Menge und Bestand'}</span>${fe.paid ? html`<small>Ohne Preis ist der Artikel kostenlos und braucht einen Sponsor. Mit Preis ist er kostenpflichtig; Sponsor nur, wenn im Modus „pro Drink“ ausdrücklich zugeordnet.</small>` : ''}</div>
             ${fe.paid ? f('Preis in € (leer = kostenlos)', html`<input type="text" inputmode="decimal" data-priceeuro="${dr.id}" value="${euro(dr.priceCents)}" placeholder="z. B. 3,50">`) : ''}
             ${f('Menge für die Preisangabe', text(`drinks.#${dr.id}.volume`, 'maxlength="20" placeholder="z. B. 0,3 l"'), fe.paid ? 'Wird neben dem Preis gezeigt. Bei Getränken mit Preis Pflicht (Preisangabenverordnung).' : 'Freiwillig, z. B. 0,3 l.')}
@@ -554,11 +554,11 @@
             ${dr.kind === 'merch' ? '' : html`<div class="f wide"><span>Allergene (LMIV, zusätzlich zum Freitext)${['snack', 'food'].includes(dr.kind) ? ' · Pflicht bei Speisen' : ''}</span><div class="row" style="flex-wrap:wrap;gap:.2rem .9rem">${ALLERGENS.map((a) => html`<label class="check"><input type="checkbox" data-allergen="${dr.id}" value="${a.id}" ${(dr.allergenCodes || []).includes(a.id) ? 'checked' : ''}> ${a.name}</label>`)}</div></div>`}
             ${drinkCalcBlock(dr, fe)}
             ${drinkCatalogBlock(dr)}
-            <div class="f wide"><div class="row"><span class="muted small">Ausverkauft und Bestand steuert die Bar live unter „Verfügbarkeit“.</span><span class="spacer"></span><button class="btn btn-sm btn-ghost" data-drinkremove="${dr.id}">Drink löschen</button></div></div>
+            <div class="f wide"><div class="row"><span class="muted small">Ausverkauft und Bestand steuert die Bar live unter „Verfügbarkeit“.</span><span class="spacer"></span><button class="btn btn-sm btn-ghost" data-drinkremove="${dr.id}">${(dr.kind || 'drink') === 'drink' ? 'Drink' : 'Artikel'} löschen</button></div></div>
           </div>` : ''}
         </div>`;
       })}
-      <p style="margin-top:1rem"><button class="btn btn-primary" data-act="add-drink">+ Drink hinzufügen</button></p></section>
+      <p style="margin-top:1rem"><button class="btn btn-primary" data-act="add-drink">${fe.paid ? '+ Artikel hinzufügen' : '+ Drink hinzufügen'}</button></p></section>
       ${fe.cocktailberry ? html`<section class="card stack" style="margin-top:1.5rem"><h3 style="margin:0">CocktailBerry</h3>
         <p class="small muted" style="margin:0">Rezepte im Format der <a href="https://github.com/AndreWohnsland/CocktailBerry" target="_blank" rel="noopener">CocktailBerry</a>-API austauschen. Der Export enthält alle Drinks mit Zutaten in ml. Beim Import werden Drinks mit gleichem Namen ergänzt (Zutaten, Mengen, alkoholfrei), neue kommen ausgeblendet dazu. Beschreibung, Sponsor, Bild, Garnitur und Arbeitsschritte bleiben unverändert. Danach wie gewohnt speichern.</p>
         <div class="row"><a class="btn btn-sm" href="/api/admin/events/${d.id}/cocktailberry.json">Rezepte exportieren (CocktailBerry-JSON)</a>
@@ -659,7 +659,7 @@
     return html`<h2>Gästezugang & QR-Codes</h2>
       <section class="card stack"><h3 style="margin:0">Eigene Adressen dieser Veranstaltung</h3>
         <p class="small muted">Die bisherigen Adressen (/kiosk, /m, /monitor, /bar) zeigen immer die aktive Veranstaltung. Über diese Adressen erreicht ihr gezielt diese Veranstaltung, auch wenn eine andere aktiv ist. Gäste sehen sie nur, solange sie geöffnet ist.</p>
-        <div class="form-grid">${f('Kurzname in der Adresse', text('slug', 'maxlength="40" pattern="[a-z0-9-]+"'), 'Nur Kleinbuchstaben, Ziffern und Bindestrich. Wird beim Speichern eindeutig gemacht.')}</div>
+        <div class="form-grid">${f('Kurzname in der Adresse', text('slug', 'maxlength="40" pattern="[a-z0-9-]+"'), 'Nur Kleinbuchstaben, Ziffern und Bindestrich. Wird beim Speichern eindeutig gemacht. Solange die Veranstaltung nie geöffnet war und der Kurzname aus dem Namen stammt, folgt er beim Umbenennen dem neuen Namen.')}</div>
         <table class="t"><tbody>${[['Gäste-iPad', 'kiosk'], ['Gästehandy', 'm'], ['Abholmonitor', 'monitor'], ['Bar', 'bar']].map(([l, pg]) => html`<tr><td>${l}</td><td><code>${origin}/e/${savedSlug}/${pg}</code></td></tr>`)}</tbody></table>
         ${d.slug !== savedSlug ? html`<p class="small muted">Neuer Kurzname gilt nach dem Speichern.</p>` : ''}
       </section>
@@ -1472,7 +1472,7 @@ Bis bald am Stand!`;
       <p class="muted">Platzhalter: <code>{drink}</code> = Drinkname, <code>{sponsoren}</code> = Sponsornamen (z. B. „verdigado eG und netzbegrünung e.V.“), <code>{name}</code> = Rufname. <code>{sponsoren}</code> ist in den Sponsortexten Pflicht.</p>
       <section class="card"><div class="form-grid">
         ${f('Sponsorzeile auf der Getränkekarte', text('settings.texts.menuSponsorLine'), 'Vorschlag: „Ein Drink von {sponsoren}“', true)}
-        ${f('Sponsortext auf Bestätigung und Barkarte (identisch)', text('settings.texts.confirmSponsorLine'), 'Vorschlag: „Dein {drink} geht aufs Haus. Gesponsert von {sponsoren}.“', true)}
+        ${f('Sponsortext auf Bestätigung und Barkarte (identisch)', text('settings.texts.confirmSponsorLine'), 'Vorschlag: „{drink} geht aufs Haus. Gesponsert von {sponsoren}.“', true)}
         ${state.draft.drinks.some((x) => x.kind && x.kind !== 'drink') ? html`${f('Sponsorzeile für Snacks, Speisen und Fanartikel auf der Karte', text('settings.texts.menuSponsorLineSnack'), 'Vorschlag: „Spendiert von {sponsoren}“', true)}
         ${f('Sponsortext für Snacks, Speisen und Fanartikel auf Bestätigung und Barkarte', text('settings.texts.confirmSponsorLineSnack'), 'Platzhalter {artikel} = Name des Snacks. Vorschlag: „{artikel} geht aufs Haus. Gesponsert von {sponsoren}.“', true)}` : ''}
         ${f('Begrüßung auf der Bestätigung (mit Rufnamen)', text('settings.texts.confirmGreeting'), '', true)}
@@ -1527,7 +1527,7 @@ Bis bald am Stand!`;
         <strong style="min-width:10rem">${o.name}</strong>
         ${f('Beraternummer', text(`settings.datev.sellers.${o.id}.advisorNumber`, 'inputmode="numeric" maxlength="7"'))}
         ${f('Mandantennummer', text(`settings.datev.sellers.${o.id}.clientNumber`, 'inputmode="numeric" maxlength="5"'))}
-        <a class="btn btn-sm" href="/api/admin/events/${d.id}/datev.csv?seller=${encodeURIComponent(o.id)}">DATEV-Datei herunterladen</a></div>`) : html`<p class="small muted">Noch kein Artikel mit Preis oder Pfand und Verkäufer.</p>`}
+        <a class="btn btn-sm" data-datev="1" href="/api/admin/events/${d.id}/datev.csv?seller=${encodeURIComponent(o.id)}">DATEV-Datei herunterladen</a></div>`) : html`<p class="small muted">Noch kein Artikel mit Preis oder Pfand und Verkäufer.</p>`}
       <p class="small muted">Erst speichern, dann herunterladen.</p>
     </details>`;
   }
@@ -1879,6 +1879,22 @@ Bis bald am Stand!`;
     }
   });
 
+  // DATEV-Datei: Fehler (z. B. fehlende Berater-/Mandantennummer) als Hinweis statt roher Fehlerseite
+  main.addEventListener('click', async (e) => {
+    const a = e.target.closest && e.target.closest('a[data-datev]');
+    if (!a) return;
+    e.preventDefault();
+    if (state.dirty) { CB.toast('Bitte zuerst speichern, dann die DATEV-Datei herunterladen.', 'error', 5000); return; }
+    try {
+      const r = await fetch(a.href, { credentials: 'same-origin' });
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}));
+        CB.toast(body.error || 'Die DATEV-Datei ließ sich nicht erzeugen.', 'error', 7000);
+        return;
+      }
+      location.href = a.href;
+    } catch { CB.toast('Keine Verbindung zum Server.', 'error'); }
+  });
   main.addEventListener('click', async (e) => {
     if (e.target.matches && e.target.matches('.sheet-backdrop[data-act="member-qr-close"]')) { state.memberQr = null; render(); return; }
     const b = e.target.closest('button, [data-suggest]');

@@ -30,6 +30,7 @@
       <p class="receipt-total">Bezahlt: <strong>${money(r.totalCents)}</strong></p>
       <p class="small">Zahlart: ${r.method || 'Karte'}${r.transactionCode ? html` · SumUp-Transaktion ${r.transactionCode}` : ''}</p>
       ${r.depositReturns.map((d) => html`<p class="small">Pfand zurück am ${fmtDate(d.at)}: ${d.units} Stück, ${money(d.cents)} (${d.method})</p>`)}
+      ${r.depositReturns.length ? html`<p class="receipt-total">Endbetrag nach Pfandrückgabe: <strong>${money(r.totalCents - r.depositReturns.reduce((n, d) => n + (d.cents || 0), 0))}</strong></p>` : ''}
       ${r.depositOpenUnits ? html`<p class="small muted">Pfand für ${r.depositOpenUnits} Stück gibt es an der Theke gegen diesen Beleg zurück, auf deine Karte.</p>` : ''}
       ${r.status === 'refunded' ? html`<p class="banner banner-warn">Erstattet${r.refundedAt ? ` am ${fmtDate(r.refundedAt)}` : ''}${r.refundReason ? `: ${r.refundReason}` : ''}</p>` : ''}
       <p class="small muted receipt-note">Kartenzahlung über SumUp. Den Zahlungsbeleg von SumUp gibt es zusätzlich am Kartenterminal.</p>

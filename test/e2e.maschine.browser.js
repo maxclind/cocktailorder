@@ -80,7 +80,7 @@ const GIN = [{ name: 'Gin', amountMl: 40, alcohol: 40, hand: false }, { name: 'T
     const kiosk = await kioskCtx.newPage();
     watch(kiosk, 'kiosk');
     await kiosk.goto(`${base}/kiosk`);
-    await kiosk.click('text=Zur Getränkekarte');
+    await kiosk.click('[data-act="menu"]');
     await kiosk.click('.drink:has-text("Gartenfizz")');
     await kiosk.waitForSelector('text=Größe');
     await kiosk.click('[data-act="choice"][data-value="gross"]');

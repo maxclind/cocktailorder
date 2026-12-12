@@ -1071,7 +1071,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         stations: D.stations(ev),
         payment: { mode: D.paymentSettings(ev).mode, timing: D.paymentSettings(ev).timing, readers: D.paymentSettings(ev).readers.map((r) => ({ id: r.id, name: r.name, stationId: r.stationId, sellerOrgId: r.sellerOrgId })), sumupReady: sumup.configured(), sharedAccount: sharedSumUpAccount(ev) },
         priorityGroups: D.priorityGroups(ev).filter((g) => D.groupOn(ev, g)).map((g) => ({ id: g.id, name: g.name, label: g.label, access: g.access, state: D.groupState(g), window: g.window, from: g.from, until: g.until })),
-        drinks: ev.drinks.map((d) => ({ id: d.id, name: d.name, status: d.status, soldOut: d.soldOut, noStock: noStock.has(d.id), stock: d.stock, stationId: D.itemStation(ev, d), priceCents: D.isPaidItem(d, ev) ? d.priceCents : null, depositCents: D.depositOf(d, ev) || null, kind: d.kind, recipe: d.recipe, sponsors: D.resolveSponsors(ev, d).map((o) => o.name) })),
+        drinks: ev.drinks.map((d) => ({ id: d.id, name: d.name, status: d.status, soldOut: d.soldOut, noStock: noStock.has(d.id), stock: d.stock, stationId: D.itemStation(ev, d), priceCents: D.isPaidItem(d, ev) ? d.priceCents : null, depositCents: D.depositOf(d, ev) || null, kind: d.kind, recipe: d.recipe, allergens: D.allergenText(d), sponsors: D.resolveSponsors(ev, d).map((o) => o.name) })),
         categories: ev.categories,
         guestBase: (() => { try { const ga = ev.settings.guestAccess || {}; return new URL(ga.publicUrl || ga.localUrl).origin; } catch { return ''; } })(),
         machine: machineView(ev),
@@ -1883,7 +1883,10 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     }
     const next = sanitizeEventInput(ev, body);
     // Kurzname für /e/<kurzname>/…: frei wählbar, sonst aus dem Namen; immer eindeutig.
-    const wanted = body.slug !== undefined ? String(body.slug || '').trim() : (ev.slug || '');
+    let wanted = body.slug !== undefined ? String(body.slug || '').trim() : (ev.slug || '');
+    // Umbenannt, Kurzname unverändert und noch automatisch aus dem alten Namen (z. B. nach dem Duplizieren „…-kopie-3“),
+    // Veranstaltung noch nie geöffnet: Kurzname folgt dem neuen Namen. Geöffnete behalten ihre Adresse (QR-Codes).
+    if (!ev.openedAt && next.name !== ev.name && wanted === ev.slug && D.slugFromName(ev.slug, ev.name)) wanted = '';
     next.slug = D.uniqueSlug(wanted || next.name, await takenSlugs(ev.id));
     if (ev.status === 'open') {
       const blocking = D.blockingIssues(D.validateEvent(next));
@@ -2094,9 +2097,13 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   route('GET', '/api/admin/events/:id/orders.csv', async (req, res, { params }) => {
     requireStaff(req, 'admin');
     const ev = await getEventOr404(params.id);
-    const header = ['Nummer', 'Status', 'Test', 'Mitglied', 'Organisation des Mitglieds', 'Bevorzugte Gruppe', 'Kanal', 'Rufname', 'Drink', 'Sponsoren', 'Sponsortext', 'Bestellt', 'Abholbereit', 'Ausgegeben', 'Storniert', 'Stornogrund', 'Summe', 'Zahlstatus', 'Zahlart', 'Verkäufer'];
+    const header = ['Nummer', 'Status', 'Test', 'Mitglied', 'Organisation des Mitglieds', 'Bevorzugte Gruppe', 'Kanal', 'Rufname', 'Artikel', 'Sponsoren', 'Sponsortext', 'Bestellt', 'Abholbereit', 'Ausgegeben', 'Storniert', 'Stornogrund', 'Summe', 'Zahlstatus', 'Zahlart', 'Verkäufer'];
     const orgName = (id) => ((ev.organizations.find((o) => o.id === id) || {}).name || '');
-    const rows = (await repo.listOrders({ eventId: ev.id })).map((o) => [o.number, o.status, o.test ? 'ja' : 'nein', o.member ? 'ja' : 'nein', o.memberOrg || '', o.priorityGroupName || o.guestGroupName || '', o.channel, o.callName, o.lines.map((l) => l.name).join(' + '), o.lines.map((l) => l.sponsors.map((s) => s.name).join(' & ')).join(' | '), o.lines.map((l) => l.sponsorText).join(' | '), o.createdAt, o.readyAt, o.pickedUpAt, o.cancelledAt, o.cancelReason, o.payment && o.payment.amountCents ? (o.payment.amountCents / 100).toFixed(2).replace('.', ',') : '0,00', (o.payment && o.payment.status) || 'free', (o.payment && (D.PAYMENT_METHOD_LABELS[o.payment.method] || o.payment.method)) || '', [...new Set(o.lines.map((l) => orgName(l.sellerOrgId)).filter(Boolean))].join(' & ')]);
+    // Ortszeit und deutsche Begriffe wie in der Umsatz-Datei
+    const stamp = (iso) => (iso ? localStamp(iso).join(' ') : '');
+    const STATUS_DE = { new: 'neu', in_progress: 'in Zubereitung', ready: 'abholbereit', picked_up: 'ausgegeben', cancelled: 'storniert' };
+    const PAY_STATUS_DE = { open: 'offen', pending: 'läuft', paid: 'bezahlt', waived: 'erlassen', free: 'kostenlos', refunded: 'erstattet', failed: 'fehlgeschlagen' };
+    const rows = (await repo.listOrders({ eventId: ev.id })).map((o) => [o.number, STATUS_DE[o.status] || o.status, o.test ? 'ja' : 'nein', o.member ? 'ja' : 'nein', o.memberOrg || '', o.priorityGroupName || o.guestGroupName || '', o.channel, o.callName, o.lines.map((l) => l.name).join(' + '), o.lines.map((l) => l.sponsors.map((s) => s.name).join(' & ')).join(' | '), o.lines.map((l) => l.sponsorText).join(' | '), stamp(o.createdAt), stamp(o.readyAt), stamp(o.pickedUpAt), stamp(o.cancelledAt), o.cancelReason, o.payment && o.payment.amountCents ? (o.payment.amountCents / 100).toFixed(2).replace('.', ',') : '0,00', PAY_STATUS_DE[(o.payment && o.payment.status) || 'free'] || o.payment.status, (o.payment && (D.PAYMENT_METHOD_LABELS[o.payment.method] || o.payment.method)) || '', [...new Set(o.lines.map((l) => orgName(l.sellerOrgId)).filter(Boolean))].join(' & ')]);
     const csv = '﻿' + [header, ...rows].map((r) => r.map(csvEscape).join(';')).join('\r\n');
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="bestellungen-${ev.slug}.csv"` });
     res.end(csv);

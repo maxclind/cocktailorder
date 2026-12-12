@@ -10,6 +10,19 @@ Produktkatalog, Etappe 1 (Konzept „Produktkatalog, Steuersätze, SumUp und Rab
 - **Neue Artikel landen im Katalog:** Häkchen **Beim Speichern auch als Vorlage im Katalog anlegen** (bei neuen Artikeln an). Gleichnamige Vorlagen werden verknüpft statt doppelt angelegt. **Änderungen in die Vorlage übernehmen** schreibt Beschreibung, Rezept, Allergene, Steuersatz usw. zurück, aber nie Preis, Pfand oder Verkäufer. Für bestehende Veranstaltungen: **Artikel ohne Vorlage in den Katalog übernehmen**.
 - **Auswertung:** Wareneinsatz laut Kalkulation (auch für gesponserte Artikel) und Rohertrag der verkauften Artikel (Netto minus Wareneinsatz). Der Wareneinsatz wird beim Bestellen je Position festgehalten und erscheint nicht in Umsatz- oder DATEV-Export.
 
+## 1.16.4 – 2026-12-12
+Kleine Befunde der Generalprobe:
+- **Pfand im Bestelldialog:** Bei Artikeln mit Preis und Pfand steht die Summe da („Zu zahlen: 5,00 € (3,00 € + 2,00 € Pfand)“).
+- **Beleg:** Nach einer Pfandrückgabe zeigt der Beleg den **Endbetrag nach Pfandrückgabe**.
+- **Bar, Erstattung:** Der Knopf heißt jetzt „Geld erstattet? Festhalten …“, das Grundfeld ist leer statt mit dem Stornogrund vorbefüllt. Die Hilfe sagt, wo im SumUp-Konto erstattet wird.
+- **Bar, Ausgabe:** „Ausgegeben“ ist ausgegraut mit „Erst bezahlen lassen“, solange die Bestellung nicht bezahlt ist (wie die Sperre im Server). „Karte anderes Gerät“ fragt vor dem Buchen nach.
+- **Bar, Artikel:** Ohne Zutaten (z. B. Fanartikel) entfällt die leere Zeile „Zutaten:“. Snacks und Speisen zeigen ihre Allergene.
+- **Wörter bei Speisen und Fanartikeln:** In der Administration entfallen Glas, Garnitur und Rezeptmengen bei allem außer Getränken („Hinweise zur Ausgabe“ statt „Arbeitsschritte“), Geschichte und Löschen sagen „Artikel“, mit Bezahlung heißt der Knopf „+ Artikel hinzufügen“. Am iPad heißt der Startknopf „Zur Karte“, sobald es nicht nur Getränke gibt, und der Hinweis „ab 18“ erscheint nur, wenn der gewählte Reiter alkoholische Drinks zeigt. Bestell-CSV: Spalte „Artikel“ statt „Drink“.
+- **Texte:** Standard-Sponsorsatz ohne „Dein“ („Grüne Brause geht aufs Haus. Gesponsert von …“); der alte, unveränderte Standard wird beim Start umgestellt. Gruppenlinks für die ganze Veranstaltung begrüßen mit „Schön, dass ihr da seid!“ statt „Während eures Treffens“ (nur beim Standardtext).
+- **Bestell-CSV:** Zeiten in Ortszeit („2026-12-12 23:32:16“), Status und Zahlstatus auf Deutsch, wie in der Umsatz-Datei.
+- **DATEV:** Fehlen Berater- oder Mandantennummer (oder ist nicht gespeichert), erscheint ein Hinweis statt einer rohen Fehlerseite.
+- **Kopie einer Veranstaltung:** Beim Umbenennen einer nie geöffneten Kopie folgt der Kurzname in der Adresse dem neuen Namen, solange er noch der automatisch gebildete ist. Unbenutzte Kategorien „Neue Kategorie“ werden nicht mitkopiert.
+
 ## 1.16.3 – 2026-12-12
 Befunde der Generalprobe am Laptop:
 - **Erstattung bleibt erstattet:** Wurde eine am SumUp-Terminal bezahlte Bestellung kurz danach (innerhalb von 10 Minuten) storniert und als „Erstattet“ erfasst, setzte der SumUp-Abgleich sie wieder auf „bezahlt“. Dadurch zählten Umsatz-Export, Summen und DATEV den Betrag als Umsatz. Der Abgleich lässt erstattete Bestellungen jetzt in Ruhe, und am Terminal lassen sie sich nicht erneut kassieren.

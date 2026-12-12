@@ -56,7 +56,7 @@ test('Demo-Veranstaltung ist gültig', () => {
 test('Sponsortexte mit echten Namen', () => {
   const { ev, drinks } = demo();
   const names = D.resolveSponsors(ev, drinks[0]).map((o) => o.name);
-  assert.equal(D.sponsorLine(ev, 'confirmSponsorLine', 'Gartenfizz', names), 'Dein Gartenfizz geht aufs Haus. Gesponsert von verdigado eG.');
+  assert.equal(D.sponsorLine(ev, 'confirmSponsorLine', 'Gartenfizz', names), 'Gartenfizz geht aufs Haus. Gesponsert von verdigado eG.');
   assert.equal(D.sponsorLine(ev, 'menuSponsorLine', 'x', ['verdigado eG', 'netzbegrünung e.V.']), 'Ein Drink von verdigado eG und netzbegrünung e.V.');
   assert.equal(D.joinNames(['A', 'B', 'C']), 'A, B und C');
 });

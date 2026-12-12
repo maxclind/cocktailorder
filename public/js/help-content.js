@@ -228,13 +228,14 @@ Preise, Verkäufer und Bezahlung erscheinen erst, wenn unter „Grunddaten“ **
 
 ## An der Bar
 Ist die Bezahlung eingeschaltet, zeigt jede kostenpflichtige Bestellung Betrag und Zahlstatus:
-- **💳 Karte bezahlt** (bzw. **Karte anderes Gerät** neben dem SumUp-Terminal): Der Gast hat an einem Kartengerät bezahlt. Kein Bargeld annehmen.
+- **💳 Karte bezahlt** (bzw. **Karte anderes Gerät** neben dem SumUp-Terminal, mit kurzer Rückfrage „Ja, bezahlt“): Der Gast hat an einem Kartengerät bezahlt. Kein Bargeld annehmen.
+- **Ausgegeben** ist ausgegraut („Erst bezahlen lassen“), solange eine Bestellung mit Preis noch nicht bezahlt ist.
 - **Erlassen:** Der Gast bekommt den Artikel gratis, z. B. ohne Karte. Das ist kein Umsatz.
-- **Erstattet …:** Erst das Geld im SumUp-Konto oder am Kartengerät zurückbuchen, dann hier mit Grund festhalten. Mit dem SumUp-Terminal bezahlte Bestellungen lassen sich nicht „zurück auf offen“ setzen. Eine erfasste Erstattung bleibt bestehen, auch wenn SumUp die Zahlung danach noch einmal meldet.
+- **Geld erstattet? Festhalten …:** Erst das Geld im SumUp-Konto (bei SumUp-Terminal-Zahlungen unter Transaktionen → Erstatten) oder am Kartengerät zurückbuchen, dann hier mit eigenem Grund festhalten. Die App bucht dabei selbst nichts zurück, nur das Pfand geht per Knopf über SumUp. Mit dem SumUp-Terminal bezahlte Bestellungen lassen sich nicht „zurück auf offen“ setzen. Eine erfasste Erstattung bleibt bestehen, auch wenn SumUp die Zahlung danach noch einmal meldet.
 - **♻️ Pfand zurück:** Pfand gibt es nur gegen Beleg oder Bestellnummer zurück, und zwar **auf die Karte der Bestellung, nie bar**. Den Beleg-QR oder die Nummer ins Feld „🔎 Scannen oder Nr.“ oben scannen oder tippen, Stückzahl wählen. Mit dem SumUp-Terminal bezahlt: **Auf die Karte erstatten (SumUp)** bucht den Betrag über SumUp zurück. Sonst oder wenn SumUp ablehnt: erst im SumUp-Konto bzw. am Kartengerät erstatten, dann **Am Kartengerät erstattet**. Becher ohne Beleg: kein Geld zurück (sonst wäre Bargeld im Spiel).
 - **🧾 Beleg:** Bezahlte Bestellungen haben einen Beleg mit Verkäufer, Anschrift, Artikeln, Steuersätzen und SumUp-Transaktion. Am Handy erscheint „Beleg ansehen“, an der Bar zeigt **Beleg-QR zeigen** einen Code zum Scannen. Der Beleg ist freiwillig und braucht keine TSE, weil die App kein Bargeld annimmt. Auf dem Beleg steht die Anschrift aus „Organisationen“; die Prüfung meldet, wenn sie bei einem Verkäufer fehlt.
 - **Barcode-Scanner:** Ein USB- oder Bluetooth-Scanner tippt wie eine Tastatur. Ins Feld „🔎 Scannen oder Nr.“ gescannt, öffnet ein Artikel-Barcode die **Thekenbestellung** mit dem Artikel; weitere Scans im Feld „Barcode scannen“ der Thekenbestellung legen weitere Artikel dazu. Ein Beleg-QR (braucht einen 2D-Scanner) oder eine Bestellnummer öffnet die Bestellung. An der Theke gehen bis zu 10 Artikel in eine Bestellung, die Grenze für Drinks gilt weiter.
-- **Storno** einer bezahlten Bestellung braucht einen Grund. Die Zahlung bleibt dabei stehen; Geld zurück heißt zusätzlich „Erstattet“. Storniert die Bar eine Bestellung, geht der Bestand wieder hoch.
+- **Storno** einer bezahlten Bestellung braucht einen Grund. Die Zahlung bleibt dabei stehen; Geld zurück heißt zusätzlich „Geld erstattet? Festhalten …“. Storniert die Bar eine Bestellung, geht der Bestand wieder hoch.
 - Alkoholische Drinks tragen an der Bar die Marke **ab 18**. Im Zweifel Ausweis zeigen lassen.
 
 ## Nur Kartenzahlung und Pflichten beim Verkauf
@@ -317,14 +318,14 @@ Unter „Auswertung & Export“ stehen der **Wareneinsatz laut Kalkulation** (au
         covers: ['datev'],
         text: `Kennzahlen pro Veranstaltung: Bestellungen, Drinks je Sponsor (gemeinsam gesponserte zählen bei jeder Organisation), Wartezeiten, bevorzugte Gruppen, Aufrufe von Angeboten und Spendenlinks.
 
-- **CSV-Export** aller Bestellungen mit Sponsor, Sponsortext und Gruppe.
+- **CSV-Export** aller Bestellungen mit Artikeln, Sponsor, Sponsortext und Gruppe, Zeiten in Ortszeit, Status auf Deutsch.
 - **Umsätze je Position** und **Umsatzsummen je Verkäufer** für die Buchhaltung, sobald kostenpflichtige Artikel eingeschaltet sind (siehe „Snacks, Warenkorb, Preise und Bezahlung“). Veranstaltungen mit bezahlten Verkäufen lassen sich nicht löschen.
 - **Veranstaltung exportieren** als Datei, um sie auf einem anderen Laptop zu importieren.
 
 ## DATEV-Export für die Steuerberatung
 Unter „Auswertung & Export“ → **DATEV-Export für die Steuerberatung** (nur mit kostenpflichtigen Artikeln):
 - **Kontenrahmen** SKR 03 oder SKR 04 und die Konten: **Geldtransit** (wohin SumUp auszahlt, Standard 1360 bzw. 1460), **Erlöse 19 %** (8400 bzw. 4400), **Erlöse 7 %** (8300 bzw. 4300) und **Erlöse ohne Steuer** (8200 bzw. 4200). Leere Felder nehmen diese Standardkonten.
-- Je Verkäufer **Beraternummer** und **Mandantennummer** eintragen, speichern, dann **DATEV-Datei herunterladen**. Jeder Verkäufer bekommt eine eigene Datei, weil jeder eigene Bücher führt.
+- Je Verkäufer **Beraternummer** und **Mandantennummer** eintragen, speichern, dann **DATEV-Datei herunterladen**. Fehlt etwas, erscheint ein Hinweis statt der Datei. Jeder Verkäufer bekommt eine eigene Datei, weil jeder eigene Bücher führt.
 - Inhalt: Buchungsstapel im DATEV-Format (EXTF, Version 700). Je Bestellung, Steuersatz und Tag eine Buchung Geldtransit an Erlöse mit Bestellnummer als Beleg und SumUp-Transaktionscode im Text. Erstattungen und Pfandrückgaben stehen als Gegenbuchung am Tag der Erstattung. Testbestellungen und Erlassenes fehlen.
 - Vor dem ersten echten Einsatz einmal mit der Steuerberatung testweise importieren und die Konten abstimmen (z. B. ein eigenes Konto für Pfand).
 - Testbestellungen (T-Nummern) zählen nicht und lassen sich löschen.`,

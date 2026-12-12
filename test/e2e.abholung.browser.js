@@ -22,7 +22,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
   try {
     const kiosk = await (await browser.newContext({ viewport: { width: 1180, height: 820 } })).newPage(); watch(kiosk, 'kiosk');
     await kiosk.goto(`${base}/kiosk`);
-    await kiosk.click('text=Zur Getränkekarte').catch(() => {});
+    await kiosk.click('[data-act="menu"]').catch(() => {});
     await kiosk.click('.drink >> nth=0'); await kiosk.click('text=Diesen Drink wählen');
     await kiosk.fill('#callName', 'Anna');
     await kiosk.click('button:has-text("Drink bestellen")');
@@ -68,7 +68,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     console.log('✓ Kein erneutes Signal nach Neuladen');
 
     const cur = await app.repo.getEvent(ev.id); cur.settings.trackOnPhone = false; await app.repo.saveEvent(cur);
-    await kiosk.reload(); await kiosk.click('text=Zur Getränkekarte').catch(() => {});
+    await kiosk.reload(); await kiosk.click('[data-act="menu"]').catch(() => {});
     await kiosk.click('.drink >> nth=1'); await kiosk.click('text=Diesen Drink wählen'); await kiosk.click('button:has-text("Drink bestellen")');
     await kiosk.waitForSelector('.confirm .number');
     assert.equal(await kiosk.locator('.track-phone').count(), 0);

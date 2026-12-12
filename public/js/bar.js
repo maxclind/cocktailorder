@@ -17,6 +17,7 @@
     online: true,
     confirmCancel: null,
     confirmRefund: null,
+    confirmPaid: null, // Rückfrage „Karte anderes Gerät“
     reasons: {}, // begonnene Gründe für Storno/Erstattung je Bestellung
     busy: new Set(),
     knownIds: null,
@@ -82,7 +83,18 @@
   }
 
   const workflow = () => (state.event && state.event.workflow) || 'full';
+  const drinkOf = (l) => (state.event && l.itemId ? (state.event.drinks || []).find((d) => d.id === l.itemId) : null);
   const payMode = () => (state.event && state.event.payment && state.event.payment.mode) || 'none';
+  // Wie der Server: Offene Zahlung sperrt je nach Zeitpunkt Zubereitung bzw. Ausgabe
+  const payBlocks = (o, next) => {
+    const p = o.payment;
+    if (payMode() === 'none' || !p || !p.amountCents || ['paid', 'waived', 'free', 'refunded'].includes(p.status)) return false;
+    const timing = (state.event.payment && state.event.payment.timing) || 'at_pickup';
+    return timing === 'before_preparation' ? ['in_progress', 'ready', 'picked_up'].includes(next) : next === 'picked_up';
+  };
+  const pickupBtn = (o, dis, big = true) => (payBlocks(o, 'picked_up')
+    ? html`<button class="btn btn-primary ${big ? 'btn-lg' : ''}" disabled title="Erst bezahlen lassen">Ausgegeben</button><span class="small muted">Erst bezahlen lassen</span>`
+    : html`<button class="btn btn-primary ${big ? 'btn-lg' : ''}" data-do="picked_up" data-id="${o.id}" ${dis}>Ausgegeben</button>`);
   const PAY_LABEL = { open: 'offen', pending: 'läuft', paid: 'bezahlt', waived: 'erlassen', failed: 'fehlgeschlagen', refunded: 'erstattet', free: 'kostenlos' };
   const money = (cents, cur) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: cur || 'EUR' }).format((cents || 0) / 100);
 
@@ -125,21 +137,22 @@
     }
     const manual = open && active && p.status !== 'pending';
     // Kein Bargeld: „Bezahlt“ heißt hier immer Karte an einem anderen Gerät (sonst wäre die App eine Kasse mit TSE-Pflicht).
-    const cardBtn = manual ? html`<button class="btn btn-sm ${payMode() === 'sumup_cloud' ? '' : 'btn-primary'}" data-pay="paid" data-id="${o.id}" title="Nur Kartenzahlung, kein Bargeld annehmen" ${dis}>${payMode() === 'sumup_cloud' ? 'Karte anderes Gerät' : '💳 Karte bezahlt'}</button><button class="btn btn-sm btn-ghost" data-pay="waived" data-id="${o.id}" ${dis}>Erlassen</button>` : '';
+    const cardBtn = manual ? html`<button class="btn btn-sm ${payMode() === 'sumup_cloud' ? '' : 'btn-primary'}" data-pay="${payMode() === 'sumup_cloud' ? 'paid-ask' : 'paid'}" data-id="${o.id}" title="Nur Kartenzahlung, kein Bargeld annehmen" ${dis}>${payMode() === 'sumup_cloud' ? 'Karte anderes Gerät' : '💳 Karte bezahlt'}</button><button class="btn btn-sm btn-ghost" data-pay="waived" data-id="${o.id}" ${dis}>Erlassen</button>` : '';
     const after = [];
     if (p.status === 'paid') {
       if (p.method !== 'sumup_cloud') after.push(html`<button class="btn btn-sm btn-ghost" data-pay="open" data-id="${o.id}" ${dis}>Zurück auf offen</button>`);
-      if (state.confirmRefund !== o.id) after.push(html`<button class="btn btn-sm btn-ghost" data-do="refund-ask" data-id="${o.id}" ${dis}>Erstattet …</button>`);
+      if (state.confirmRefund !== o.id) after.push(html`<button class="btn btn-sm btn-ghost" data-do="refund-ask" data-id="${o.id}" ${dis}>Geld erstattet? Festhalten …</button>`);
     } else if (p.status === 'waived') after.push(html`<button class="btn btn-sm btn-ghost" data-pay="open" data-id="${o.id}" ${dis}>Zurück auf offen</button>`);
     const methodLabel = p.status === 'paid' || p.status === 'refunded' ? { sumup_cloud: 'Karte', card_external: 'Karte, anderes Gerät' }[p.method] || '' : '';
     const refundForm = state.confirmRefund === o.id ? html`<div class="stack pay-refund"><div class="small">Geld zuerst ${p.method === 'sumup_cloud' ? 'im SumUp-Konto' : 'am Kartengerät'} erstatten, dann hier mit Grund festhalten.</div>
-      <div class="row"><input type="text" maxlength="200" data-refund-reason="${o.id}" value="${state.reasons[o.id] || ''}" placeholder="Grund, z. B. falscher Betrag" aria-label="Grund der Erstattung"><button class="btn btn-sm btn-danger" data-do="refund" data-id="${o.id}" ${dis}>Erstattung speichern</button><button class="btn btn-sm" data-do="refund-abort">Abbrechen</button></div></div>` : '';
+      <div class="row"><input type="text" maxlength="200" data-refund-reason="${o.id}" value="${state.reasons[`r:${o.id}`] || ''}" placeholder="Grund, z. B. falscher Betrag" aria-label="Grund der Erstattung"><button class="btn btn-sm btn-danger" data-do="refund" data-id="${o.id}" ${dis}>Erstattung speichern</button><button class="btn btn-sm" data-do="refund-abort">Abbrechen</button></div></div>` : '';
     const dep = depositInfo(o);
     if (dep.units && p.status === 'paid') after.push(html`<button class="btn btn-sm" data-orderinfo="${o.id}" ${dis}>♻️ Pfand ${dep.openUnits ? `zurück (${dep.openUnits} offen)` : 'erledigt'}</button>`);
     if (o.receiptToken && (p.status === 'paid' || p.status === 'refunded')) after.push(html`<button class="btn btn-sm btn-ghost" data-orderinfo="${o.id}" data-showreceipt="1">🧾 Beleg</button>`);
     return html`<div class="row pay-row ${open ? 'pay-open' : ''}"><strong>${money(p.amountCents, p.currency)}</strong>${dep.units ? html`<span class="small muted">inkl. Pfand ${money(dep.cents, p.currency)}</span>` : ''}<span class="pill ${open ? 'pill-warn' : ''}">${PAY_LABEL[p.status] || p.status}</span>${methodLabel ? html`<span class="small muted">${methodLabel}</span>` : ''}${p.status === 'refunded' && p.refundReason ? html`<span class="small muted">${p.refundReason}</span>` : ''}<span class="spacer"></span>${terminal}${cardBtn}${after}</div>
       ${terminalNote ? html`<div class="small pay-error">${terminalNote}</div>` : ''}
       ${open && active ? html`<div class="small muted">Nur Kartenzahlung, kein Bargeld annehmen.</div>` : ''}
+      ${state.confirmPaid === o.id && manual ? html`<div class="row pay-refund"><span class="small">Wurde ${money(p.amountCents, p.currency)} wirklich an einem anderen Kartengerät bezahlt?</span><button class="btn btn-sm btn-primary" data-pay="paid" data-id="${o.id}" ${dis}>Ja, bezahlt</button><button class="btn btn-sm" data-pay="paid-abort" data-id="${o.id}">Nein</button></div>` : ''}
       ${refundForm}
       ${p.error && open ? html`<div class="small pay-error">${p.error}</div>` : ''}`;
   }
@@ -270,10 +283,10 @@
     let actions = '';
     if (state.confirmCancel === o.id) {
       const paidOrder = o.payment && o.payment.status === 'paid';
-      actions = html`${paidOrder ? html`<div class="stack"><div class="small">Bezahlt: Grund angeben. Geld zurück? Dann zusätzlich „Erstattet …“ wählen.</div><input type="text" maxlength="200" data-cancel-reason="${o.id}" value="${state.reasons[o.id] || ''}" placeholder="Grund für das Storno (Pflicht)" aria-label="Grund für das Storno"></div>` : ''}<div class="actions"><button class="btn btn-danger" data-do="cancel" data-id="${o.id}" ${dis}>Wirklich stornieren</button><button class="btn" data-do="cancel-abort">Nein</button></div>`;
+      actions = html`${paidOrder ? html`<div class="stack"><div class="small">Bezahlt: Grund angeben. Geld zurück? Danach zusätzlich „Geld erstattet? Festhalten …“ wählen.</div><input type="text" maxlength="200" data-cancel-reason="${o.id}" value="${state.reasons[o.id] || ''}" placeholder="Grund für das Storno (Pflicht)" aria-label="Grund für das Storno"></div>` : ''}<div class="actions"><button class="btn btn-danger" data-do="cancel" data-id="${o.id}" ${dis}>Wirklich stornieren</button><button class="btn" data-do="cancel-abort">Nein</button></div>`;
     } else if ((o.status === 'new' || o.status === 'in_progress') && workflow() === 'direct') {
       // Einfacher Ablauf, 1 Tipp: Gast wartet an der Theke
-      actions = html`<div class="actions"><button class="btn btn-primary btn-lg" data-do="picked_up" data-id="${o.id}" ${dis}>Ausgegeben</button></div>`;
+      actions = html`<div class="actions">${pickupBtn(o, dis)}</div>`;
     } else if ((o.status === 'new' || o.status === 'in_progress') && workflow() === 'simple') {
       // Einfacher Ablauf, 2 Tipps: Fertig ruft die Nummer auf dem Monitor auf
       actions = html`<div class="actions"><button class="btn btn-primary btn-lg" data-do="ready" data-id="${o.id}" ${dis}>Fertig · Nummer aufrufen</button></div>`;
@@ -282,7 +295,7 @@
     } else if (o.status === 'in_progress') {
       actions = html`<div class="actions"><button class="btn btn-primary btn-lg" data-do="ready" data-id="${o.id}" ${dis}>Abholbereit</button></div><div class="row small"><button class="btn btn-sm btn-ghost" data-do="new" data-id="${o.id}" ${dis}>Freigeben</button></div>`;
     } else if (o.status === 'ready') {
-      actions = html`<div class="actions"><button class="btn btn-primary btn-lg" data-do="picked_up" data-id="${o.id}" ${dis}>Ausgegeben</button></div><div class="row small"><button class="btn btn-sm btn-ghost" data-do="${workflow() === 'full' ? 'in_progress' : 'new'}" data-id="${o.id}" ${dis}>Zurück in Zubereitung</button></div>`;
+      actions = html`<div class="actions">${pickupBtn(o, dis)}</div><div class="row small"><button class="btn btn-sm btn-ghost" data-do="${workflow() === 'full' ? 'in_progress' : 'new'}" data-id="${o.id}" ${dis}>Zurück in Zubereitung</button></div>`;
     } else if (o.status === 'picked_up') {
       actions = html`<div class="row small"><button class="btn btn-sm" data-do="ready" data-id="${o.id}" ${dis}>Doch nicht ausgegeben</button></div>`;
     } else if (o.status === 'cancelled') {
@@ -298,7 +311,8 @@
       ${machineBadge(o, l)}
       <div class="handover"><div class="say">Bei der Übergabe sagen · so sah es der Gast</div><div class="text">${l.sponsorText}</div></div>
       ${showRecipe && (recipe.amounts || recipe.steps || recipe.garnish || recipe.glass) ? html`<details ${o.status === 'in_progress' ? 'open' : ''}><summary>Rezept</summary><div class="recipe">${recipe.glass ? html`<div><strong>Glas:</strong> ${recipe.glass}</div>` : ''}${recipe.amounts ? html`<div><strong>Mengen:</strong> ${recipe.amounts}</div>` : ''}${recipe.steps ? html`<div><strong>Zubereitung:</strong> ${recipe.steps}</div>` : ''}${recipe.garnish ? html`<div><strong>Garnitur:</strong> ${recipe.garnish}</div>` : ''}</div></details>` : ''}
-      ${showRecipe ? html`<div class="small muted">Zutaten: ${l.ingredients.join(', ')}</div>` : ''}
+      ${showRecipe && (l.ingredients || []).length ? html`<div class="small muted">Zutaten: ${l.ingredients.join(', ')}</div>` : ''}
+      ${(() => { const d = drinkOf(l); return d && d.allergens && ['food', 'snack'].includes(d.kind) ? html`<div class="small"><strong>Allergene:</strong> ${d.allergens}</div>` : ''; })()}
       </div>`;
     };
     // Markierung: Bezeichnung der Gruppe, dazu Organisation (persönlicher Code) bzw. Gruppenname
@@ -426,8 +440,11 @@
     }
     if (b.dataset.swap) return stockCall({ swap: b.dataset.swap }, `${b.dataset.swap}: neue Flasche in der Maschine.`);
     if (b.dataset.addbottle) return stockCall({ patch: [{ name: b.dataset.addbottle, addBottles: Number(b.dataset.value || 1) }] });
+    if (b.dataset.pay === 'paid-ask') { state.confirmPaid = b.dataset.id; render(); return; }
+    if (b.dataset.pay === 'paid-abort') { state.confirmPaid = null; render(); return; }
     if (b.dataset.pay) {
       const id = b.dataset.id;
+      state.confirmPaid = null;
       state.busy.add(id);
       render();
       try {
@@ -478,8 +495,8 @@
   });
 
   main.addEventListener('input', (e) => {
-    const id = e.target.dataset.cancelReason || e.target.dataset.refundReason;
-    if (id) state.reasons[id] = e.target.value;
+    if (e.target.dataset.cancelReason) state.reasons[e.target.dataset.cancelReason] = e.target.value;
+    if (e.target.dataset.refundReason) state.reasons[`r:${e.target.dataset.refundReason}`] = e.target.value;
   });
 
   main.addEventListener('change', async (e) => {

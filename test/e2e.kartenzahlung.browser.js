@@ -51,7 +51,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     const kiosk = await kioskCtx.newPage();
     watch(kiosk, 'kiosk');
     await kiosk.goto(`${base}/kiosk`);
-    await kiosk.click('text=Zur Getränkekarte');
+    await kiosk.click('[data-act="menu"]');
     await kiosk.waitForSelector('.pay-note >> text=nur mit Karte oder Handy, kein Bargeld');
     await kiosk.waitForSelector('.age-note >> text=nur ab 18 Jahren');
     await kiosk.waitForSelector('.drink:has-text("Netzwerk-Mule") .drink-price >> text=0,3 l');
