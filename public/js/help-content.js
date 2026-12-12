@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.16.2',
+    version: '1.16.3',
     topics: [
       {
         id: 'start',
@@ -150,6 +150,7 @@ Mit dem Haken „In diesem Zeitfenster bestellen nur bevorzugte Gruppen“ oder 
 - **Handybestellung erlauben:** für alle Gäste. Bevorzugte Gruppen dürfen auch ohne.
 - **Offene Bestellungen pro Handy:** neue Bestellung erst nach der Abholung.
 - **QR-Code „Bestellung am Handy verfolgen“:** steht auf der Bestätigung am Gäste-iPad. Wer ihn scannt, sieht den Status seiner iPad-Bestellung am Handy. Das geht auch, wenn die Handybestellung aus ist. Der Code führt zur öffentlichen Adresse, sonst zur WLAN-Adresse, sonst zur Adresse des iPads.
+- **Adresse der Bestellseite:** muss auf **/m** enden, z. B. „http://192.168.1.10:8080/m“ bzw. „https://drinks.example.org/m“. Ohne /m führen Verfolgen-QR, persönliche Links und Gruppenlinks auf die Geräteauswahl; die Prüfung vor dem Öffnen warnt dann.
 - **Poster:** druckbare Seite mit WLAN- und Bestell-QR-Code.
 
 ## Signalton am Handy
@@ -175,7 +176,10 @@ Die Abholung geht auch ohne Monitor: Handys melden „abholbereit“ mit Signalt
         title: 'Freiwillige Spende',
         sections: ['donation'],
         covers: ['donation'],
-        text: `Nach der Bestellung sehen Gäste, wie sie die Vereinsarbeit unterstützen können. Der Drink bleibt kostenlos, die App erfährt nichts über Zahlungen. Eingeschaltet wird die Spende unter „Grunddaten“ (oder hier im Bereich).
+        text: `Nach der Bestellung sehen Gäste, wie sie die Vereinsarbeit unterstützen können. Die Spende ist freiwillig, die App erfährt nichts über Spendenzahlungen. Eingeschaltet wird die Spende unter „Grunddaten“ (oder hier im Bereich).
+
+- **Text** steht unter Gratis-Bestellungen (Standard: „Dein Drink ist und bleibt kostenlos …“). **Text nach einem Kauf** (nur mit kostenpflichtigen Artikeln) steht stattdessen, wenn die Bestellung etwas kostet (Preis oder Pfand), Standard: „Danke für deinen Einkauf! …“. Dort also nicht „kostenlos“ schreiben.
+- Auf dem Abholmonitor ersetzt die App den Standardtext „… der Drink bleibt kostenlos“ durch „Ganz freiwillig.“, sobald es Artikel mit Preis oder Pfand gibt. Ein eigener Monitortext bleibt unverändert.
 
 - **GiroCode:** QR-Code für die Banking-App mit Empfänger, IBAN und Verwendungszweck. Am Handy stehen die Bankdaten zum Kopieren.
 - **PayPal-Link** und **SumUp-Link:** öffnen die Seite des Anbieters.
@@ -220,13 +224,13 @@ Preise, Verkäufer und Bezahlung erscheinen erst, wenn unter „Grunddaten“ **
 - Terminal koppeln: Am Solo Menü → Verbindungen → API → Verbinden, den Code unter „Kartenterminals (SumUp Solo)“ eintragen. Jedes Terminal kassiert für einen Verkäufer (oder alle) und optional eine Station.
 - An der Bar: **💳 Karte am Terminal**, der Betrag erscheint auf dem Solo. Nach der Zahlung steht die Bestellung von selbst auf „bezahlt“. In SumUp steht bei jeder Zahlung die Bestellnummer mit den Artikeln und Preisen. Abgelehnt oder ohne Karte nach 2,5 Minuten: „fehlgeschlagen“, neu starten oder an einem anderen Kartengerät kassieren und **Karte anderes Gerät** tippen.
 - Server und Terminal brauchen Internet. Ohne Internet kassiert die Bar an einem anderen Kartengerät (z. B. SumUp-App) und tippt **Karte anderes Gerät**.
-- Artikel verschiedener Verkäufer in einer Bestellung kassiert die Bar ebenso an einem anderen Kartengerät.
+- **Artikel verschiedener Verkäufer in einer Bestellung** (z. B. an der Theke): Kassieren alle Verkäufer über ein gemeinsames SumUp-Konto (SUMUP_API_KEY), geht das am Terminal ohne festen Verkäufer („alle Verkäufer“). Haben Verkäufer eigene Konten (SUMUP_ACCOUNTS), zeigt die Bar den Hinweis, je Verkäufer am eigenen Kartengerät zu kassieren und dann **Karte anderes Gerät** zu tippen.
 
 ## An der Bar
 Ist die Bezahlung eingeschaltet, zeigt jede kostenpflichtige Bestellung Betrag und Zahlstatus:
 - **💳 Karte bezahlt** (bzw. **Karte anderes Gerät** neben dem SumUp-Terminal): Der Gast hat an einem Kartengerät bezahlt. Kein Bargeld annehmen.
 - **Erlassen:** Der Gast bekommt den Artikel gratis, z. B. ohne Karte. Das ist kein Umsatz.
-- **Erstattet …:** Erst das Geld im SumUp-Konto oder am Kartengerät zurückbuchen, dann hier mit Grund festhalten. Mit dem SumUp-Terminal bezahlte Bestellungen lassen sich nicht „zurück auf offen“ setzen.
+- **Erstattet …:** Erst das Geld im SumUp-Konto oder am Kartengerät zurückbuchen, dann hier mit Grund festhalten. Mit dem SumUp-Terminal bezahlte Bestellungen lassen sich nicht „zurück auf offen“ setzen. Eine erfasste Erstattung bleibt bestehen, auch wenn SumUp die Zahlung danach noch einmal meldet.
 - **♻️ Pfand zurück:** Pfand gibt es nur gegen Beleg oder Bestellnummer zurück, und zwar **auf die Karte der Bestellung, nie bar**. Den Beleg-QR oder die Nummer ins Feld „🔎 Scannen oder Nr.“ oben scannen oder tippen, Stückzahl wählen. Mit dem SumUp-Terminal bezahlt: **Auf die Karte erstatten (SumUp)** bucht den Betrag über SumUp zurück. Sonst oder wenn SumUp ablehnt: erst im SumUp-Konto bzw. am Kartengerät erstatten, dann **Am Kartengerät erstattet**. Becher ohne Beleg: kein Geld zurück (sonst wäre Bargeld im Spiel).
 - **🧾 Beleg:** Bezahlte Bestellungen haben einen Beleg mit Verkäufer, Anschrift, Artikeln, Steuersätzen und SumUp-Transaktion. Am Handy erscheint „Beleg ansehen“, an der Bar zeigt **Beleg-QR zeigen** einen Code zum Scannen. Der Beleg ist freiwillig und braucht keine TSE, weil die App kein Bargeld annimmt. Auf dem Beleg steht die Anschrift aus „Organisationen“; die Prüfung meldet, wenn sie bei einem Verkäufer fehlt.
 - **Barcode-Scanner:** Ein USB- oder Bluetooth-Scanner tippt wie eine Tastatur. Ins Feld „🔎 Scannen oder Nr.“ gescannt, öffnet ein Artikel-Barcode die **Thekenbestellung** mit dem Artikel; weitere Scans im Feld „Barcode scannen“ der Thekenbestellung legen weitere Artikel dazu. Ein Beleg-QR (braucht einen 2D-Scanner) oder eine Bestellnummer öffnet die Bestellung. An der Theke gehen bis zu 10 Artikel in eine Bestellung, die Grenze für Drinks gilt weiter.

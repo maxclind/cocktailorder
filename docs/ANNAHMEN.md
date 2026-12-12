@@ -102,7 +102,9 @@ Max wollte das Datenmodell komplett vorbereitet, die Bezahlung selbst ist **nich
 * Storno gibt den Bestand zurück, „Storno zurücknehmen“ zieht ihn wieder ab (nicht bei Testbestellungen).
 * SumUp-Schlüssel (API-Key, Merchant-Code) gehören später in `config`/Umgebungsvariablen, nie in die Datenbank (`db.sqlite`/`db.json`). In `readers[]` stehen nur Gerätename, Reader-ID und Verkäufer.
 * Seit 1.14.0: SumUp Cloud API mit Abfrage des Zahlstatus (kein Webhook), siehe docs/SUMUP.md. Warenkorb seit 1.13.0. Weiter offen: Erstattung über die App, Trinkgeld.
-* Ein Terminal kassiert nur Bestellungen mit genau einem Verkäufer (ein Solo gehört zu einem SumUp-Konto); gemischte Bestellungen kassiert die Bar von Hand. Zeitlimit für die Karte 2,5 Minuten, nach Abbruch wird noch 10 Minuten nach einem späten Erfolg gesucht.
+* Ein Terminal kassiert nur für ein SumUp-Konto. Gemischte Bestellungen (mehrere Verkäufer) gehen am Terminal, wenn alle Verkäufer über dasselbe Konto laufen, und dann nur an Terminals ohne festen Verkäufer; sonst kassiert die Bar je Verkäufer von Hand und sieht einen Hinweis. Zeitlimit für die Karte 2,5 Minuten, nach Abbruch wird noch 10 Minuten nach einem späten Erfolg gesucht; erstattete Bestellungen fasst dieser Abgleich nicht mehr an (Generalprobe 12.12.2026).
+* Spendentext: Unter Bestellungen mit Preis oder Pfand steht der „Text nach einem Kauf“, weil „Drink bleibt kostenlos“ dort falsch wäre. Der Monitortext wird nur ersetzt, wenn er der Standardtext ist.
+* Adresse der Bestellseite muss auf /m enden (Warnung in der Prüfung); automatisch angehängt wird nichts, damit eigene Pfade (/e/<kurzname>/m) erhalten bleiben.
 
 ## Nur Kartenzahlung (Version 1.15.0, Max 2026-12-12)
 Grundlage: rechtliche Prüfung vom 2026-12-12 (keine Rechtsberatung). Max hat sich für den Betrieb „nur Karte“ entschieden.

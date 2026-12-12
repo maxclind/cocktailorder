@@ -46,7 +46,8 @@ Mit mehreren Stationen lässt sich jedes Terminal einer Station zuordnen.
 - Beschreibung der Zahlung bei SumUp (seit 1.15.0): Bestellnummer und kostenpflichtige Artikel mit Preis, z. B. „A-001: 2× Mule 4,50; 1× Brezel 2,50“, höchstens 100 Zeichen, sonst mit „…“ gekürzt. Die SumUp-Schnittstelle nimmt keine Positionen oder Steuersätze an, nur Betrag und diesen Text. Steuersätze und Netto liefert der Umsatz-Export der App.
 - Bricht die Bar ab und der Gast zahlt trotzdem noch, zählt die Zahlung (es wird 10 Minuten nachgeschaut).
 - Terminal offline oder kein Internet: klare Meldung, die Bestellung bleibt offen. **Karte anderes Gerät** (z. B. mit der SumUp-App kassiert) und **Erlassen** gehen immer. Bargeld nimmt die App seit 1.15.0 nicht an.
-- Bestellungen mit Artikeln verschiedener Verkäufer kann ein Terminal nicht kassieren (ein Terminal gehört zu einem Konto). Die Bar kassiert sie an einem anderen Kartengerät; die Prüfung weist darauf hin.
+- Bestellungen mit Artikeln verschiedener Verkäufer: Laufen alle Verkäufer über ein gemeinsames Konto (`SUMUP_API_KEY`), kassiert ein Terminal ohne festen Verkäufer („alle Verkäufer“) die ganze Bestellung. Haben Verkäufer eigene Konten (`SUMUP_ACCOUNTS`), geht das nicht (ein Terminal gehört zu einem Konto); die Bar zeigt dann einen Hinweis und kassiert je Verkäufer an dessen Kartengerät („Karte anderes Gerät“).
+- Eine erfasste Erstattung („Erstattet …“) bleibt bestehen, auch wenn der Abgleich danach noch einmal „erfolgreich“ von SumUp liest.
 
 Der Stand-Server braucht keine aus dem Internet erreichbare Adresse: Er fragt das Ergebnis selbst ab, statt auf einen Rückruf (`return_url`) zu warten.
 

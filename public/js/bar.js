@@ -88,12 +88,19 @@
 
   // Bezahlzeile: nur bei kostenpflichtigen Bestellungen und eingeschaltetem Bezahlmodus
   // Terminals, die für diese Bestellung in Frage kommen (Verkäufer und Station passen)
+  // Verkäufer mit Preis oder Pfand (wie orderSeller auf dem Server)
+  function orderSellers(o) {
+    return [...new Set(o.lines.filter((l) => (l.unitPriceCents || 0) > 0 || (l.depositCents || 0) > 0).map((l) => l.sellerOrgId || null))];
+  }
+
   function terminalsFor(o) {
     const all = (state.event && state.event.payment && state.event.payment.readers) || [];
-    const sellers = [...new Set(o.lines.filter((l) => (l.unitPriceCents || 0) > 0).map((l) => l.sellerOrgId || null))];
-    if (sellers.length !== 1) return [];
+    const sellers = orderSellers(o);
+    if (!sellers.length) return [];
+    // Mehrere Verkäufer: nur mit gemeinsamem SumUp-Konto und nur an Terminals ohne festen Verkäufer
+    if (sellers.length > 1 && !(state.event && state.event.payment && state.event.payment.sharedAccount)) return [];
     const st = new Set(o.lines.map((l) => l.stationId || 'bar'));
-    const bySeller = all.filter((r) => !r.sellerOrgId || r.sellerOrgId === sellers[0]);
+    const bySeller = all.filter((r) => !r.sellerOrgId || (sellers.length === 1 && r.sellerOrgId === sellers[0]));
     const atStation = bySeller.filter((r) => !r.stationId || st.has(r.stationId));
     return atStation.length ? atStation : bySeller;
   }
@@ -105,11 +112,15 @@
     const dis = state.busy.has(o.id) ? 'disabled' : '';
     const active = o.status !== 'cancelled';
     let terminal = '';
+    let terminalNote = '';
     if (payMode() === 'sumup_cloud' && active) {
       if (p.status === 'pending') terminal = html`<span class="small pay-wait">💳 Terminal wartet auf die Karte …</span><button class="btn btn-sm" data-terminal-cancel="${o.id}" ${dis}>Abbrechen</button>`;
       else if (open) {
         const ts = terminalsFor(o);
         terminal = ts.length ? ts.map((r) => html`<button class="btn btn-sm btn-primary" data-terminal="${o.id}" data-reader="${r.id}" ${dis}>💳 ${ts.length > 1 ? r.name : 'Karte am Terminal'}</button>`) : '';
+        if (!ts.length) terminalNote = orderSellers(o).length > 1
+          ? 'Artikel von mehreren Verkäufern mit eigenen SumUp-Konten: Das Terminal kassiert nur für ein Konto. Bitte je Verkäufer am eigenen Kartengerät kassieren, dann „Karte anderes Gerät“ tippen.'
+          : 'Für diesen Verkäufer ist kein Terminal gekoppelt (Administration, Bezahlung). Am Kartengerät kassieren, dann „Karte anderes Gerät“ tippen.';
       }
     }
     const manual = open && active && p.status !== 'pending';
@@ -127,6 +138,7 @@
     if (dep.units && p.status === 'paid') after.push(html`<button class="btn btn-sm" data-orderinfo="${o.id}" ${dis}>♻️ Pfand ${dep.openUnits ? `zurück (${dep.openUnits} offen)` : 'erledigt'}</button>`);
     if (o.receiptToken && (p.status === 'paid' || p.status === 'refunded')) after.push(html`<button class="btn btn-sm btn-ghost" data-orderinfo="${o.id}" data-showreceipt="1">🧾 Beleg</button>`);
     return html`<div class="row pay-row ${open ? 'pay-open' : ''}"><strong>${money(p.amountCents, p.currency)}</strong>${dep.units ? html`<span class="small muted">inkl. Pfand ${money(dep.cents, p.currency)}</span>` : ''}<span class="pill ${open ? 'pill-warn' : ''}">${PAY_LABEL[p.status] || p.status}</span>${methodLabel ? html`<span class="small muted">${methodLabel}</span>` : ''}${p.status === 'refunded' && p.refundReason ? html`<span class="small muted">${p.refundReason}</span>` : ''}<span class="spacer"></span>${terminal}${cardBtn}${after}</div>
+      ${terminalNote ? html`<div class="small pay-error">${terminalNote}</div>` : ''}
       ${open && active ? html`<div class="small muted">Nur Kartenzahlung, kein Bargeld annehmen.</div>` : ''}
       ${refundForm}
       ${p.error && open ? html`<div class="small pay-error">${p.error}</div>` : ''}`;

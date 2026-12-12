@@ -607,7 +607,7 @@
       ${o.member ? html`<p class="member-note">★ Mitgliederbestellung: Du bist an der Bar vorgezogen. Danke, dass du dabei bist!</p>` : ''}
       ${o.test ? html`<p class="pill pill-warn">Testbestellung</p>` : ''}
       ${MODE === 'kiosk' && e.trackOnPhone && o.idempotencyKey && o.status !== 'cancelled' ? html`<div class="card offer track-phone" data-track="${trackLink(o)}" style="max-width:640px;margin:1.5rem auto 0;text-align:left"><img class="qr" src="${qrUrl(trackLink(o))}" alt="QR-Code: Bestellung am Handy verfolgen"><div><strong>📱 Bestellung am Handy verfolgen</strong><p class="small muted" style="margin:.3rem 0 0">Scannen und die Seite offen lassen: Dein Handy meldet sich mit einem Signalton, sobald ${o.number} abholbereit ist.</p></div></div>` : ''}
-      ${o.status !== 'cancelled' ? renderDonation() : ''}
+      ${o.status !== 'cancelled' ? renderDonation(o) : ''}
       ${offers.length ? html`<h3 style="margin-top:2rem">Magst du noch mehr erfahren? Ganz freiwillig:</h3>
         <div class="offers">${offers.map((of) => {
           const org = e.organizations.find((x) => x.id === of.orgId);
@@ -626,8 +626,11 @@
 
   // Freiwillige Spende (nur Anzeige; bezahlt wird beim jeweiligen Anbieter)
   const DONATION_ICON = { girocode: '🏦', paypal: '💙', sumup: '💳' };
-  function renderDonation() {
+  function renderDonation(order) {
     const dn = ev().donation;
+    // Mit Preis oder Pfand bezahlt der Gast etwas: dann nicht „bleibt kostenlos“ sagen
+    const paidOrder = !!(order && order.payment && order.payment.amountCents > 0);
+    const text = paidOrder ? dn && (dn.paidText || dn.text) : dn && dn.text;
     if (!dn || !dn.enabled || !dn.options.length) return '';
     const euro = (n) => n.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
     const card = (o) => {
@@ -654,7 +657,7 @@
     };
     return html`<section class="donation">
       <h3>${dn.headline}</h3>
-      ${dn.text ? html`<p class="muted">${dn.text}</p>` : ''}
+      ${text ? html`<p class="muted">${text}</p>` : ''}
       <div class="offers">${dn.options.map(card)}</div>
     </section>`;
   }

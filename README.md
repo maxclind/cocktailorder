@@ -90,7 +90,7 @@ Unter **Freiwillige Spende** lassen sich pro Veranstaltung bis zu zehn Spendenm�
 * **PayPal**: Link aus dem PayPal-Spenden-Button (`paypal.com/donate/?hosted_button_id=…`) oder `paypal.me`.
 * **SumUp**: Zahlungslink aus dem SumUp-Konto (Karte, Apple Pay, Google Pay).
 
-Gäste sehen die Möglichkeiten nach der Bestellung: auf dem iPad als QR-Codes, am Handy als Links bzw. Bankdaten mit GiroCode. Eine Möglichkeit kann zusätzlich als QR-Code in der Fußzeile des Abholmonitors stehen. Der Drink bleibt immer kostenlos; die App wickelt keine Zahlung ab und erfährt keine Beträge. Gezählt werden nur Aufrufe der PayPal-/SumUp-Links vom Handy.
+Gäste sehen die Möglichkeiten nach der Bestellung: auf dem iPad als QR-Codes, am Handy als Links bzw. Bankdaten mit GiroCode. Eine Möglichkeit kann zusätzlich als QR-Code in der Fußzeile des Abholmonitors stehen. Die Spende ist freiwillig; die App wickelt keine Spendenzahlung ab und erfährt keine Beträge. Unter Bestellungen mit Preis oder Pfand steht ein eigener Text („Text nach einem Kauf“) statt „Dein Drink bleibt kostenlos“. Gezählt werden nur Aufrufe der PayPal-/SumUp-Links vom Handy.
 
 ## Ablauf in Kurzform
 

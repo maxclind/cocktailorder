@@ -87,6 +87,9 @@ const PAYMENT_MODES = ['none', 'manual', 'sumup_cloud'];
 const PAYMENT_TIMINGS = ['at_pickup', 'before_preparation'];
 const PAYMENT_STATUSES = ['free', 'open', 'pending', 'paid', 'failed', 'waived', 'refunded'];
 const PAYMENT_SETTLED = ['free', 'paid', 'waived'];
+// Abgeschlossen für den SumUp-Abgleich: bezahlt, erlassen oder schon erstattet. Eine Erstattung
+// darf nie von einem späten Terminal-Ergebnis überschrieben werden.
+const PAYMENT_DONE = [...PAYMENT_SETTLED, 'refunded'];
 // Zahlungsarten. Die App nimmt kein Bargeld an (sonst wäre sie eine Kasse mit TSE-Pflicht nach § 146a AO):
 // sumup_cloud = Karte am gekoppelten SumUp-Terminal, card_external = Karte an einem anderen Gerät,
 // von Hand bestätigt. manual = Altbestand vor 1.15.0 (Zahlungsart unbekannt).
@@ -501,7 +504,19 @@ const DEFAULT_DONATION = {
   options: [],
   monitorOptionId: null,
   monitorText: 'Unterstütze die Vereinsarbeit: QR-Code scannen und spenden. Ganz freiwillig, der Drink bleibt kostenlos.',
+  // Text nach einer Bestellung mit Preis oder Pfand: dort stimmt „bleibt kostenlos“ nicht.
+  paidText: 'Danke für deinen Einkauf! Wenn du magst, freuen wir uns zusätzlich über eine Spende für die Vereinsarbeit, ganz freiwillig.',
 };
+// Abholmonitor, wenn es auch Artikel mit Preis gibt und der Standardtext (mit „kostenlos“) eingestellt ist
+const MONITOR_DONATION_TEXT_PAID = 'Unterstütze die Vereinsarbeit: QR-Code scannen und spenden. Ganz freiwillig.';
+
+// Adresse der Gäste-Bestellseite: http(s)://host[:port]/m oder …/e/<kurzname>/m (Schrägstrich am Ende erlaubt)
+function guestPageUrlOk(value) {
+  try {
+    const u = new URL(String(value));
+    return /^https?:$/.test(u.protocol) && /^(\/e\/[a-z0-9-]{1,60})?\/m\/?$/.test(u.pathname);
+  } catch { return false; }
+}
 
 function donationSettings(event) {
   const d = { ...DEFAULT_DONATION, ...((event.settings && event.settings.donation) || {}) };
@@ -583,7 +598,7 @@ function publicDonation(event) {
   const options = usableDonationOptions(event).map((o) => (o.type === 'girocode'
     ? { id: o.id, type: o.type, label: o.label, orgName: orgName(o.orgId), qrData: epcPayload(o), recipient: String(o.recipient).trim(), iban: formatIban(o.iban), bic: String(o.bic || '').toUpperCase().replace(/\s/g, ''), purpose: o.purpose || '', amount: Number(o.amount) > 0 ? Number(o.amount) : null }
     : { id: o.id, type: o.type, label: o.label, orgName: orgName(o.orgId), url: o.url, qrData: o.url }));
-  return { enabled: options.length > 0, headline: d.headline, text: d.text, options };
+  return { enabled: options.length > 0, headline: d.headline, text: d.text, paidText: d.paidText || d.text, options };
 }
 
 function monitorDonation(event) {
@@ -591,7 +606,9 @@ function monitorDonation(event) {
   const d = donationSettings(event);
   if (!pub.enabled || !d.monitorOptionId) return null;
   const o = pub.options.find((x) => x.id === d.monitorOptionId);
-  return o ? { label: o.label, qrData: o.qrData, text: d.monitorText } : null;
+  const anyPaid = (event.drinks || []).some((x) => x.status === 'published' && (isPaidItem(x, event) || depositOf(x, event) > 0));
+  const text = anyPaid && d.monitorText === DEFAULT_DONATION.monitorText ? MONITOR_DONATION_TEXT_PAID : d.monitorText;
+  return o ? { label: o.label, qrData: o.qrData, text } : null;
 }
 
 function luminance(hex) {
@@ -1048,6 +1065,14 @@ function validateEvent(event) {
   }
   if (s.mobileOrdering && !s.guestAccess.localUrl && !s.guestAccess.publicUrl) {
     issues.push(issue('settings.guestAccess', 'Handybestellung ist aktiv, aber es ist weder eine WLAN- noch eine öffentliche Adresse eingetragen.', 'warning'));
+  }
+  // Bestellseite heißt …/m (oder …/e/<kurzname>/m). Ohne /m führen Verfolgen-QR, persönliche
+  // Links und Gruppenlinks auf die Geräteauswahl, und die Codes in der Adresse gehen verloren.
+  for (const key of ['localUrl', 'publicUrl']) {
+    const v = s.guestAccess && s.guestAccess[key];
+    if (v && !guestPageUrlOk(v)) {
+      issues.push(issue(`settings.guestAccess.${key}`, `${key === 'localUrl' ? 'WLAN-Adresse' : 'Öffentliche Adresse'} der Bestellseite muss auf „/m“ enden, z. B. ${key === 'localUrl' ? 'http://192.168.1.10:8080/m' : 'https://drinks.example.org/m'}. Sonst öffnen QR-Codes und Mitglieder- oder Gruppenlinks nicht die Bestellseite.`, 'warning'));
+    }
   }
   if (s.guestAccess && s.guestAccess.publicUrl && !/^https:\/\//.test(s.guestAccess.publicUrl)) {
     issues.push(issue('settings.guestAccess.publicUrl', 'Der öffentliche Zugang muss eine https-Adresse sein.'));
@@ -1587,6 +1612,8 @@ module.exports = {
   PAYMENT_TIMINGS,
   PAYMENT_STATUSES,
   PAYMENT_SETTLED,
+  PAYMENT_DONE,
+  guestPageUrlOk,
   PAYMENT_METHOD_LABELS,
   splitVat,
   salesRows,
