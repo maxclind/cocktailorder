@@ -587,7 +587,7 @@
   const DONATION_TYPES = {
     girocode: { title: 'GiroCode (SEPA-Überweisung)', help: 'QR-Code für die Banking-App. Kostenlos, kein Anbieterkonto nötig. Das Geld kommt direkt aufs Vereinskonto.' },
     paypal: { title: 'PayPal-Spendenlink', help: 'Link aus dem PayPal-Spenden-Button (paypal.com/donate/?hosted_button_id=…) oder ein paypal.me-Link.' },
-    sumup: { title: 'SumUp-Zahlungslink', help: 'Zahlungslink aus dem SumUp-Konto (Karte, Apple Pay, Google Pay). Am besten einen Link mit frei wählbarem Betrag anlegen.' },
+    sumup: { title: 'SumUp-Zahlungslink', help: 'Zahlungslink aus dem SumUp-Konto (Karte, Apple Pay, Google Pay). Anlegen unter me.sumup.com → Zahlungslinks → Zahlungslink erstellen: Offener Betrag, Keine Umsatzsteuer, „Wiederverwendbaren Link aktivieren“ einschalten.' },
   };
 
   function viewDonation() {

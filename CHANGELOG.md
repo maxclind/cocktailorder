@@ -2,6 +2,9 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.16.1 – 2026-12-12
+- **Hilfe Spenden:** Klickweg für einen SumUp-Spendenlink mit frei wählbarem Betrag (Zahlungslinks → Offener Betrag, Keine Umsatzsteuer, wiederverwendbarer Link), auch als Hinweis am Feld „SumUp-Zahlungslink“ in der Administration.
+
 ## 1.16.0 – 2026-12-12
 - **Pfand:** neues Artikelfeld „Pfand in € je Stück“ (z. B. Becherpfand), auch bei gesponserten Drinks. Gäste sehen „zzgl. 2,00 € Pfand“, der Betrag kommt zur Bestellung dazu, SumUp zeigt „Pfand“ in der Beschreibung. **Pfandrückgabe nur auf die Karte der Bestellung, nie bar:** Mit dem SumUp-Terminal bezahlt, erstattet die Bar das Pfand über SumUp (Teil-Erstattung); sonst wird die Erstattung am Kartengerät festgehalten. Pfand und Rückgaben stehen im Umsatz-Export als eigene Zeilen. Eine volle Erstattung ist nach einer Pfandrückgabe gesperrt.
 - **Beleg für Gäste:** Jede bezahlte Bestellung hat einen Beleg unter einer zufälligen Adresse (/beleg/…) mit Verkäufer, Anschrift, Steuernummer, Artikeln, Steuersätzen, Pfand und SumUp-Transaktion. Am Handy „Beleg ansehen“, an der Bar „Beleg-QR zeigen“. Neue Felder „Anschrift“ und „Steuernummer oder USt-IdNr.“ bei den Organisationen; die Prüfung warnt, wenn ein Verkäufer keine Anschrift hat. Über den Internetzugang ist der Beleg ebenfalls erreichbar (Caddyfile ergänzt).

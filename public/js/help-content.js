@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.16.0',
+    version: '1.16.1',
     topics: [
       {
         id: 'start',
@@ -179,6 +179,7 @@ Die Abholung geht auch ohne Monitor: Handys melden „abholbereit“ mit Signalt
 
 - **GiroCode:** QR-Code für die Banking-App mit Empfänger, IBAN und Verwendungszweck. Am Handy stehen die Bankdaten zum Kopieren.
 - **PayPal-Link** und **SumUp-Link:** öffnen die Seite des Anbieters.
+- **SumUp-Link anlegen:** im SumUp-Dashboard (me.sumup.com) unter **Zahlungslinks → Zahlungslink erstellen**. Bei „Zahlungsmethode“ **Offener Betrag** wählen, dann gibt die spendende Person den Betrag selbst ein. Steuersatz **Keine Umsatzsteuer** (eine Spende ist kein Verkauf), Beschreibung z. B. „Spende Cocktailbar“. **Wiederverwendbaren Link aktivieren** einschalten, sonst gilt der Link nur für eine Zahlung. Trinkgeld und Ablaufdatum unter „Weitere Link-Optionen“ ausgeschaltet lassen. Den fertigen Link kopieren und hier eintragen. Das Geld geht auf das SumUp-Konto, in dem der Link angelegt wurde.
 - Gezählt werden nur Aufrufe der Links vom Handy (Auswertung).`,
       },
       {
