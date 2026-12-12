@@ -73,7 +73,15 @@ const GROUP_DEFAULTS = {
 };
 const GROUP_ACCESS = ['personal', 'link'];
 // --- Snacks und Bezahlung (Datenmodell vorbereitet, Bezahlung selbst noch nicht gebaut) ---
-const ITEM_KINDS = ['drink', 'snack'];
+const ITEM_KINDS = ['drink', 'snack', 'food', 'merch'];
+// Artikelarten mit üblichem Steuersatz (Vorschlag beim Anlegen, nicht verbindlich; seit 2026 Speisen 7 %, Getränke 19 %).
+const ITEM_KIND_INFO = {
+  drink: { label: 'Getränk', vatRate: 19, food: false },
+  snack: { label: 'Snack', vatRate: 7, food: true },
+  food: { label: 'Speise', vatRate: 7, food: true },
+  merch: { label: 'Fanartikel', vatRate: 19, food: false },
+};
+const kindOf = (item) => (ITEM_KINDS.includes(item && item.kind) ? item.kind : 'drink');
 const PAYMENT_MODES = ['none', 'manual', 'sumup_cloud'];
 const PAYMENT_TIMINGS = ['at_pickup', 'before_preparation'];
 const PAYMENT_STATUSES = ['free', 'open', 'pending', 'paid', 'failed', 'waived', 'refunded'];
@@ -690,7 +698,7 @@ function emptyDrink() {
     soldOut: false,
     sponsorOrgIds: [],
     // Erweiterbarkeit (Snacks, Stationen, Bestand, spätere Bezahlung):
-    kind: 'drink', // drink | snack | ...
+    kind: 'drink', // drink | snack | food (Speise) | merch (Fanartikel), siehe ITEM_KIND_INFO
     stationId: 'bar', // welche Station bereitet den Artikel zu (settings.stations)
     stock: null, // null = unbegrenzt, Zahl = Restbestand; bei 0 automatisch ausverkauft
     initialStock: null, // Startbestand für neue Veranstaltungen (Duplizieren)
@@ -898,7 +906,10 @@ function validateEvent(event) {
     const label = d.name ? `„${d.name}“` : 'ohne Namen';
     if (!String(d.name || '').trim()) issues.push(issue(`drinks.${d.id}.name`, 'Ein veröffentlichter Drink hat keinen Namen.'));
     if (!String(d.shortDescription || '').trim()) issues.push(issue(`drinks.${d.id}.shortDescription`, `Drink ${label}: Die Kurzbeschreibung fehlt.`));
-    if (!(d.ingredients || []).filter((x) => String(x).trim()).length) issues.push(issue(`drinks.${d.id}.ingredients`, `Drink ${label}: Es sind keine Zutaten eingetragen.`));
+    if (kindOf(d) === 'drink' || ITEM_KIND_INFO[kindOf(d)].food) {
+      if (ITEM_KIND_INFO[kindOf(d)].food && !(d.allergenCodes || []).length && !String(d.allergens || '').trim()) issues.push(issue(`drinks.${d.id}.allergenCodes`, `Artikel ${label}: Allergene ankreuzen oder bei „Hinweise zu Allergenen“ „keine“ eintragen. Bei Speisen ist die Angabe Pflicht (LMIV).`, 'warning'));
+    }
+    if (kindOf(d) !== 'merch' && !(d.ingredients || []).filter((x) => String(x).trim()).length) issues.push(issue(`drinks.${d.id}.ingredients`, `Drink ${label}: Es sind keine Zutaten eingetragen.`));
     if (!d.categoryId || !catIds.has(d.categoryId)) issues.push(issue(`drinks.${d.id}.categoryId`, `Drink ${label}: Keine gültige Kategorie gewählt.`));
   }
   const orgIdSet = new Set(orgs.map((o) => o.id));
@@ -1076,9 +1087,10 @@ function publicEventView(event) {
           priceText: isPaidItem(d, event) ? formatPrice(d.priceCents, s.currency || 'EUR') : '',
           volume: d.volume || '',
           allergenCodes: d.allergenCodes || [],
+          allergenNames: (d.allergenCodes || []).map((c) => (ALLERGENS.find((a) => a.id === c) || {}).name).filter(Boolean),
           maxPerOrder: d.maxPerOrder || null,
           sponsors: sp.map((o) => ({ id: o.id, name: o.name, logoUrl: o.logoUrl })),
-          sponsorLine: sp.length ? sponsorLine(event, (d.kind || 'drink') === 'snack' ? 'menuSponsorLineSnack' : 'menuSponsorLine', d.name, sp.map((o) => o.name)) : !isPaidItem(d, event) ? '' : fillTemplate(({ ...DEFAULT_TEXTS, ...(s.texts || {}) }).priceLine, { artikel: d.name, drink: d.name, preis: formatPrice(d.priceCents, s.currency || 'EUR') }),
+          sponsorLine: sp.length ? sponsorLine(event, kindOf(d) !== 'drink' ? 'menuSponsorLineSnack' : 'menuSponsorLine', d.name, sp.map((o) => o.name)) : !isPaidItem(d, event) ? '' : fillTemplate(({ ...DEFAULT_TEXTS, ...(s.texts || {}) }).priceLine, { artikel: d.name, drink: d.name, preis: formatPrice(d.priceCents, s.currency || 'EUR') }),
         };
       }),
     donation: publicDonation(event),
@@ -1344,6 +1356,8 @@ module.exports = {
   GROUP_ACCESS,
   WORKFLOWS,
   ITEM_KINDS,
+  ITEM_KIND_INFO,
+  kindOf,
   PAYMENT_MODES,
   PAYMENT_TIMINGS,
   PAYMENT_STATUSES,

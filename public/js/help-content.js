@@ -198,7 +198,9 @@ Preise, Verkäufer und Bezahlung erscheinen erst, wenn unter „Grunddaten“ **
 - An der Bar stehen alle Artikel auf einer Karte („Artikel 1 von 2“). Mit mehreren Stationen sieht jede Station ihre Artikel.
 
 ## Felder pro Artikel (unter „Drinks & Kategorien“)
-- **Art:** Drink oder Snack.
+- **Art:** Getränk, Snack, Speise oder Fanartikel. Beim Wählen setzt die App den üblichen Steuersatz, wenn noch keiner gewählt ist: Getränke und Fanartikel 19 %, Snacks und Speisen 7 % (Stand 2026, mit der Steuerberatung abstimmen). Fanartikel haben statt Zutaten optionale Details (z. B. Material, Größen) und keine Allergene.
+- **Allergene:** Bei Snacks und Speisen Pflicht (LMIV). Die angekreuzten Allergene sehen Gäste mit Namen auf der Karte und im Artikel. Ohne Allergene bei „Hinweise zu Allergenen“ „keine“ eintragen, sonst warnt die Prüfung.
+- Für Fanartikel und Speisen am besten eigene Kategorien anlegen (z. B. „Essen“, „Fanartikel“), damit Gäste sie oben als Reiter finden. Sponsortexte für alles außer Getränken stehen unter „Texte“.
 - **Preis** in Euro, leer = kostenlos. Kostenpflichtige Artikel brauchen einen **Verkäufer** (die Organisation, die einnimmt) und werden nicht gesponsert, außer bei der Sponsorregel „pro Drink“.
 - **Menge für die Preisangabe**, z. B. „0,3 l“ oder „1 Stück“. Gäste sehen sie neben dem Preis. Bei Getränken mit Preis meldet die Prüfung, wenn sie fehlt.
 - **MwSt.-Satz** (für den Umsatz-Export, die Prüfung meldet fehlende Sätze), **Station** (z. B. Bar oder Snacktheke), **höchstens pro Bestellung**, **Anfangsbestand** (wird beim Duplizieren wieder eingesetzt) und **Allergene** (die 14 Hauptallergene).

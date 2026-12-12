@@ -287,8 +287,8 @@
   function renderMenu() {
     const e = ev();
     const cats = e.categories.filter((c) => e.drinks.some((d) => d.categoryId === c.id));
-    const drinks = e.drinks.filter((d) => state.category === 'all' || (state.category === 'af' ? d.alcoholFree : d.categoryId === state.category));
-    const hasAf = e.drinks.some((d) => d.alcoholFree);
+    const drinks = e.drinks.filter((d) => state.category === 'all' || (state.category === 'af' ? isDrink(d) && d.alcoholFree : d.categoryId === state.category));
+    const hasAf = e.drinks.some((d) => isDrink(d) && d.alcoholFree);
     let notice = '';
     const x = exclusive();
     if (x.active && !privileged()) {
@@ -321,12 +321,13 @@
       ${legalNotes()}
       <div class="menu">${drinks.map((d) => html`
         <button class="drink ${d.soldOut ? 'soldout' : ''}" data-drink="${d.id}" aria-label="${d.name}${d.soldOut ? ', ausverkauft' : ''}">
-          ${d.imageUrl ? html`<img class="drink-img" src="${d.imageUrl}" alt="">` : html`<div class="drink-noimg" aria-hidden="true">${!isDrink(d) ? '🥨' : d.alcoholFree ? '🥤' : '🍹'}</div>`}
+          ${d.imageUrl ? html`<img class="drink-img" src="${d.imageUrl}" alt="">` : html`<div class="drink-noimg" aria-hidden="true">${KIND_ICON[d.kind] || (d.alcoholFree ? '🥤' : '🍹')}</div>`}
           <div class="drink-body">
             <div class="row"><span class="drink-name">${d.name}</span>${d.alcoholFree ? html`<span class="pill badge-af">alkoholfrei</span>` : ''}${d.soldOut ? html`<span class="pill pill-danger">ausverkauft</span>` : ''}</div>
             <div class="drink-desc">${d.shortDescription}</div>
             ${priceLine(d)}
-            <div class="small muted">Zutaten: ${d.ingredients.join(', ')}</div>
+            ${d.ingredients.length ? html`<div class="small muted">${d.kind === 'merch' ? '' : 'Zutaten: '}${d.ingredients.join(', ')}</div>` : ''}
+            ${d.kind !== 'merch' && allergenText(d) ? html`<div class="small muted">Allergene: ${allergenText(d)}</div>` : ''}
             <div class="drink-sponsor">${sponsorBlock(d)}</div>
           </div>
         </button>`)}
@@ -426,6 +427,8 @@
   // --- Warenkorb (nur wenn mehr als ein Artikel pro Bestellung erlaubt ist)
   const cartMode = () => !!ev() && (ev().maxItemsPerOrder || 1) > 1;
   const isDrink = (d) => (d.kind || 'drink') === 'drink';
+  const KIND_ICON = { snack: '🥨', food: '🍽️', merch: '🎁' };
+  const allergenText = (d) => [...(d.allergenNames || []), d.allergens].filter(Boolean).join(', ');
   function cartLimits() {
     const e = ev();
     const items = e.maxItemsPerOrder || 1;
@@ -513,11 +516,11 @@
         <h2 id="dlgTitle">${d.name}</h2>
         <p style="font-size:1.15rem">${d.shortDescription}</p>
         ${sponsorBlock(d, { big: true })}
-        <h3 style="margin-top:1.25rem">Zutaten</h3>
-        <ul class="ingredients">${d.ingredients.map((i) => html`<li>${i}</li>`)}</ul>
+        ${d.ingredients.length ? html`<h3 style="margin-top:1.25rem">${d.kind === 'merch' ? 'Details' : 'Zutaten'}</h3>
+        <ul class="ingredients">${d.ingredients.map((i) => html`<li>${i}</li>`)}</ul>` : ''}
         ${priceLine(d)}
-        <p>${d.alcoholFree ? html`<strong>Alkoholfrei.</strong> ${d.alcoholNote}` : (d.kind || 'drink') === 'drink' ? html`<strong>Enthält Alkohol, nur ab 18 Jahren.</strong> ${d.alcoholNote}` : html`<strong>Enthält Alkohol.</strong> ${d.alcoholNote}`}</p>
-        ${d.allergens ? html`<p><strong>Hinweise zu Allergenen:</strong> ${d.allergens}</p>` : ''}
+        ${isDrink(d) ? html`<p>${d.alcoholFree ? html`<strong>Alkoholfrei.</strong> ${d.alcoholNote}` : html`<strong>Enthält Alkohol, nur ab 18 Jahren.</strong> ${d.alcoholNote}`}</p>` : !d.alcoholFree && d.alcoholNote ? html`<p><strong>Enthält Alkohol.</strong> ${d.alcoholNote}</p>` : ''}
+        ${d.kind !== 'merch' && allergenText(d) ? html`<p><strong>Allergene:</strong> ${allergenText(d)}</p>` : ''}
         ${d.story ? html`<h3>Warum gibt es diesen Drink bei uns?</h3><p class="story">${d.story}</p>` : ''}
         ${!d.soldOut ? renderChoices(d) : ''}
         ${d.soldOut ? html`<p class="banner banner-danger">Leider gerade ausverkauft. Schau gleich noch einmal vorbei.</p>` : ''}
@@ -547,7 +550,7 @@
         <div class="sheet-actions">
           <button type="button" class="btn btn-lg" data-act="back-detail" ${state.submitting ? 'disabled' : ''}>Zurück</button>
           <button type="submit" class="btn btn-primary btn-xl" ${state.submitting || orderBlocked ? 'disabled' : ''} aria-busy="${state.submitting}">
-            ${state.submitting ? html`<span class="spinner" style="width:24px;height:24px;border-width:3px;margin:0"></span> Wird gesendet …` : 'Drink bestellen'}
+            ${state.submitting ? html`<span class="spinner" style="width:24px;height:24px;border-width:3px;margin:0"></span> Wird gesendet …` : isDrink(d) ? 'Drink bestellen' : 'Jetzt bestellen'}
           </button>
         </div>
       </form>

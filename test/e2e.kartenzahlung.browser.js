@@ -28,6 +28,8 @@ try { playwright = require('playwright'); } catch { playwright = require(process
   ev.settings.payment = { mode: 'manual', timing: 'at_pickup', readers: [] };
   ev.categories.push({ id: 'cat_snacks', name: 'Snacks' });
   ev.drinks.push({ ...D.emptyDrink(), id: 'snk', name: 'Laugenbrezel', kind: 'snack', status: 'published', categoryId: 'cat_snacks', shortDescription: 'Frisch vom Bäcker', ingredients: ['Weizenmehl', 'Salz'], priceCents: 250, vatRate: 7, volume: '1 Stück', sellerOrgId: seller.id });
+  ev.drinks.push({ ...D.emptyDrink(), id: 'food1', name: 'Gemüsewrap', kind: 'food', status: 'published', categoryId: 'cat_snacks', shortDescription: 'Mit Hummus', ingredients: ['Weizen', 'Kichererbsen'], allergenCodes: ['gluten', 'sesame'], priceCents: 550, vatRate: 7, volume: '1 Stück', sellerOrgId: seller.id });
+  ev.drinks.push({ ...D.emptyDrink(), id: 'merch1', name: 'Stand-Shirt', kind: 'merch', status: 'published', categoryId: 'cat_snacks', shortDescription: 'Bio-Baumwolle', ingredients: [], priceCents: 1500, vatRate: 19, volume: '1 Stück', sellerOrgId: seller.id });
   const mule = ev.drinks.find((d) => d.name === 'Netzwerk-Mule');
   Object.assign(mule, { priceCents: 450, vatRate: 19, volume: '0,3 l', sellerOrgId: seller.id, sponsorOrgIds: [] });
   ev.status = 'open';
@@ -53,7 +55,13 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await kiosk.waitForSelector('.pay-note >> text=nur mit Karte oder Handy, kein Bargeld');
     await kiosk.waitForSelector('.age-note >> text=nur ab 18 Jahren');
     await kiosk.waitForSelector('.drink:has-text("Netzwerk-Mule") .drink-price >> text=0,3 l');
+    await kiosk.waitForSelector('.drink:has-text("Gemüsewrap") >> text=Allergene: Glutenhaltiges Getreide, Sesam');
+    await kiosk.waitForSelector('.drink:has-text("Stand-Shirt") >> text=🎁');
+    assert.equal(await kiosk.locator('.drink:has-text("Stand-Shirt") >> text=Zutaten').count(), 0);
     await shot(kiosk, '80-ipad-nur-karte-hinweise');
+    await kiosk.click('nav.cats >> text=Snacks');
+    await shot(kiosk, '84-ipad-speise-fanartikel');
+    await kiosk.click('nav.cats >> text=Alle');
     step('iPad: Hinweise Kartenzahlung und Jugendschutz, Preis mit Menge');
     await kiosk.click('.drink:has-text("Netzwerk-Mule")');
     await kiosk.waitForSelector('.sheet >> text=nur ab 18 Jahren');

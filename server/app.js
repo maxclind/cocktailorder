@@ -521,7 +521,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         recipe: { ...drink.recipe },
         ingredients: [...drink.ingredients],
         sponsors: snapshots[i],
-        sponsorText: snapshots[i].length ? D.sponsorLine(ev, (drink.kind || 'drink') === 'snack' ? 'confirmSponsorLineSnack' : 'confirmSponsorLine', drink.name, snapshots[i].map((s) => s.name), callName) : D.isPaidItem(drink, ev) ? D.fillTemplate(({ ...D.DEFAULT_TEXTS, ...(ev.settings.texts || {}) }).priceLine, { artikel: drink.name, drink: drink.name, preis: D.formatPrice(drink.priceCents, ev.settings.currency || 'EUR') }) : '',
+        sponsorText: snapshots[i].length ? D.sponsorLine(ev, D.kindOf(drink) !== 'drink' ? 'confirmSponsorLineSnack' : 'confirmSponsorLine', drink.name, snapshots[i].map((s) => s.name), callName) : D.isPaidItem(drink, ev) ? D.fillTemplate(({ ...D.DEFAULT_TEXTS, ...(ev.settings.texts || {}) }).priceLine, { artikel: drink.name, drink: drink.name, preis: D.formatPrice(drink.priceCents, ev.settings.currency || 'EUR') }) : '',
         unitPriceCents: D.isPaidItem(drink, ev) ? drink.priceCents : 0,
         vatRate: D.isPaidItem(drink, ev) ? (drink.vatRate == null ? null : Number(drink.vatRate)) : null,
         sellerOrgId: D.isPaidItem(drink, ev) ? drink.sellerOrgId || null : null,
@@ -1954,7 +1954,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const ev = await getEventOr404(params.id);
     const rows = D.salesRows(ev, await repo.listOrders({ eventId: ev.id }));
     const header = ['Datum', 'Uhrzeit', 'Bestellnummer', 'Verkäufer', 'Artikel', 'Art', 'Menge', 'Einzelpreis brutto', 'Steuersatz %', 'Brutto', 'Netto', 'Umsatzsteuer', 'Zahlstatus', 'Zahlart', 'SumUp-Transaktionscode', 'SumUp-Transaktions-ID', 'SumUp-Client-Transaktions-ID', 'Erstattet am', 'Erstattungsgrund', 'Bestellung storniert', 'Stornogrund'];
-    sendCsv(res, `umsaetze-${ev.slug}.csv`, header, rows.map((r) => [...localStamp(r.paidAt), r.number, r.seller, r.item, r.kind === 'snack' ? 'Snack' : 'Getränk', r.quantity, centsDe(r.unitPriceCents), r.vatRate == null ? '' : r.vatRate, centsDe(r.grossCents), centsDe(r.netCents), centsDe(r.vatCents), r.paymentStatus === 'refunded' ? 'erstattet' : 'bezahlt', r.method, r.transactionCode, r.transactionId, r.clientTransactionId, localStamp(r.refundedAt).join(' ').trim(), r.refundReason, r.cancelled ? 'ja' : 'nein', r.cancelReason]));
+    sendCsv(res, `umsaetze-${ev.slug}.csv`, header, rows.map((r) => [...localStamp(r.paidAt), r.number, r.seller, r.item, (D.ITEM_KIND_INFO[r.kind] || D.ITEM_KIND_INFO.drink).label, r.quantity, centsDe(r.unitPriceCents), r.vatRate == null ? '' : r.vatRate, centsDe(r.grossCents), centsDe(r.netCents), centsDe(r.vatCents), r.paymentStatus === 'refunded' ? 'erstattet' : 'bezahlt', r.method, r.transactionCode, r.transactionId, r.clientTransactionId, localStamp(r.refundedAt).join(' ').trim(), r.refundReason, r.cancelled ? 'ja' : 'nein', r.cancelReason]));
   });
   route('GET', '/api/admin/events/:id/umsaetze-summen.csv', async (req, res, { params }) => {
     requireStaff(req, 'admin');

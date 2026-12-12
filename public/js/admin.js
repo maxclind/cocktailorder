@@ -19,6 +19,7 @@
   const syncRecipeText = (dr) => { if (dr.recipe && (dr.recipe.items || []).length) dr.recipe.amounts = CBY.amountsText(dr.recipe.items); };
 
   // 14 Hauptallergene nach LMIV (gleiche Liste wie server/domain.js)
+  const KINDS = [{ id: 'drink', label: 'Getränk', vatRate: 19 }, { id: 'snack', label: 'Snack', vatRate: 7 }, { id: 'food', label: 'Speise', vatRate: 7 }, { id: 'merch', label: 'Fanartikel', vatRate: 19 }];
   const ALLERGENS = [['gluten', 'Gluten'], ['crustaceans', 'Krebstiere'], ['eggs', 'Eier'], ['fish', 'Fisch'], ['peanuts', 'Erdnüsse'], ['soy', 'Soja'], ['milk', 'Milch'], ['nuts', 'Schalenfrüchte'], ['celery', 'Sellerie'], ['mustard', 'Senf'], ['sesame', 'Sesam'], ['sulphites', 'Sulfite'], ['lupin', 'Lupinen'], ['molluscs', 'Weichtiere']].map(([id, name]) => ({ id, name }));
   // Grundentscheidungen der Veranstaltung (Grunddaten, ganz oben). Spende nutzt settings.donation.enabled.
   const feat = (d = state.draft) => {
@@ -513,11 +514,11 @@
             ${f('Name', text(`drinks.#${dr.id}.name`))}
             ${f('Kategorie', select(`drinks.#${dr.id}.categoryId`, catOpts))}
             ${f('Sichtbarkeit', select(`drinks.#${dr.id}.status`, [{ value: 'published', label: 'Veröffentlicht (auf der Karte)' }, { value: 'hidden', label: 'Ausgeblendet' }], { empty: false, rerender: true }))}
-            ${f('Art', select(`drinks.#${dr.id}.kind`, [{ value: 'drink', label: 'Getränk' }, { value: 'snack', label: 'Snack' }], { empty: false }))}
+            ${f('Art', select(`drinks.#${dr.id}.kind`, KINDS.map((k) => ({ value: k.id, label: k.label })), { empty: false, rerender: true }), fe.paid ? 'Setzt den üblichen Steuersatz, wenn noch keiner gewählt ist: Getränke und Fanartikel 19 %, Snacks und Speisen 7 %.' : '')}
             ${f('Kurzbeschreibung (Pflicht)', area(`drinks.#${dr.id}.shortDescription`, 'rows="2"'), '', true)}
-            ${f('Zutaten (Pflicht, eine pro Zeile oder mit Komma)', html`<textarea data-bind="drinks.#${dr.id}.ingredients" data-type="lines" rows="3">${(dr.ingredients || []).join('\n')}</textarea>`, 'Für Gäste sichtbar.', true)}
-            ${f('Hinweise zu Allergenen', text(`drinks.#${dr.id}.allergens`), 'Redaktionell gepflegt, für Gäste sichtbar.')}
-            <div class="f"><span>Alkohol</span>${check(`drinks.#${dr.id}.alcoholFree`, 'Alkoholfrei')}${text(`drinks.#${dr.id}.alcoholNote`, 'placeholder="Hinweis, z. B. „Garantiert ohne Alkohol“"')}</div>
+            ${dr.kind === 'merch' ? f('Details (optional, eine pro Zeile)', html`<textarea data-bind="drinks.#${dr.id}.ingredients" data-type="lines" rows="2">${(dr.ingredients || []).join('\n')}</textarea>`, 'Z. B. Material, Größen. Für Gäste sichtbar.', true) : f('Zutaten (Pflicht, eine pro Zeile oder mit Komma)', html`<textarea data-bind="drinks.#${dr.id}.ingredients" data-type="lines" rows="3">${(dr.ingredients || []).join('\n')}</textarea>`, 'Für Gäste sichtbar.', true)}
+            ${dr.kind === 'merch' ? '' : f('Hinweise zu Allergenen', text(`drinks.#${dr.id}.allergens`), ['snack', 'food'].includes(dr.kind) ? 'Für Gäste sichtbar. Ohne Allergene hier „keine“ eintragen.' : 'Redaktionell gepflegt, für Gäste sichtbar.')}
+            ${dr.kind === 'merch' ? '' : html`<div class="f"><span>Alkohol</span>${check(`drinks.#${dr.id}.alcoholFree`, 'Alkoholfrei')}${text(`drinks.#${dr.id}.alcoholNote`, 'placeholder="Hinweis, z. B. „Garantiert ohne Alkohol“"')}</div>`}
             ${f('Bild (optional)', media(`drinks.#${dr.id}.imageUrl`, 'image/*'), '', true)}
             ${f('Geschichte: Warum gibt es diesen Drink bei uns? (optional)', area(`drinks.#${dr.id}.story`), 'Steht direkt am Drink, kein Pflichtschritt beim Bestellen.', true)}
             <div class="f wide"><span>Sponsoren dieses Drinks (gilt im Modus „pro Drink“)</span>${drinkSponsorEditor(dr)}
@@ -537,7 +538,7 @@
             ${fe.machine && (dr.kind || 'drink') === 'drink' ? html`<div class="f"><label class="check"><input type="checkbox" data-bind="drinks.#${dr.id}.viaMachine" ${dr.viaMachine !== false ? 'checked' : ''}> Mixt die Maschine</label><small>Nur mit Zutaten und Mengen. Aus: die Bar mixt von Hand.</small></div>` : ''}
             ${f('Höchstens pro Bestellung', num(`drinks.#${dr.id}.maxPerOrder`, 'min="1" placeholder="ohne Grenze"'))}
             ${f('Startbestand für neue Veranstaltungen', num(`drinks.#${dr.id}.initialStock`, 'min="0" placeholder="unbegrenzt"'), 'Wird beim Duplizieren als Bestand gesetzt.')}
-            <div class="f wide"><span>Allergene (LMIV, zusätzlich zum Freitext)</span><div class="row" style="flex-wrap:wrap;gap:.2rem .9rem">${ALLERGENS.map((a) => html`<label class="check"><input type="checkbox" data-allergen="${dr.id}" value="${a.id}" ${(dr.allergenCodes || []).includes(a.id) ? 'checked' : ''}> ${a.name}</label>`)}</div></div>
+            ${dr.kind === 'merch' ? '' : html`<div class="f wide"><span>Allergene (LMIV, zusätzlich zum Freitext)${['snack', 'food'].includes(dr.kind) ? ' · Pflicht bei Speisen' : ''}</span><div class="row" style="flex-wrap:wrap;gap:.2rem .9rem">${ALLERGENS.map((a) => html`<label class="check"><input type="checkbox" data-allergen="${dr.id}" value="${a.id}" ${(dr.allergenCodes || []).includes(a.id) ? 'checked' : ''}> ${a.name}</label>`)}</div></div>`}
             <div class="f wide"><div class="row"><span class="muted small">Ausverkauft und Bestand steuert die Bar live unter „Verfügbarkeit“.</span><span class="spacer"></span><button class="btn btn-sm btn-ghost" data-drinkremove="${dr.id}">Drink löschen</button></div></div>
           </div>` : ''}
         </div>`;
@@ -1107,8 +1108,8 @@ Bis bald am Stand!`;
       <section class="card"><div class="form-grid">
         ${f('Sponsorzeile auf der Getränkekarte', text('settings.texts.menuSponsorLine'), 'Vorschlag: „Ein Drink von {sponsoren}“', true)}
         ${f('Sponsortext auf Bestätigung und Barkarte (identisch)', text('settings.texts.confirmSponsorLine'), 'Vorschlag: „Dein {drink} geht aufs Haus. Gesponsert von {sponsoren}.“', true)}
-        ${state.draft.drinks.some((x) => x.kind === 'snack') ? html`${f('Sponsorzeile für Snacks auf der Karte', text('settings.texts.menuSponsorLineSnack'), 'Vorschlag: „Spendiert von {sponsoren}“', true)}
-        ${f('Sponsortext für Snacks auf Bestätigung und Barkarte', text('settings.texts.confirmSponsorLineSnack'), 'Platzhalter {artikel} = Name des Snacks. Vorschlag: „{artikel} geht aufs Haus. Gesponsert von {sponsoren}.“', true)}` : ''}
+        ${state.draft.drinks.some((x) => x.kind && x.kind !== 'drink') ? html`${f('Sponsorzeile für Snacks, Speisen und Fanartikel auf der Karte', text('settings.texts.menuSponsorLineSnack'), 'Vorschlag: „Spendiert von {sponsoren}“', true)}
+        ${f('Sponsortext für Snacks, Speisen und Fanartikel auf Bestätigung und Barkarte', text('settings.texts.confirmSponsorLineSnack'), 'Platzhalter {artikel} = Name des Snacks. Vorschlag: „{artikel} geht aufs Haus. Gesponsert von {sponsoren}.“', true)}` : ''}
         ${f('Begrüßung auf der Bestätigung (mit Rufnamen)', text('settings.texts.confirmGreeting'), '', true)}
         ${f('Abholhinweis', area('settings.texts.pickupHint'), '', true)}
         ${f('Hinweis während der Annahmepause', area('settings.texts.pauseMessage'), '', true)}
@@ -1160,7 +1161,7 @@ Bis bald am Stand!`;
         <div class="card kpi"><div class="v">${fmtDur(st.medianSecondsToReady)}</div><div class="l">Median Bestellung → abholbereit</div></div>
         <div class="card kpi"><div class="v">${fmtDur(st.medianSecondsReadyToPickup)}</div><div class="l">Median abholbereit → ausgegeben</div></div>
         ${(st.byPriorityGroup || []).map((g) => html`<div class="card kpi"><div class="v">${g.orders}</div><div class="l">★ ${g.name} (${g.drinks} Drinks)</div></div>`)}
-        ${Object.keys(st.byKind || {}).filter((k) => k !== 'drink').map((k) => html`<div class="card kpi"><div class="v">${st.byKind[k]}</div><div class="l">${k === 'snack' ? 'Snacks' : k}</div></div>`)}
+        ${Object.keys(st.byKind || {}).filter((k) => k !== 'drink').map((k) => html`<div class="card kpi"><div class="v">${st.byKind[k]}</div><div class="l">${({ snack: 'Snacks', food: 'Speisen', merch: 'Fanartikel' })[k] || k}</div></div>`)}
         ${(feat(d).paid ? st.revenueBySeller || [] : []).map((r) => html`<div class="card kpi"><div class="v">${new Intl.NumberFormat('de-DE', { style: 'currency', currency: (d.settings && d.settings.currency) || 'EUR' }).format(r.paidCents / 100)}</div><div class="l">Einnahmen ${r.name || 'ohne Verkäufer'}${r.openCents ? ` · offen ${new Intl.NumberFormat('de-DE', { style: 'currency', currency: (d.settings && d.settings.currency) || 'EUR' }).format(r.openCents / 100)}` : ''}</div></div>`)}
         ${st.memberOrders ? html`<div class="card kpi"><div class="v">${fmtDur(st.medianSecondsToReadyMembers)}</div><div class="l">★ Median persönliche Codes → abholbereit</div></div>` : ''}
       </div>
@@ -1363,6 +1364,8 @@ Bis bald am Stand!`;
     }
     if (el.dataset.bind && (el.type === 'checkbox' || el.tagName === 'SELECT')) {
       setPath(state.draft, el.dataset.bind, readInput(el));
+      const km = /^drinks\.#([\w-]+)\.kind$/.exec(el.dataset.bind);
+      if (km) { const dr = state.draft.drinks.find((x) => x.id === km[1]); const k = KINDS.find((x) => x.id === el.value); if (dr && k && dr.vatRate == null) dr.vatRate = k.vatRate; }
       changed({ rerender: el.hasAttribute('data-rerender') || el.dataset.bind.startsWith('sponsorRule'), sponsor: el.dataset.bind.startsWith('sponsorRule') });
       if (state.section === 'monitor') pushMonitorPreview();
       return;

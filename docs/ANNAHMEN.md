@@ -115,3 +115,9 @@ Grundlage: rechtliche Prüfung vom 2026-12-12 (keine Rechtsberatung). Max hat si
 * Neues Artikelfeld `volume` (Menge für die Preisangabe, höchstens 20 Zeichen). Prüfhinweise (Warnung, kein Fehler): Menge fehlt bei Getränken mit Preis, Steuersatz fehlt bei Artikeln mit Preis.
 * Jugendschutz: fester Hinweis „nur ab 18“ für alle alkoholischen Drinks (strenger als nötig für Bier/Wein ab 16, aber einfach und für Cocktails mit Spirituosen richtig). Bar-Marke „ab 18“ für Drink-Positionen ohne „alkoholfrei“ und ohne „ohne Alkohol“.
 * Nicht gebaut: Beleg/Kleinbetragsrechnung für Gäste (keine Pflicht im Kartenbetrieb, Beleg kommt von SumUp), Anzeige von Preisen auf dem Abholmonitor (zeigt keine Karte).
+
+## Artikelarten Speise und Fanartikel (Version 1.15.0, Max 2026-12-12)
+* `kind`: drink | snack | food | merch. `ITEM_KIND_INFO` gibt Bezeichnung und vorgeschlagenen Steuersatz (Getränk 19, Snack 7, Speise 7, Fanartikel 19). Der Satz wird nur vorgeschlagen, wenn noch keiner gesetzt ist; die Entscheidung bleibt beim Menschen.
+* Kein eigener Schalter: Die Art ist ein Feld je Artikel, ohne Auswahl bleibt alles „Getränk“. Fanartikel und Speisen ergeben meist nur mit „Auch kostenpflichtige Artikel“ Sinn, sind aber auch gesponsert möglich (z. B. Gratis-Shirt).
+* Alles außer Getränken nutzt die Snack-Sponsortexte, zählt nicht gegen „davon höchstens Drinks“ und geht nie an die Cocktailmaschine. Jugendschutz-Hinweise und „Menge fehlt“-Warnung nur für Getränke.
+* Allergene: Warnung (kein Fehler), wenn bei Snack oder Speise weder `allergenCodes` noch Freitext gesetzt sind. Gäste sehen `allergenNames` (aus den Codes) und den Freitext.
