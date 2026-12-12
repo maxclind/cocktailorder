@@ -2,6 +2,14 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.17.0 – 2026-12-12
+Produktkatalog, Etappe 1 (Konzept „Produktkatalog, Steuersätze, SumUp und Rabatte“):
+- **Produktkatalog für alle Veranstaltungen:** neuer Bereich „📦 Produktkatalog“ unter „Alle Veranstaltungen“. Vorlagen mit Name, Art, Steuersatz (Vorschlag nach Art, je Produkt änderbar), Kategorie, Beschreibung, Zutaten, Allergenen, Menge, Barcode, Rezept mit ml sowie Vorschlägen für Preis, Pfand, Verkäufer, Startbestand und Höchstmenge. Benutzte Vorlagen lassen sich nur archivieren, nicht löschen.
+- **Kalkulation:** Einkaufspreise der Zutaten je Gebinde (z. B. 0,7-l-Flasche), Einkaufspreis je Stück für Zukaufware, Verpackung und Sonstiges. Die App rechnet Wareneinsatz, Netto, Kartengebühr (Standard 1,39 %, einstellbar), Deckungsbeitrag, Wareneinsatzquote und aus einer Zielquote einen Preisvorschlag. Die Kalkulation steht auch an jedem Artikel einer Veranstaltung und ist nie für Gäste sichtbar.
+- **Vorlagen in Veranstaltungen:** unter „Drinks & Kategorien“ **Aus Katalog hinzufügen** (Mehrfachauswahl). Die Veranstaltung bekommt eine Kopie mit Verweis; Kategorie und Verkäufer werden über den Namen zugeordnet, fehlende Kategorien angelegt. Ändert sich die Vorlage, zeigt der Artikel „Vorlage geändert“, **Mit Vorlage vergleichen** listet die Unterschiede, **Vorlage übernehmen** übernimmt sie. Preis, Pfand, Verkäufer, Sponsoren, Station und Bestand der Veranstaltung bleiben dabei immer unverändert.
+- **Neue Artikel landen im Katalog:** Häkchen **Beim Speichern auch als Vorlage im Katalog anlegen** (bei neuen Artikeln an). Gleichnamige Vorlagen werden verknüpft statt doppelt angelegt. **Änderungen in die Vorlage übernehmen** schreibt Beschreibung, Rezept, Allergene, Steuersatz usw. zurück, aber nie Preis, Pfand oder Verkäufer. Für bestehende Veranstaltungen: **Artikel ohne Vorlage in den Katalog übernehmen**.
+- **Auswertung:** Wareneinsatz laut Kalkulation (auch für gesponserte Artikel) und Rohertrag der verkauften Artikel (Netto minus Wareneinsatz). Der Wareneinsatz wird beim Bestellen je Position festgehalten und erscheint nicht in Umsatz- oder DATEV-Export.
+
 ## 1.16.3 – 2026-12-12
 Befunde der Generalprobe am Laptop:
 - **Erstattung bleibt erstattet:** Wurde eine am SumUp-Terminal bezahlte Bestellung kurz danach (innerhalb von 10 Minuten) storniert und als „Erstattet“ erfasst, setzte der SumUp-Abgleich sie wieder auf „bezahlt“. Dadurch zählten Umsatz-Export, Summen und DATEV den Betrag als Umsatz. Der Abgleich lässt erstattete Bestellungen jetzt in Ruhe, und am Terminal lassen sie sich nicht erneut kassieren.

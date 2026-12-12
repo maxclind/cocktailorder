@@ -163,6 +163,29 @@ class JsonRepository {
     this.#save();
   }
 
+  // ---------------------------------------------------------------- Produktkatalog (Vorlagen und Zutatenpreise)
+  async listCatalog() { return clone(this.#d.catalog.filter((x) => this.#mine(x))); }
+  async putCatalogEntry(entry) {
+    const i = this.#d.catalog.findIndex((x) => x.id === entry.id && this.#mine(x));
+    const row = { ...clone(entry), tenantId: this.tenantId };
+    if (i < 0) this.#d.catalog.push(row); else this.#d.catalog[i] = row;
+    this.#save();
+  }
+  async putCatalogEntries(list) {
+    for (const entry of list) {
+      const i = this.#d.catalog.findIndex((x) => x.id === entry.id && this.#mine(x));
+      const row = { ...clone(entry), tenantId: this.tenantId };
+      if (i < 0) this.#d.catalog.push(row); else this.#d.catalog[i] = row;
+    }
+    this.#save();
+  }
+  async deleteCatalogEntries(ids) {
+    const drop = new Set(ids);
+    const before = this.#d.catalog.length;
+    this.#d.catalog = this.#d.catalog.filter((x) => !(drop.has(x.id) && this.#mine(x)));
+    if (this.#d.catalog.length !== before) this.#save();
+  }
+
   // ---------------------------------------------------------------- Medien (Dateien liegen in mediaDir)
   async addMedia(name) { this.#d.media.push({ name, tenantId: this.tenantId, createdAt: new Date().toISOString() }); this.#save(); }
   async listMedia() { return clone(this.#d.media.filter((m) => this.#mine(m))); }

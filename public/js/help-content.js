@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.16.3',
+    version: '1.17.0',
     topics: [
       {
         id: 'start',
@@ -279,6 +279,36 @@ Gäste wählen am iPad und Handy Größe und Stärke, wenn mehr als ein Eintrag 
 ## Rangliste und Bezahlung
 - **Rangliste:** Der Abholmonitor zeigt, wessen gesponserte Drinks am häufigsten bestellt wurden (Zeitraum einstellbar, 0 = ganze Veranstaltung).
 - **Wer kassiert?** CocktailBerry kann selbst kassieren (NFC-Guthaben, SumUp). Damit niemand doppelt zahlt, darf nur eine Stelle kassieren. Die Prüfung vor dem Öffnen meldet, wenn beide eingeschaltet sind.`,
+      },
+      {
+        id: 'katalog',
+        title: 'Produktkatalog und Kalkulation',
+        sections: ['catalog'],
+        covers: [],
+        text: `Der **📦 Produktkatalog** (links unter „Alle Veranstaltungen“) sammelt Vorlagen für Drinks, Snacks, Speisen und Fanartikel, die in jeder Veranstaltung wiederverwendet werden. Eine Veranstaltung bekommt immer eine **Kopie** mit Verweis auf die Vorlage. Änderungen im Katalog wirken dort erst, wenn du sie übernimmst; bereits verkaufte Bestellungen ändern sich nie.
+
+## Vorlage anlegen
+- **+ Neue Vorlage**, Name, Art und Steuersatz wählen. Der **Steuersatz** wird nach Art vorgeschlagen (Getränke und Fanartikel 19 %, Snacks und Speisen 7 %) und ist je Produkt änderbar, z. B. 7 % für ein Milchmischgetränk zum Mitnehmen. Auch Wasser und Saft sind am Stand 19 %.
+- **Kategorie** und **Verkäufer** stehen als Name in der Vorlage. Beim Übernehmen in eine Veranstaltung ordnet die App die gleichnamige Kategorie bzw. Organisation (Kurzname oder Name) zu; eine fehlende Kategorie wird angelegt.
+- **Preis, Pfand, Startbestand, Höchstens pro Bestellung** sind nur Vorschläge für neue Veranstaltungen.
+- Benutzte Vorlagen lassen sich nur **archivieren**, nicht löschen.
+
+## Kalkulation
+- Unten im Katalog **Einkaufspreise der Zutaten** eintragen: Gebinde in ml und Preis je Gebinde, z. B. Weißer Rum, 700 ml, 14,00 €. Die Zutaten werden über den Namen mit den Rezeptzeilen (Zutat und ml) verbunden. **Fehlende aus den Rezepten ergänzen** legt Zeilen für alle Rezeptzutaten ohne Preis an.
+- Für Zukaufware (Brezel, Shirt) statt Rezept den **Einkaufspreis je Stück** eintragen. **Verpackung und Sonstiges** (Becher, Strohhalm, Garnitur) kommt immer dazu.
+- Die App rechnet **Wareneinsatz**, **Netto** (Preis ohne Umsatzsteuer), **Kartengebühr** (Standard 1,39 %, unter den Zutatenpreisen einstellbar), **Deckungsbeitrag** (Netto minus Wareneinsatz minus Gebühr) und die **Wareneinsatzquote** (Wareneinsatz geteilt durch Netto). Mit einer **Ziel-Wareneinsatzquote**, z. B. 25 %, schlägt sie einen Preis vor (auf 10 Cent aufgerundet).
+- Die Kalkulation steht auch an jedem Artikel einer Veranstaltung („Drinks & Kategorien“ → Bearbeiten) und rechnet dort mit dem Preis der Veranstaltung. Gäste, Belege und Exporte zeigen sie nie.
+
+## In der Veranstaltung
+- **Aus Katalog hinzufügen** oben unter „Drinks & Kategorien“: Vorlagen ankreuzen, übernehmen, prüfen, speichern. Neue Artikel kommen ausgeblendet dazu.
+- Neue Artikel haben das Häkchen **Beim Speichern auch als Vorlage im Katalog anlegen**. Dann sind sie nach dem Speichern auch im Katalog. Gibt es dort schon eine Vorlage mit gleichem Namen, wird der Artikel mit ihr verknüpft.
+- Hat sich die Vorlage geändert, zeigt der Artikel **Vorlage geändert**. **Mit Vorlage vergleichen** zeigt, welche Felder abweichen, **Vorlage übernehmen** übernimmt sie in den Artikel.
+- **Änderungen in die Vorlage übernehmen** schreibt die Änderungen des Artikels (Beschreibung, Zutaten, Rezept, Allergene, Steuersatz, Kalkulation) in den Katalog zurück. Andere Veranstaltungen sehen dann „Vorlage geändert“.
+- Preis, Pfand, Verkäufer, Sponsoren, Station, Bestand und Sichtbarkeit gehören der Veranstaltung und werden beim Abgleich in keine Richtung überschrieben.
+- Ältere Veranstaltungen: **Artikel ohne Vorlage in den Katalog übernehmen** legt für alle Artikel Vorlagen an (vorher speichern).
+
+## Auswertung
+Unter „Auswertung & Export“ stehen der **Wareneinsatz laut Kalkulation** (auch für gesponserte Artikel, z. B. für die Abrechnung mit Sponsoren) und der **Rohertrag** der verkauften Artikel (Netto minus Wareneinsatz, ohne Kartengebühren). Der Wareneinsatz wird beim Bestellen festgehalten; spätere Preisänderungen im Katalog ändern alte Bestellungen nicht.`,
       },
       {
         id: 'auswertung',

@@ -37,6 +37,20 @@ test(`Speicherschicht (${KIND}): Veranstaltungen, Kopien, Kurznamen`, async () =
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test(`Speicherschicht (${KIND}): Produktkatalog`, async () => {
+  const { repo, dir } = freshRepo();
+  assert.deepEqual(await repo.listCatalog(), []);
+  await repo.putCatalogEntry({ id: 'prd_1', type: 'product', name: 'Mojito', rev: 1 });
+  await repo.putCatalogEntries([{ id: 'ing_1', type: 'ingredient', name: 'Rum', packSizeMl: 700, packPriceCents: 1400 }, { id: 'prd_1', type: 'product', name: 'Mojito', rev: 2 }]);
+  const list = await repo.listCatalog();
+  assert.deepEqual(list.map((x) => [x.id, x.rev || null]), [['prd_1', 2], ['ing_1', null]]);
+  list[0].name = 'nicht gespeichert';
+  assert.equal((await repo.listCatalog())[0].name, 'Mojito', 'Rückgaben sind Kopien');
+  await repo.deleteCatalogEntries(['ing_1', 'gibtsnicht']);
+  assert.deepEqual((await repo.listCatalog()).map((x) => x.id), ['prd_1']);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test(`Speicherschicht (${KIND}): Bestellungen, Filter, Idempotenz, Sperre`, async () => {
   const { repo, dir } = freshRepo();
   // Bestellungen gehören über ihre Veranstaltung zu einem Mandanten

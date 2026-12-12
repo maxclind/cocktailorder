@@ -239,7 +239,7 @@ function migrateItems(event) {
       delete d.station;
       changed = true;
     }
-    for (const [k, v] of [['vatRate', null], ['sellerOrgId', null], ['maxPerOrder', null], ['initialStock', null], ['allergenCodes', []], ['depositCents', null], ['barcode', '']]) {
+    for (const [k, v] of [['vatRate', null], ['sellerOrgId', null], ['maxPerOrder', null], ['initialStock', null], ['allergenCodes', []], ['depositCents', null], ['barcode', ''], ['catalogId', null], ['catalogRev', null], ['extraCostCents', null], ['purchaseCents', null]]) {
       if (!(k in d)) { d[k] = v; changed = true; }
     }
   }
@@ -745,6 +745,11 @@ function emptyDrink() {
     allergenCodes: [], // 14 Hauptallergene nach LMIV, zusätzlich zum Freitext
     depositCents: null, // Pfand je Stück in Cent (z. B. Becher), null = kein Pfand
     barcode: '', // Artikelcode für den Barcode-Scanner an der Theke (z. B. EAN)
+    // Produktkatalog (server/catalog.js): Herkunft und Kalkulation, nie für Gäste sichtbar
+    catalogId: null, // Vorlage im Katalog, aus der der Artikel stammt
+    catalogRev: null, // Stand der Vorlage bei der letzten Übernahme
+    extraCostCents: null, // Verpackung, Garnitur, Sonstiges je Stück (Kalkulation)
+    purchaseCents: null, // Einkaufspreis je Stück bei Zukaufware (Kalkulation)
   };
 }
 
@@ -1247,6 +1252,7 @@ function computeStats(event, orders, offerClicks, donationClicks) {
   const byGroup = new Map();
   const byKind = {};
   const revenueBySeller = new Map();
+  const costs = { costCents: 0, lines: 0, soldNetCents: 0, soldCostCents: 0, freeCostCents: 0 };
   for (const o of real) {
     byStatus[o.status] = (byStatus[o.status] || 0) + 1;
     if (o.status === 'cancelled') continue;
@@ -1260,6 +1266,17 @@ function computeStats(event, orders, offerClicks, donationClicks) {
         const r = revenueBySeller.get(line.sellerOrgId);
         const amount = line.unitPriceCents * (line.quantity || 1);
         if (settled && o.payment.status === 'paid') r.paidCents += amount; else if (!settled) r.openCents += amount;
+      }
+      // Wareneinsatz und Rohertrag laut Kalkulation (Positionen mit bekanntem Wareneinsatz)
+      if (line.unitCostCents != null) {
+        const q = line.quantity || 1;
+        costs.costCents += line.unitCostCents * q;
+        costs.lines += q;
+        if (line.unitPriceCents && o.payment && o.payment.status === 'paid') {
+          const net = Math.round((line.unitPriceCents * 100) / (100 + (Number(line.vatRate) || 0)));
+          costs.soldNetCents += net * q;
+          costs.soldCostCents += line.unitCostCents * q;
+        } else if (!line.unitPriceCents) costs.freeCostCents += line.unitCostCents * q;
       }
       const db = byDrink.get(dk);
       db.count += line.quantity || 1;
@@ -1308,6 +1325,7 @@ function computeStats(event, orders, offerClicks, donationClicks) {
     byPriorityGroup: [...byGroup.values()],
     byKind,
     revenueBySeller: [...revenueBySeller.values()],
+    costs: costs.lines ? { ...costs, grossProfitCents: costs.soldNetCents - costs.soldCostCents } : null,
     medianSecondsToReadyMembers: median(memberWait),
     donationClicks: donationSettings(event).options.map((o) => ({ optionId: o.id, label: o.label, type: o.type, clicks: (donationClicks && donationClicks[o.id]) || 0 })),
     offerClicks: (event.offers || []).map((o) => ({ offerId: o.id, label: o.label, clicks: (offerClicks && offerClicks[o.id]) || 0 })),
