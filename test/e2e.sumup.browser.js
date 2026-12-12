@@ -71,7 +71,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     const kiosk = await kioskCtx.newPage();
     watch(kiosk, 'kiosk');
     await kiosk.goto(`${base}/kiosk`);
-    await kiosk.click('text=Zur Getränkekarte');
+    await kiosk.click('[data-act="menu"]');
     await kiosk.click('.drink:has-text("Laugenbrezel")');
     await kiosk.click('[data-act="add"]');
     await kiosk.click('[data-act="cart"]');
@@ -83,6 +83,12 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     const bar = await staffCtx.newPage();
     watch(bar, 'bar');
     await bar.goto(`${base}/bar?view=prep`);
+    // „Karte anderes Gerät“ fragt erst nach (1.16.4)
+    await bar.click('[data-pay="paid-ask"]');
+    await bar.waitForSelector('text=wirklich an einem anderen Kartengerät bezahlt');
+    await bar.click('[data-pay="paid-abort"]');
+    await bar.waitForSelector('text=wirklich an einem anderen Kartengerät bezahlt', { state: 'detached' });
+    step('Bar: Rückfrage bei „Karte anderes Gerät“');
     await bar.click('[data-terminal]');
     await bar.waitForSelector('text=Terminal wartet auf die Karte');
     await shot(bar, '61-bar-terminal-wartet');

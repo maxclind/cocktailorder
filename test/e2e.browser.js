@@ -73,9 +73,9 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     const kiosk = await kioskCtx.newPage();
     watch(kiosk, 'kiosk');
     await kiosk.goto(`${base}/kiosk`);
-    await kiosk.waitForSelector('text=Zur Getränkekarte');
+    await kiosk.waitForSelector('[data-act="menu"]');
     await shot(kiosk, '01-ipad-einstieg');
-    await kiosk.click('text=Zur Getränkekarte');
+    await kiosk.click('[data-act="menu"]');
     await kiosk.waitForSelector('.drink');
     assert.equal(await kiosk.locator('.drink').count(), 3);
     assert.ok(await kiosk.isVisible('text=Ein Drink von verdigado eG und netzbegrünung e.V.'));
@@ -90,13 +90,13 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await kiosk.click('button:has-text("Drink bestellen")');
     await kiosk.waitForSelector('.confirm .number');
     assert.equal(await kiosk.textContent('.confirm .number'), 'A-001');
-    assert.ok(await kiosk.isVisible('text=Dein Gartenfizz geht aufs Haus. Gesponsert von verdigado eG.'));
+    assert.ok(await kiosk.isVisible('text=Gartenfizz geht aufs Haus. Gesponsert von verdigado eG.'));
     assert.equal(await kiosk.locator('.offers .offer img.qr').count(), 2);
     assert.equal(await kiosk.locator('.track-phone img.qr').count(), 1);
     await shot(kiosk, '04-ipad-bestaetigung');
     step('iPad: Bestellung A-001 bestätigt mit Sponsor und Angeboten');
     await kiosk.click('text=Fertig / nächste Bestellung');
-    await kiosk.waitForSelector('text=Zur Getränkekarte');
+    await kiosk.waitForSelector('[data-act="menu"]');
     step('iPad: Rücksetzen für nächsten Gast');
 
     // --- Bar (eigenes Gerät mit Bar-Passwort, ohne Zugriff auf die Administration)
@@ -117,7 +117,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await bar.goto(`${base}/bar`);
     await bar.fill('#station', 'Bar-iPad 1');
     await bar.waitForSelector('.order:has-text("A-001")');
-    assert.ok(await bar.isVisible('.order >> text=Dein Gartenfizz geht aufs Haus. Gesponsert von verdigado eG.'));
+    assert.ok(await bar.isVisible('.order >> text=Gartenfizz geht aufs Haus. Gesponsert von verdigado eG.'));
     assert.ok(await bar.isVisible('.order >> text=Alex'));
     await bar.click('.order:has-text("A-001") >> text=Übernehmen');
     await bar.waitForSelector('.order:has-text("A-001") >> text=In Zubereitung');
@@ -170,7 +170,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     // Ausverkauft live auf dem iPad
     await bar.click('#tabs >> text=Verfügbarkeit');
     await bar.click('.card:has-text("Netzwerk-Mule") >> button:has-text("Ausverkauft")');
-    await kiosk.click('text=Zur Getränkekarte');
+    await kiosk.click('[data-act="menu"]');
     await kiosk.waitForSelector('.drink.soldout:has-text("Netzwerk-Mule")', { timeout: 15000 });
     step('Ausverkauft erscheint live auf dem iPad');
 
@@ -196,7 +196,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     // --- Annahmepause
     await bar.click('#accepting');
     await kiosk.click('text=Fertig / nächste Bestellung');
-    await kiosk.click('text=Zur Getränkekarte');
+    await kiosk.click('[data-act="menu"]');
     await kiosk.waitForSelector('text=kurze Pause', { timeout: 15000 });
     step('Annahmepause sichtbar');
     await bar.click('#accepting');

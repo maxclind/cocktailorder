@@ -11,10 +11,11 @@ const ORDER_STATUSES = ['new', 'in_progress', 'ready', 'picked_up', 'cancelled']
 const ACTIVE_ORDER_STATUSES = ['new', 'in_progress', 'ready'];
 
 const OLD_PICKUP_HINT = 'Wir rufen deine Nummer an der Theke auf. Auf dem Monitor siehst du, wann dein Drink bereit ist.';
+const OLD_CONFIRM_SPONSOR_LINE = 'Dein {drink} geht aufs Haus. Gesponsert von {sponsoren}.';
 const DEFAULT_TEXTS = {
   // {drink} = Drinkname, {sponsoren} = Sponsornamen ("A", "A und B", "A, B und C"), {name} = Rufname
   menuSponsorLine: 'Ein Drink von {sponsoren}',
-  confirmSponsorLine: 'Dein {drink} geht aufs Haus. Gesponsert von {sponsoren}.',
+  confirmSponsorLine: '{drink} geht aufs Haus. Gesponsert von {sponsoren}.',
   // Dasselbe für Snacks ({artikel} = Name des Snacks)
   menuSponsorLineSnack: 'Spendiert von {sponsoren}',
   confirmSponsorLineSnack: '{artikel} geht aufs Haus. Gesponsert von {sponsoren}.',
@@ -226,6 +227,8 @@ function migrateItems(event) {
   if (s.maxDrinksPerOrder == null) { s.maxDrinksPerOrder = 1; changed = true; }
   // Alter Standard-Abholhinweis sprach nur vom Drink; unverändert übernommene Texte auf den neutralen umstellen.
   if (s.texts && s.texts.pickupHint === OLD_PICKUP_HINT) { s.texts.pickupHint = DEFAULT_TEXTS.pickupHint; changed = true; }
+  // „Dein {drink}“ passt nicht zu jedem Namen („Dein Grüne Brause“): alten Standard ohne Artikel übernehmen
+  if (s.texts && s.texts.confirmSponsorLine === OLD_CONFIRM_SPONSOR_LINE) { s.texts.confirmSponsorLine = DEFAULT_TEXTS.confirmSponsorLine; changed = true; }
   if (s.texts) for (const k of ['menuSponsorLineSnack', 'confirmSponsorLineSnack']) if (s.texts[k] == null) { s.texts[k] = DEFAULT_TEXTS[k]; changed = true; }
   for (const d of event.drinks || []) {
     if (!('priceCents' in d)) {
@@ -296,7 +299,7 @@ function legacyGroups(settings) {
       exclusive: !!g.exclusive,
       numberPrefix: gg.numberPrefix || 'E',
       allowWhenPaused: !!(m && m.allowWhenPaused),
-      welcomeText: gg.welcomeText || 'Während eures Treffens bestellt ihr bequem am Handy und werdet an der Bar bevorzugt.',
+      welcomeText: gg.welcomeText || GROUP_LINK_WELCOME,
     });
   }
   return out;
@@ -378,6 +381,9 @@ function findLinkGroup(event, code) {
   return hit;
 }
 
+const GROUP_LINK_WELCOME = 'Während eures Treffens bestellt ihr bequem am Handy und werdet an der Bar bevorzugt.';
+const GROUP_LINK_WELCOME_EVENT = 'Schön, dass ihr da seid! Ihr bestellt bequem am Handy und werdet an der Bar bevorzugt.';
+
 // Für Gäste sichtbare Angaben einer Gruppe (ohne Code).
 function publicGroupInfo(g, now = Date.now()) {
   const iso = (v) => (Number.isFinite(parseLocalDateTime(v)) ? new Date(parseLocalDateTime(v)).toISOString() : null);
@@ -386,7 +392,8 @@ function publicGroupInfo(g, now = Date.now()) {
     name: g.name,
     label: g.label,
     access: g.access,
-    welcomeText: g.welcomeText,
+    // Vorlage „Während eures Treffens …“ passt nur zu einem Zeitfenster
+    welcomeText: g.welcomeText === GROUP_LINK_WELCOME && g.window !== 'time' ? GROUP_LINK_WELCOME_EVENT : g.welcomeText,
     state: groupState(g, now),
     from: g.window === 'time' ? iso(g.from) : null,
     until: g.window === 'time' ? iso(g.until) : null,
@@ -653,6 +660,13 @@ function slugify(s) {
 }
 
 // Eindeutiger Kurzname: „messe“, „messe-2“, „messe-3“ …
+// Kurzname wurde automatisch aus diesem Namen gebildet (ggf. mit Zähler „-2“, „-3“ …)?
+function slugFromName(slug, name) {
+  const base = slugify(name);
+  if (!base || !slug) return false;
+  return slug === base || (slug.startsWith(`${base}-`) && /^\d+$/.test(slug.slice(base.length + 1)));
+}
+
 function uniqueSlug(base, taken) {
   const b = slugify(base);
   const set = taken instanceof Set ? taken : new Set(taken || []);
@@ -1197,6 +1211,8 @@ function duplicateEvent(event, newName) {
   migrateFeatures(copy);
   copy.settings.priorityGroups = priorityGroups(copy).map((g) => ({ ...g, id: newId('pg'), code: g.access === 'link' ? generateMemberCode() : '' }));
   copy.organizations.forEach((o) => { o.id = remap(o.id, 'org'); });
+  // Unbenutzte, nie benannte Kategorien („Neue Kategorie“) nicht mitkopieren
+  copy.categories = copy.categories.filter((c) => !(String(c.name || '').trim() === 'Neue Kategorie' && !copy.drinks.some((d) => d.categoryId === c.id)));
   copy.categories.forEach((c) => { c.id = remap(c.id, 'cat'); });
   const m = (id) => (id && map.has(id) ? map.get(id) : id);
   copy.sponsorRule.singleOrgId = m(copy.sponsorRule.singleOrgId);
@@ -1449,6 +1465,13 @@ function checkoutDescription(order, max = 100) {
 
 // Nur für bezahlte oder erstattete Bestellungen. Enthält, was auf eine Kleinbetragsrechnung gehört:
 // Name und Anschrift des Verkäufers, Datum, Menge und Bezeichnung, Endbetrag und Steuersatz.
+// Allergene als kurzer Text für die Bar (Häkchen nach LMIV plus Freitext)
+function allergenText(d) {
+  const names = (d.allergenCodes || []).map((c) => (ALLERGENS.find((a) => a.id === c) || {}).name).filter(Boolean);
+  const free = String(d.allergens || '').trim();
+  return [...names, free].filter(Boolean).join(', ');
+}
+
 function receiptView(event, order) {
   const p = order.payment || {};
   if (!p.amountCents || !['paid', 'refunded'].includes(p.status)) return null;
@@ -1594,6 +1617,7 @@ function hasRecordedSales(orders) {
 
 module.exports = {
   uniqueSlug,
+  slugFromName,
   DEFAULT_DONATION,
   DONATION_TYPES,
   donationSettings,
@@ -1620,6 +1644,7 @@ module.exports = {
   depositSummary,
   allocateDepositReturn,
   receiptView,
+  allergenText,
   datevSettings,
   datevBookings,
   datevCsv,

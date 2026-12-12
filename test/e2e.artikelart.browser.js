@@ -44,7 +44,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     const kiosk = await (await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true })).newPage();
     watch(kiosk, 'kiosk');
     await kiosk.goto(`${base}/kiosk`);
-    await kiosk.click('text=Zur Getränkekarte');
+    await kiosk.click('[data-act="menu"]');
     await kiosk.click('.drink:has-text("Laugenbrezel")');
     const detail = await kiosk.locator('.sheet').innerText();
     assert.doesNotMatch(detail, /Drink/, detail);
@@ -58,7 +58,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
 
     // Drink behält „Drink bestellen“
     await kiosk.click('[data-act="done"]');
-    await kiosk.click('text=Zur Getränkekarte');
+    await kiosk.click('[data-act="menu"]');
     await kiosk.click('.drink >> nth=0');
     await kiosk.click('text=Diesen Drink wählen');
     assert.ok(await kiosk.isVisible('button:has-text("Drink bestellen")'));

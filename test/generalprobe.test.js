@@ -139,3 +139,46 @@ test('Adresse der Bestellseite muss auf /m enden', () => {
   ev.settings.guestAccess.localUrl = 'http://localhost:8080/m';
   assert.ok(!D.validateEvent(ev).some((i) => i.path === 'settings.guestAccess.localUrl'));
 });
+
+// Kleine Befunde der Generalprobe (1.16.4)
+test('Kopie: Kurzname folgt dem neuen Namen, leere „Neue Kategorie“ fällt weg', async (t) => {
+  const { app, ev, staff } = await setup(t, {});
+  ev.categories.push({ id: 'cat_leer', name: 'Neue Kategorie' });
+  await app.repo.saveEvent(ev);
+  let r = await staff('POST', `/api/admin/events/${ev.id}/duplicate`, {});
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const copy = r.data.event;
+  assert.ok(D.slugFromName(copy.slug, copy.name), copy.slug);
+  assert.ok(!copy.categories.some((c) => c.name === 'Neue Kategorie'));
+  r = await staff('PUT', `/api/admin/events/${copy.id}`, { rev: copy.rev, name: 'Herbstmesse 2027', slug: copy.slug });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.event.slug, 'herbstmesse-2027');
+  // Selbst gewählter Kurzname bleibt
+  r = await staff('PUT', `/api/admin/events/${copy.id}`, { rev: r.data.event.rev, name: 'Herbstmesse 2027', slug: 'herbst' });
+  r = await staff('PUT', `/api/admin/events/${copy.id}`, { rev: r.data.event.rev, name: 'Wintermesse', slug: 'herbst' });
+  assert.equal(r.data.event.slug, 'herbst');
+});
+
+test('Bestell-CSV in Ortszeit und deutsch, Bar kennt Allergene', async (t) => {
+  const { ev, staff, guest } = await setup(t, {});
+  const o = (await guest('POST', '/api/guest/orders', { eventId: ev.id, itemIds: ['brz'], idempotencyKey: 'csv1', channel: 'kiosk' })).data.order;
+  const csv = (await staff('GET', `/api/admin/events/${ev.id}/orders.csv`)).data;
+  assert.match(csv, /;Artikel;/);
+  const line = csv.split('\r\n').find((l) => l.startsWith(o.number));
+  assert.match(line, /;neu;/);
+  assert.match(line, /;offen;/);
+  assert.match(line, /;\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2};/);
+  assert.doesNotMatch(line, /T\d{2}:\d{2}.*Z/);
+  const bar = (await staff('GET', '/api/bar/state')).data;
+  assert.match(bar.event.drinks.find((d) => d.id === 'brz').allergens, /Gluten/);
+});
+
+test('Texte: Sponsorsatz ohne „Dein“, Begrüßung der Gruppe ohne Zeitfenster', () => {
+  const ev = { ...D.emptyEvent('x'), drinks: [] };
+  ev.settings.texts = { confirmSponsorLine: 'Dein {drink} geht aufs Haus. Gesponsert von {sponsoren}.' };
+  D.migrateItems(ev);
+  assert.equal(D.sponsorLine(ev, 'confirmSponsorLine', 'Grüne Brause', ['A']), 'Grüne Brause geht aufs Haus. Gesponsert von A.');
+  const g = { id: 'g', name: 'Gäste', label: 'Ehrengast', access: 'link', window: 'event', welcomeText: 'Während eures Treffens bestellt ihr bequem am Handy und werdet an der Bar bevorzugt.' };
+  assert.doesNotMatch(D.publicGroupInfo(g).welcomeText, /Treffens/);
+  assert.match(D.publicGroupInfo({ ...g, window: 'time', from: '2026-12-12T10:00', until: '2026-12-12T12:00' }).welcomeText, /Treffens/);
+});

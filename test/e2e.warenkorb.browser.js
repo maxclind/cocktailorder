@@ -47,7 +47,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     const kiosk = await kioskCtx.newPage();
     watch(kiosk, 'kiosk');
     await kiosk.goto(`${base}/kiosk`);
-    await kiosk.click('text=Zur Getränkekarte');
+    await kiosk.click('[data-act="menu"]');
     await kiosk.click('.drink:has-text("Gartenfizz")');
     await kiosk.click('[data-act="add"]');
     await kiosk.waitForSelector('.cart-bar >> text=1 Artikel');
