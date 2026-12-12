@@ -10,6 +10,7 @@ const DRINK_STATUSES = ['published', 'hidden'];
 const ORDER_STATUSES = ['new', 'in_progress', 'ready', 'picked_up', 'cancelled'];
 const ACTIVE_ORDER_STATUSES = ['new', 'in_progress', 'ready'];
 
+const OLD_PICKUP_HINT = 'Wir rufen deine Nummer an der Theke auf. Auf dem Monitor siehst du, wann dein Drink bereit ist.';
 const DEFAULT_TEXTS = {
   // {drink} = Drinkname, {sponsoren} = Sponsornamen ("A", "A und B", "A, B und C"), {name} = Rufname
   menuSponsorLine: 'Ein Drink von {sponsoren}',
@@ -17,7 +18,7 @@ const DEFAULT_TEXTS = {
   // Dasselbe für Snacks ({artikel} = Name des Snacks)
   menuSponsorLineSnack: 'Spendiert von {sponsoren}',
   confirmSponsorLineSnack: '{artikel} geht aufs Haus. Gesponsert von {sponsoren}.',
-  pickupHint: 'Wir rufen deine Nummer an der Theke auf. Auf dem Monitor siehst du, wann dein Drink bereit ist.',
+  pickupHint: 'Wir rufen deine Nummer an der Theke auf. Auf dem Monitor siehst du, wann deine Bestellung bereit ist.',
   confirmGreeting: 'Danke, {name}!',
   pauseMessage: 'Die Bar macht gerade eine kurze Pause. Bitte versuch es gleich noch einmal.',
   // Bezahlte Artikel (vorbereitet): {artikel} = Name, {preis} = Preis mit Währung
@@ -220,6 +221,8 @@ function migrateItems(event) {
   if (!s.currency) { s.currency = 'EUR'; changed = true; }
   if (s.maxItemsPerOrder == null) { s.maxItemsPerOrder = 1; changed = true; }
   if (s.maxDrinksPerOrder == null) { s.maxDrinksPerOrder = 1; changed = true; }
+  // Alter Standard-Abholhinweis sprach nur vom Drink; unverändert übernommene Texte auf den neutralen umstellen.
+  if (s.texts && s.texts.pickupHint === OLD_PICKUP_HINT) { s.texts.pickupHint = DEFAULT_TEXTS.pickupHint; changed = true; }
   if (s.texts) for (const k of ['menuSponsorLineSnack', 'confirmSponsorLineSnack']) if (s.texts[k] == null) { s.texts[k] = DEFAULT_TEXTS[k]; changed = true; }
   for (const d of event.drinks || []) {
     if (!('priceCents' in d)) {

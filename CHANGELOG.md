@@ -2,6 +2,9 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.16.2 – 2026-12-12
+- **Bestelltexte je Artikelart:** Am Gäste-iPad und Handy heißt der Bestellknopf nur bei einem Drink „Drink bestellen“, bei Snacks, Speisen und Fanartikeln „Jetzt bestellen“ (seit 1.15.0, jetzt mit Browser-Test abgesichert). Neu: Die Bestätigung am Handy sagt bei Bestellungen mit Snack, Speise oder Fanartikel „Deine Bestellung wird vorbereitet / ist abholbereit“ statt „Dein Drink“, der Hinweis zum Signalton ebenso. Die Überschrift zur Geschichte lautet ohne Drink „Warum gibt es das bei uns?“. Der Browser-Tab heißt „Bestellen“. Der Standard-Abholhinweis sagt „wann deine Bestellung bereit ist“; Veranstaltungen mit dem alten, unveränderten Standardtext werden beim Start umgestellt, eigene Texte bleiben.
+
 ## 1.16.1 – 2026-12-12
 - **Hilfe Spenden:** Klickweg für einen SumUp-Spendenlink mit frei wählbarem Betrag (Zahlungslinks → Offener Betrag, damit automatisch wiederverwendbar), auch als Hinweis am Feld „SumUp-Zahlungslink“ in der Administration.
 

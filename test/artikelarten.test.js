@@ -43,3 +43,16 @@ test('Gäste sehen Allergene mit Namen', () => {
   assert.deepEqual(pub.drinks.find((d) => d.id === 'f2').allergenNames, ['Sellerie']);
   assert.equal(pub.drinks.find((d) => d.id === 'm1').kind, 'merch');
 });
+
+test('Abholhinweis: alter Drink-Standard wird neutral, eigener Text bleibt (1.16.2)', () => {
+  const alt = 'Wir rufen deine Nummer an der Theke auf. Auf dem Monitor siehst du, wann dein Drink bereit ist.';
+  const ev = event();
+  ev.settings.texts.pickupHint = alt;
+  assert.ok(D.migrateItems(ev));
+  assert.equal(ev.settings.texts.pickupHint, D.DEFAULT_TEXTS.pickupHint);
+  assert.doesNotMatch(ev.settings.texts.pickupHint, /Drink/);
+  const eigen = event();
+  eigen.settings.texts.pickupHint = 'Dein Drink kommt gleich.';
+  D.migrateItems(eigen);
+  assert.equal(eigen.settings.texts.pickupHint, 'Dein Drink kommt gleich.');
+});
