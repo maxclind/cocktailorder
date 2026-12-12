@@ -129,7 +129,7 @@ test('Ablauf vom Einrichten bis zur Ausgabe', async (t) => {
   const o1 = r.data.order;
   assert.equal(o1.number, 'A-001');
   assert.equal(o1.callName, 'Alex');
-  assert.equal(o1.lines[0].sponsorText, 'Dein Gartenfizz geht aufs Haus. Gesponsert von verdigado eG.');
+  assert.equal(o1.lines[0].sponsorText, 'Gartenfizz geht aufs Haus. Gesponsert von verdigado eG.');
   r = await guest('POST', '/api/guest/orders', body);
   assert.equal(r.status, 200);
   assert.equal(r.data.replay, true);
@@ -951,7 +951,7 @@ test('Snacks und Bezahlung vorbereitet: Preis statt Sponsor, Zahlsperre, Bestand
   assert.equal(st.byKind.snack, 1);
   assert.equal(st.revenueBySeller[0].paidCents, 350);
   const csv = (await staff('GET', `/api/admin/events/${ev.id}/orders.csv`)).data;
-  assert.ok(csv.includes('Zahlstatus') && /"3,50";paid;Karte \(anderes Gerät\);/.test(csv), csv.split('\r\n').slice(0, 3).join('\n'));
+  assert.ok(csv.includes('Zahlstatus') && /"3,50";bezahlt;Karte \(anderes Gerät\);/.test(csv), csv.split('\r\n').slice(0, 3).join('\n'));
   // Positionen über mehrere Stationen: Bestellstatus wird abgeleitet
   r = await guest('POST', '/api/guest/orders', { eventId: ev.id, itemIds: [sn.id], idempotencyKey: 'p4', channel: 'kiosk' });
   const o4 = await app2.repo.findOrderByKey('p4');

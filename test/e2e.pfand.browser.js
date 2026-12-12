@@ -51,7 +51,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     const kiosk = await (await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true })).newPage();
     watch(kiosk, 'kiosk');
     await kiosk.goto(`${base}/kiosk`);
-    await kiosk.click('text=Zur Getränkekarte');
+    await kiosk.click('[data-act="menu"]');
     await kiosk.waitForSelector('.drink:has-text("Netzwerk-Mule") .drink-price >> text=2,00 € Pfand');
     await kiosk.click('.drink:has-text("Netzwerk-Mule")');
     await kiosk.click('.sheet [data-act="choose"]');
@@ -68,7 +68,15 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await bar.fill('input[type=password]', 'messe-bar-2026');
     await bar.press('input[type=password]', 'Enter');
     await bar.waitForSelector(`.order:has-text("${num}") >> text=inkl. Pfand`);
+    // Abholbereit, aber noch nicht bezahlt: „Ausgegeben“ gesperrt (1.16.4)
+    const oid = (await app.repo.listOrders({ eventId: ev.id })).find((x) => x.number === num).id;
+    await bar.evaluate((id) => fetch(`/api/bar/orders/${id}/status`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'ready' }) }), oid);
+    await bar.click('#tabs [data-tab="all"]');
+    await bar.waitForSelector(`.order:has-text("${num}") >> text=Erst bezahlen lassen`);
+    assert.equal(await bar.isDisabled(`.order:has-text("${num}") button:has-text("Ausgegeben")`), true);
+    step('Bar: Ausgegeben gesperrt, solange nicht bezahlt');
     await bar.click(`.order:has-text("${num}") >> [data-pay=paid]`);
+    await bar.waitForSelector(`.order:has-text("${num}") [data-do="picked_up"]`);
     await bar.waitForSelector(`.order:has-text("${num}") >> text=Pfand zurück (1 offen)`);
     step('Bar: Pfand an der Bestellung, Karte bezahlt');
 
@@ -107,6 +115,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await phone.waitForSelector(`h1 >> text=Beleg ${num}`);
     await phone.waitForSelector('text=Musterstadt');
     await phone.waitForSelector('text=Pfand zurück');
+    await phone.waitForSelector('text=Endbetrag nach Pfandrückgabe');
     await phone.waitForSelector('text=spendiert von');
     await shot(phone, '103-handy-beleg');
     step('Beleg: Verkäufer mit Anschrift, Pfand, Rückgabe, gesponserter Drink');
@@ -122,6 +131,10 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await admin.click('summary >> text=DATEV-Export');
     await admin.waitForSelector(`text=${seller.name} >> xpath=.. >> text=DATEV-Datei herunterladen`);
     await shot(admin, '104-admin-datev');
+    // Ohne Berater-/Mandantennummer: Hinweis statt roher Fehlerseite (1.16.4)
+    await admin.click(`text=${seller.name} >> xpath=.. >> text=DATEV-Datei herunterladen`);
+    await admin.waitForSelector('.toast >> text=/Berater|Mandant/');
+    assert.match(admin.url(), /\/admin/);
     step('Administration: DATEV-Bereich mit Verkäufer');
 
     assert.deepEqual(errors, []);

@@ -47,13 +47,13 @@ Mit mehreren Stationen lässt sich jedes Terminal einer Station zuordnen.
 - Bricht die Bar ab und der Gast zahlt trotzdem noch, zählt die Zahlung (es wird 10 Minuten nachgeschaut).
 - Terminal offline oder kein Internet: klare Meldung, die Bestellung bleibt offen. **Karte anderes Gerät** (z. B. mit der SumUp-App kassiert) und **Erlassen** gehen immer. Bargeld nimmt die App seit 1.15.0 nicht an.
 - Bestellungen mit Artikeln verschiedener Verkäufer: Laufen alle Verkäufer über ein gemeinsames Konto (`SUMUP_API_KEY`), kassiert ein Terminal ohne festen Verkäufer („alle Verkäufer“) die ganze Bestellung. Haben Verkäufer eigene Konten (`SUMUP_ACCOUNTS`), geht das nicht (ein Terminal gehört zu einem Konto); die Bar zeigt dann einen Hinweis und kassiert je Verkäufer an dessen Kartengerät („Karte anderes Gerät“).
-- Eine erfasste Erstattung („Erstattet …“) bleibt bestehen, auch wenn der Abgleich danach noch einmal „erfolgreich“ von SumUp liest.
+- Eine erfasste Erstattung („Geld erstattet? Festhalten …“) bleibt bestehen, auch wenn der Abgleich danach noch einmal „erfolgreich“ von SumUp liest.
 
 Der Stand-Server braucht keine aus dem Internet erreichbare Adresse: Er fragt das Ergebnis selbst ab, statt auf einen Rückruf (`return_url`) zu warten.
 
 ## Noch nicht enthalten
 
-Volle Erstattungen über die Schnittstelle (in der SumUp-App erstatten, in der App „Erstattet …“ mit Grund), Trinkgeld, Belege per E-Mail.
+Volle Erstattungen über die Schnittstelle (in der SumUp-App erstatten, in der App „Geld erstattet? Festhalten …“ mit Grund), Trinkgeld, Belege per E-Mail.
 
 ## Pfandrückgabe (seit 1.16.0)
 

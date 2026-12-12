@@ -46,7 +46,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
 
     const kiosk = await (await browser.newContext({ viewport: { width: 1180, height: 820 } })).newPage(); watch(kiosk, 'kiosk');
     await kiosk.goto(`${base}/kiosk`);
-    await kiosk.click('text=Zur Getränkekarte').catch(() => {});
+    await kiosk.click('[data-act="menu"]').catch(() => {});
     await kiosk.click('.drink >> nth=0'); await kiosk.click('text=Diesen Drink wählen'); await kiosk.click('button:has-text("Drink bestellen")');
     await kiosk.waitForSelector('.donation .qr');
     assert.equal(await kiosk.locator('.donation .donation-opt').count(), 3);

@@ -238,8 +238,8 @@
     return parts.length ? html`<div class="drink-price">${parts.join(' · ')}</div>` : '';
   }
   // Pflichthinweise über der Karte: nur Kartenzahlung, Jugendschutz
-  function legalNotes() {
-    const items = (ev() && ev().drinks) || [];
+  function legalNotes(shown) {
+    const items = shown || (ev() && ev().drinks) || [];
     const paid = items.some((d) => d.priceCents > 0 || d.depositCents > 0);
     const alcohol = items.some((d) => (d.kind || 'drink') === 'drink' && !d.alcoholFree);
     return html`${paid ? html`<p class="pay-note">💳 Bezahlung nur mit Karte oder Handy, kein Bargeld. Alle Preise sind Endpreise.</p>` : ''}${alcohol ? html`<p class="age-note">🔞 Alkoholische Drinks gibt es nur ab 18 Jahren. Bitte Ausweis bereithalten.</p>` : ''}`;
@@ -280,7 +280,7 @@
       ${orgs.length ? html`<div class="intro-orgs">${orgs.map((o) => html`<div class="card">
           ${o.logoUrl ? html`<img src="${o.logoUrl}" alt="${o.name}">` : ''}
           <h3>${o.name}</h3>${o.description ? html`<p class="muted">${o.description}</p>` : ''}</div>`)}</div>` : ''}
-      <div class="intro-actions"><button class="btn btn-primary btn-xl" data-act="menu">Zur Getränkekarte</button></div>
+      <div class="intro-actions"><button class="btn btn-primary btn-xl" data-act="menu">${((ev() && ev().drinks) || []).every(isDrink) ? 'Zur Getränkekarte' : 'Zur Karte'}</button></div>
     </div></section>`;
   }
 
@@ -318,7 +318,7 @@
         ${cats.map((c) => html`<button aria-pressed="${state.category === c.id}" data-cat="${c.id}">${c.name}</button>`)}
         ${hasAf && !cats.some((c) => /alkoholfrei/i.test(c.name)) ? html`<button aria-pressed="${state.category === 'af'}" data-cat="af">Alkoholfrei</button>` : ''}
       </nav>
-      ${legalNotes()}
+      ${legalNotes(drinks)}
       <div class="menu">${drinks.map((d) => html`
         <button class="drink ${d.soldOut ? 'soldout' : ''}" data-drink="${d.id}" aria-label="${d.name}${d.soldOut ? ', ausverkauft' : ''}">
           ${d.imageUrl ? html`<img class="drink-img" src="${d.imageUrl}" alt="">` : html`<div class="drink-noimg" aria-hidden="true">${KIND_ICON[d.kind] || (d.alcoholFree ? '🥤' : '🍹')}</div>`}
@@ -332,7 +332,7 @@
           </div>
         </button>`)}
       </div>
-      ${drinks.length === 0 ? html`<p class="empty">In dieser Kategorie gibt es gerade keine Drinks.</p>` : ''}
+      ${drinks.length === 0 ? html`<p class="empty">In dieser Kategorie gibt es gerade ${e.drinks.every(isDrink) ? 'keine Drinks' : 'nichts'}.</p>` : ''}
       ${privacyLink()}
       ${cartMode() && state.cart.length ? html`<div class="cart-spacer"></div>` : ''}
     </main>${renderCartBar()}${renderModal()}`;
@@ -538,7 +538,7 @@
       <p style="font-size:1.6rem;font-weight:800;margin:.25rem 0">${d.name}</p>
       ${choiceLabel(d) ? html`<p class="choice-text" style="font-size:1.2rem;margin:0 0 .5rem">${choiceLabel(d)}</p>` : ''}
       ${sponsorBlock(d, { big: true })}
-      ${d.priceText || d.depositText ? html`<p class="cart-total">Zu zahlen: <strong>${[d.priceText, d.volume, d.depositText].filter(Boolean).join(' · ')}</strong><br><span class="small muted">Bezahlt wird an der Theke, nur mit Karte oder Handy.</span></p>` : ''}
+      ${d.priceText || d.depositText ? html`<p class="cart-total">Zu zahlen: <strong>${d.priceCents ? money((d.priceCents || 0) + (d.depositCents || 0)) : d.depositText}</strong>${d.priceCents && d.depositCents ? html` <span class="small muted">(${d.priceText} + ${money(d.depositCents)} Pfand)</span>` : ''}${d.volume ? html` <span class="small muted">· ${d.volume}</span>` : ''}<br><span class="small muted">Bezahlt wird an der Theke, nur mit Karte oder Handy.</span></p>` : ''}
       ${privileged() ? html`<p class="member-note">★ ${accGroup().name}: Wir bereiten deine Bestellung bevorzugt zu.</p>${renderExtraDrinks(d)}` : ''}
       <form id="orderForm" class="stack" style="margin-top:1.25rem" autocomplete="off">
         <div class="field">

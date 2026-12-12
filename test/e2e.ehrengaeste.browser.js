@@ -61,7 +61,7 @@ const localStr = (ms) => { const d = new Date(ms); const p = (n) => String(n).pa
 
     const kiosk = await (await browser.newContext({ viewport: { width: 1180, height: 820 } })).newPage(); watch(kiosk, 'kiosk');
     await kiosk.goto(`${base}/kiosk`);
-    await kiosk.click('text=Zur Getränkekarte').catch(() => {});
+    await kiosk.click('[data-act="menu"]').catch(() => {});
     await kiosk.waitForSelector('.exclusive-banner');
     await kiosk.click('.drink >> nth=0');
     assert.equal(await kiosk.locator('button:has-text("Diesen Drink wählen")').isDisabled(), true);
