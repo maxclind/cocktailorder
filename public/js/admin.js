@@ -530,6 +530,7 @@
             ${f('Arbeitsschritte', area(`drinks.#${dr.id}.recipe.steps`, 'rows="3"'), '', true)}
             <div class="f wide"><span>${fe.paid ? 'Verkauf, Menge und Bestand' : 'Menge und Bestand'}</span>${fe.paid ? html`<small>Ohne Preis ist der Artikel kostenlos und braucht einen Sponsor. Mit Preis ist er kostenpflichtig; Sponsor nur, wenn im Modus „pro Drink“ ausdrücklich zugeordnet.</small>` : ''}</div>
             ${fe.paid ? f('Preis in € (leer = kostenlos)', html`<input type="text" inputmode="decimal" data-priceeuro="${dr.id}" value="${euro(dr.priceCents)}" placeholder="z. B. 3,50">`) : ''}
+            ${f('Menge für die Preisangabe', text(`drinks.#${dr.id}.volume`, 'maxlength="20" placeholder="z. B. 0,3 l"'), fe.paid ? 'Wird neben dem Preis gezeigt. Bei Getränken mit Preis Pflicht (Preisangabenverordnung).' : 'Freiwillig, z. B. 0,3 l.')}
             ${fe.paid ? f('Mehrwertsteuer', select(`drinks.#${dr.id}.vatRate`, [{ value: '19', label: '19 %' }, { value: '7', label: '7 %' }, { value: '0', label: '0 %' }], { empty: '– nicht angegeben –' })) : ''}
             ${fe.paid ? f('Verkäufer (bei Preis Pflicht)', select(`drinks.#${dr.id}.sellerOrgId`, orgOptions(), { empty: '– keiner –' })) : ''}
             ${fe.stations ? f('Station', select(`drinks.#${dr.id}.stationId`, stationOpts, { empty: false }), 'Wo der Artikel zubereitet bzw. ausgegeben wird.') : ''}
@@ -555,7 +556,7 @@
         <div class="form-grid">
           ${f('Artikel pro Bestellung', num('settings.maxItemsPerOrder', 'min="1" max="10" data-rerender'), 'Standard 1. Ab 2 sammeln Gäste ihre Auswahl in einem Warenkorb, z. B. ein Drink und ein Snack.')}
           ${(d.settings.maxItemsPerOrder || 1) > 1 ? f('davon höchstens Drinks', num('settings.maxDrinksPerOrder', `min="1" max="${d.settings.maxItemsPerOrder}"`), fe.groups ? 'Standard 1. Bevorzugte Gruppen haben ihre eigene Drink-Zahl, Snacks wie alle.' : 'Standard 1. Der Rest sind Snacks.') : ''}
-          ${fe.paid ? f('Bezahlung', select('settings.payment.mode', [{ value: 'manual', label: 'Von Hand an der Bar bestätigen' }, { value: 'sumup_cloud', label: 'SumUp-Kartenterminal (Solo)' }], { empty: false, rerender: true })) : ''}
+          ${fe.paid ? f('Bezahlung', select('settings.payment.mode', [{ value: 'manual', label: 'Karte an eigenem Gerät, an der Bar bestätigen' }, { value: 'sumup_cloud', label: 'SumUp-Kartenterminal (Solo)' }], { empty: false, rerender: true }), 'Nur Kartenzahlung. Die App nimmt kein Bargeld an, sonst bräuchte sie eine TSE (Kassensicherungsverordnung).') : ''}
           ${fe.paid ? f('Wann bezahlen?', select('settings.payment.timing', [{ value: 'at_pickup', label: 'Bei der Ausgabe' }, { value: 'before_preparation', label: 'Vor der Zubereitung' }], { empty: false }), 'Offene Zahlungen sperren den entsprechenden Schritt an der Bar.') : ''}
         </div>
       </section>
@@ -1147,6 +1148,9 @@ Bis bald am Stand!`;
     return html`<h2>Auswertung & Export</h2>
       <div class="row" style="margin-bottom:1rem"><button class="btn btn-sm" data-act="reload-stats">Aktualisieren</button>
         <a class="btn btn-sm" href="/api/admin/events/${d.id}/orders.csv">Bestellungen als CSV</a>
+        ${feat(d).paid ? html`<a class="btn btn-sm" href="/api/admin/events/${d.id}/umsaetze.csv">Umsätze je Position (Buchhaltung)</a><a class="btn btn-sm" href="/api/admin/events/${d.id}/umsaetze-summen.csv">Umsatzsummen je Verkäufer</a>` : ''}</div>
+      ${feat(d).paid ? html`<p class="small muted" style="margin:-.5rem 0 1rem">Nach jeder Veranstaltung mit Verkauf beide Umsatz-Dateien an die Buchhaltung beider Verkäufer geben. Sie werden dort 10 Jahre aufbewahrt. Veranstaltungen mit bezahlten Verkäufen lassen sich nicht löschen.</p>` : ''}
+      <div>
         <a class="btn btn-sm" href="/api/admin/events/${d.id}/export.json">Veranstaltung exportieren (JSON)</a></div>
       <div class="kpis">
         <div class="card kpi"><div class="v">${st.totalOrders}</div><div class="l">Bestellungen (ohne Storno/Test)</div></div>

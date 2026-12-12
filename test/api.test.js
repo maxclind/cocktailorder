@@ -951,7 +951,7 @@ test('Snacks und Bezahlung vorbereitet: Preis statt Sponsor, Zahlsperre, Bestand
   assert.equal(st.byKind.snack, 1);
   assert.equal(st.revenueBySeller[0].paidCents, 350);
   const csv = (await staff('GET', `/api/admin/events/${ev.id}/orders.csv`)).data;
-  assert.ok(csv.includes('Zahlstatus') && /"3,50";paid;manual;/.test(csv), csv.split('\r\n').slice(0, 3).join('\n'));
+  assert.ok(csv.includes('Zahlstatus') && /"3,50";paid;Karte \(anderes Gerät\);/.test(csv), csv.split('\r\n').slice(0, 3).join('\n'));
   // Positionen über mehrere Stationen: Bestellstatus wird abgeleitet
   r = await guest('POST', '/api/guest/orders', { eventId: ev.id, itemIds: [sn.id], idempotencyKey: 'p4', channel: 'kiosk' });
   const o4 = await app2.repo.findOrderByKey('p4');

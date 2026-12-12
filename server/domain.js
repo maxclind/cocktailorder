@@ -78,6 +78,10 @@ const PAYMENT_MODES = ['none', 'manual', 'sumup_cloud'];
 const PAYMENT_TIMINGS = ['at_pickup', 'before_preparation'];
 const PAYMENT_STATUSES = ['free', 'open', 'pending', 'paid', 'failed', 'waived', 'refunded'];
 const PAYMENT_SETTLED = ['free', 'paid', 'waived'];
+// Zahlungsarten. Die App nimmt kein Bargeld an (sonst wäre sie eine Kasse mit TSE-Pflicht nach § 146a AO):
+// sumup_cloud = Karte am gekoppelten SumUp-Terminal, card_external = Karte an einem anderen Gerät,
+// von Hand bestätigt. manual = Altbestand vor 1.15.0 (Zahlungsart unbekannt).
+const PAYMENT_METHOD_LABELS = { sumup_cloud: 'Karte (SumUp-Terminal)', card_external: 'Karte (anderes Gerät)', manual: 'von Hand bestätigt' };
 const DEFAULT_PAYMENT = { mode: 'none', timing: 'at_pickup', readers: [] };
 const DEFAULT_STATIONS = [{ id: 'bar', name: 'Bar' }];
 // Die 14 Hauptallergene nach LMIV (Anhang II)
@@ -691,6 +695,7 @@ function emptyDrink() {
     stock: null, // null = unbegrenzt, Zahl = Restbestand; bei 0 automatisch ausverkauft
     initialStock: null, // Startbestand für neue Veranstaltungen (Duplizieren)
     priceCents: null, // null = kostenlos; Ganzzahl in Cent = kostenpflichtig (Bezahlung vorbereitet)
+    volume: '', // Menge für die Preisangabe, z. B. „0,3 l“ oder „1 Stück“
     vatRate: null, // z. B. 19 oder 7
     sellerOrgId: null, // Verkäufer (ein SumUp-Konto gehört genau einem Händler), Pflicht bei Preis
     maxPerOrder: null, // höchstens so viele je Bestellung
@@ -923,6 +928,8 @@ function validateEvent(event) {
       if (!d.sellerOrgId) issues.push(issue(`drinks.${d.id}.sellerOrgId`, `Artikel ${label}: Bei einem Preis muss ein Verkäufer (Organisation) gewählt sein.`));
       else if (!orgs.some((o) => o.id === d.sellerOrgId)) issues.push(issue(`drinks.${d.id}.sellerOrgId`, `Artikel ${label}: Der Verkäufer gehört nicht mehr zur Veranstaltung.`));
       if (d.vatRate != null && ![0, 7, 19].includes(Number(d.vatRate))) issues.push(issue(`drinks.${d.id}.vatRate`, `Artikel ${label}: Mehrwertsteuersatz 0, 7 oder 19 %.`, 'warning'));
+      if (d.vatRate == null) issues.push(issue(`drinks.${d.id}.vatRate`, `Artikel ${label}: Steuersatz fehlt. Er wird für den Umsatz-Export gebraucht.`, 'warning'));
+      if ((d.kind || 'drink') === 'drink' && !String(d.volume || '').trim()) issues.push(issue(`drinks.${d.id}.volume`, `Artikel ${label}: Menge fehlt (z. B. 0,3 l). Bei Getränken mit Preis gehört sie zur Preisangabe.`, 'warning'));
       if (pay.mode === 'none') issues.push(issue(`settings.payment.mode`, `Artikel ${label} hat einen Preis, aber die Bezahlung ist aus. Bitte Bezahlart wählen oder den Preis entfernen.`));
     }
     if ((d.allergenCodes || []).some((c) => !ALLERGEN_IDS.includes(c))) issues.push(issue(`drinks.${d.id}.allergenCodes`, `Artikel ${label}: Unbekanntes Allergen.`));
@@ -1067,6 +1074,7 @@ function publicEventView(event) {
           choices: mach && M.recipeVolume(d) > 0 ? { virgin: mach.allowVirgin && M.virginPossible(d) } : null,
           priceCents: isPaidItem(d, event) ? d.priceCents : null,
           priceText: isPaidItem(d, event) ? formatPrice(d.priceCents, s.currency || 'EUR') : '',
+          volume: d.volume || '',
           allergenCodes: d.allergenCodes || [],
           maxPerOrder: d.maxPerOrder || null,
           sponsors: sp.map((o) => ({ id: o.id, name: o.name, logoUrl: o.logoUrl })),
@@ -1227,6 +1235,77 @@ function computeStats(event, orders, offerClicks, donationClicks) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Umsätze für die Buchhaltung (Einzelaufzeichnung je Position, ohne Personenbezug)
+
+// Brutto in Netto und Steuer zerlegen, auf Cent gerundet. rate null = nicht angegeben.
+function splitVat(grossCents, rate) {
+  if (!Number.isFinite(Number(rate)) || rate === null) return { netCents: null, vatCents: null };
+  const r = Number(rate);
+  const netCents = Math.round(grossCents / (1 + r / 100));
+  return { netCents, vatCents: grossCents - netCents };
+}
+
+// Eine Zeile je kostenpflichtiger Position echter Bestellungen (ohne Test), die bezahlt, erstattet
+// oder storniert-und-bezahlt ist. Erlassene und offene Bestellungen sind kein Umsatz und fehlen.
+function salesRows(event, orders) {
+  const orgName = (id) => (((event.organizations || []).find((o) => o.id === id)) || {}).name || '';
+  const rows = [];
+  for (const o of orders) {
+    const p = o.payment || {};
+    if (o.test || !p.amountCents || !['paid', 'refunded'].includes(p.status)) continue;
+    for (const l of o.lines) {
+      if (!(l.unitPriceCents > 0)) continue;
+      const qty = l.quantity || 1;
+      const gross = l.unitPriceCents * qty;
+      const { netCents, vatCents } = splitVat(gross, l.vatRate);
+      rows.push({
+        number: o.number,
+        paidAt: p.paidAt || o.createdAt,
+        seller: orgName(l.sellerOrgId),
+        sellerOrgId: l.sellerOrgId || null,
+        item: l.name,
+        kind: l.kind || 'drink',
+        quantity: qty,
+        unitPriceCents: l.unitPriceCents,
+        vatRate: l.vatRate == null ? null : Number(l.vatRate),
+        grossCents: gross,
+        netCents,
+        vatCents,
+        paymentStatus: p.status,
+        method: PAYMENT_METHOD_LABELS[p.method] || p.method || '',
+        transactionCode: p.transactionCode || '',
+        cancelled: o.status === 'cancelled',
+        cancelReason: o.cancelReason || '',
+        refundReason: p.refundReason || '',
+        refundedAt: p.refundedAt || null,
+      });
+    }
+  }
+  return rows.sort((a, b) => String(a.paidAt).localeCompare(String(b.paidAt)) || String(a.number).localeCompare(String(b.number)));
+}
+
+// Summen je Verkäufer und Steuersatz. Erstattete Positionen zählen nicht zum Umsatz und stehen
+// in einer eigenen Spalte.
+function salesTotals(rows) {
+  const m = new Map();
+  for (const r of rows) {
+    const k = `${r.sellerOrgId || ''}|${r.vatRate == null ? '' : r.vatRate}`;
+    if (!m.has(k)) m.set(k, { seller: r.seller, vatRate: r.vatRate, quantity: 0, grossCents: 0, netCents: 0, vatCents: 0, refundedCents: 0 });
+    const t = m.get(k);
+    if (r.paymentStatus === 'refunded') { t.refundedCents += r.grossCents; continue; }
+    t.quantity += r.quantity;
+    t.grossCents += r.grossCents;
+    if (r.netCents != null) { t.netCents += r.netCents; t.vatCents += r.vatCents; }
+  }
+  return [...m.values()].sort((a, b) => a.seller.localeCompare(b.seller) || (b.vatRate || 0) - (a.vatRate || 0));
+}
+
+// Hat die Veranstaltung echte Verkäufe? Dann darf sie wegen der Aufbewahrungspflicht nicht gelöscht werden.
+function hasRecordedSales(orders) {
+  return orders.some((o) => !o.test && o.payment && o.payment.amountCents > 0 && (['paid', 'refunded'].includes(o.payment.status) || (o.payment.attempts || []).some((a) => a.status === 'paid')));
+}
+
 module.exports = {
   uniqueSlug,
   DEFAULT_DONATION,
@@ -1245,6 +1324,11 @@ module.exports = {
   PAYMENT_TIMINGS,
   PAYMENT_STATUSES,
   PAYMENT_SETTLED,
+  PAYMENT_METHOD_LABELS,
+  splitVat,
+  salesRows,
+  salesTotals,
+  hasRecordedSales,
   DEFAULT_PAYMENT,
   ALLERGENS,
   ALLERGEN_IDS,

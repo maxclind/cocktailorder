@@ -725,6 +725,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       const cur = currentDrinks.get(d.id);
       if (cur) { base.soldOut = cur.soldOut; base.stock = cur.stock; }
       base.ingredients = (base.ingredients || []).map((x) => String(x).trim()).filter(Boolean);
+      base.volume = String(base.volume || '').trim().slice(0, 20);
       base.viaMachine = base.viaMachine !== false;
       base.sponsorOrgIds = [...new Set(base.sponsorOrgIds || [])];
       base.recipe = { amounts: '', steps: '', garnish: '', glass: '', ...(base.recipe || {}) };
@@ -1049,6 +1050,9 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     }
     const ev = await repo.getEvent(order.eventId);
     const before = order.status;
+    if (body.status === 'cancelled' && order.status !== 'cancelled' && order.payment && order.payment.status === 'paid' && String(body.reason || '').trim().length < 3) {
+      throw new HttpError(400, `Die Bestellung ${order.number} ist bezahlt. Bitte einen Grund für das Storno angeben.`, { code: 'reason_required' });
+    }
     if (changeStatus(order, body.status, String(body.station || '').slice(0, 30), body.reason, ev)) {
       await repo.updateOrder(order);
       if (!order.test && ev && (order.status === 'cancelled' || before === 'cancelled')) await adjustStock(ev, order, order.status === 'cancelled' ? +1 : -1);
@@ -1619,7 +1623,9 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     send(res, 200, { order });
   });
 
-  // Bezahlstatus von Hand setzen (Bezahlart „manual“; SumUp-Anbindung folgt später)
+  // Bezahlstatus von Hand setzen. Die App nimmt kein Bargeld an: „Bezahlt“ heißt hier immer
+  // „Karte an einem anderen Gerät“ (card_external). Erstattungen brauchen einen Grund, jede
+  // Änderung bleibt in payment.attempts mit Zeitstempel erhalten (GoBD: nachvollziehbar).
   route('POST', '/api/bar/orders/:id/payment', async (req, res, { params }) => {
     requireStaff(req);
     const body = await readJson(req);
@@ -1628,11 +1634,26 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     if (!['paid', 'waived', 'open', 'refunded'].includes(body.status)) throw new HttpError(400, 'Unbekannter Bezahlstatus');
     const p = order.payment || {};
     if (!p.amountCents) throw new HttpError(409, 'Diese Bestellung ist kostenlos.', { code: 'free' });
+    const reason = String(body.reason || '').trim().slice(0, 200);
+    const from = p.status;
+    if (from === body.status) { send(res, 200, { order }); return; }
+    if (from === 'pending') throw new HttpError(409, 'Am Terminal läuft gerade eine Zahlung. Bitte erst abbrechen.', { code: 'pending' });
+    if (body.status === 'paid' && !['open', 'failed'].includes(from)) throw new HttpError(409, 'Nur offene Bestellungen können als bezahlt markiert werden.');
+    if (body.status === 'waived' && !['open', 'failed'].includes(from)) throw new HttpError(409, 'Nur offene Bestellungen können erlassen werden. Bezahlte bitte erst erstatten.');
+    if (body.status === 'refunded') {
+      if (from !== 'paid') throw new HttpError(409, 'Nur bezahlte Bestellungen können erstattet werden.');
+      if (reason.length < 3) throw new HttpError(400, 'Bitte einen Grund für die Erstattung angeben.', { code: 'reason_required' });
+    }
+    if (body.status === 'open' && from === 'paid' && p.method === 'sumup_cloud') {
+      throw new HttpError(409, 'Mit SumUp bezahlt. Geld zurück bitte im SumUp-Konto erstatten und hier „Erstattet“ wählen.', { code: 'sumup_paid' });
+    }
+    if (body.status === 'open' && from === 'refunded') throw new HttpError(409, 'Erstattete Bestellungen bleiben erstattet.');
     p.status = body.status;
-    p.method = body.status === 'paid' ? 'manual' : p.method || null;
-    p.paidAt = body.status === 'paid' ? D.nowIso() : null;
+    if (body.status === 'paid') { p.method = 'card_external'; p.paidAt = D.nowIso(); }
+    if (body.status === 'open' || body.status === 'waived') { p.method = from === 'paid' ? null : p.method || null; p.paidAt = null; }
+    if (body.status === 'refunded') { p.refundedAt = D.nowIso(); p.refundReason = reason; }
     p.paidBy = String(body.station || '').slice(0, 30);
-    p.attempts = [...(p.attempts || []), { at: D.nowIso(), status: body.status, method: 'manual' }];
+    p.attempts = [...(p.attempts || []), { at: D.nowIso(), status: body.status, from, method: body.status === 'paid' ? 'card_external' : 'manual', by: p.paidBy, ...(reason ? { reason } : {}) }];
     order.payment = p;
     await repo.updateOrder(order);
     broadcast('orders', order.eventId);
@@ -1769,6 +1790,9 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     requireStaff(req, 'admin');
     const ev = await getEventOr404(params.id);
     if (ev.status === 'open') throw new HttpError(409, 'Eine geöffnete Veranstaltung kann nicht gelöscht werden. Bitte zuerst beenden.');
+    if (D.hasRecordedSales(await repo.listOrders({ eventId: ev.id }))) {
+      throw new HttpError(409, 'Diese Veranstaltung hat bezahlte Verkäufe. Sie bleibt wegen der Aufbewahrungspflicht erhalten (bis zu 10 Jahre). Den Umsatz-Export findest du unter „Auswertung & Export“.', { code: 'has_sales' });
+    }
     await repo.deleteEvent(ev.id);
     send(res, 200, { ok: true });
   });
@@ -1910,12 +1934,41 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     res.end(JSON.stringify(CBY.exportData(ev.drinks, { source: `Cocktailbestellung: ${ev.name}` }), null, 2));
   });
 
+  // Umsätze für die Buchhaltung: eine Zeile je Position (Einzelaufzeichnung) bzw. Summen je
+  // Verkäufer und Steuersatz. Ohne Rufnamen und Mitgliederbezug, ohne Testbestellungen.
+  const centsDe = (c) => (c == null ? '' : (c / 100).toFixed(2).replace('.', ','));
+  const localStamp = (iso) => {
+    if (!iso) return ['', ''];
+    const d = new Date(iso);
+    const two = (n) => String(n).padStart(2, '0');
+    return [`${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`, `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`];
+  };
+  function sendCsv(res, filename, header, rows) {
+    const csv = '\ufeff' + [header, ...rows].map((r) => r.map(csvEscape).join(';')).join('\r\n');
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${filename}"` });
+    res.end(csv);
+  }
+  route('GET', '/api/admin/events/:id/umsaetze.csv', async (req, res, { params }) => {
+    requireStaff(req, 'admin');
+    const ev = await getEventOr404(params.id);
+    const rows = D.salesRows(ev, await repo.listOrders({ eventId: ev.id }));
+    const header = ['Datum', 'Uhrzeit', 'Bestellnummer', 'Verkäufer', 'Artikel', 'Art', 'Menge', 'Einzelpreis brutto', 'Steuersatz %', 'Brutto', 'Netto', 'Umsatzsteuer', 'Zahlstatus', 'Zahlart', 'SumUp-Transaktionscode', 'Erstattet am', 'Erstattungsgrund', 'Bestellung storniert', 'Stornogrund'];
+    sendCsv(res, `umsaetze-${ev.slug}.csv`, header, rows.map((r) => [...localStamp(r.paidAt), r.number, r.seller, r.item, r.kind === 'snack' ? 'Snack' : 'Getränk', r.quantity, centsDe(r.unitPriceCents), r.vatRate == null ? '' : r.vatRate, centsDe(r.grossCents), centsDe(r.netCents), centsDe(r.vatCents), r.paymentStatus === 'refunded' ? 'erstattet' : 'bezahlt', r.method, r.transactionCode, localStamp(r.refundedAt).join(' ').trim(), r.refundReason, r.cancelled ? 'ja' : 'nein', r.cancelReason]));
+  });
+  route('GET', '/api/admin/events/:id/umsaetze-summen.csv', async (req, res, { params }) => {
+    requireStaff(req, 'admin');
+    const ev = await getEventOr404(params.id);
+    const totals = D.salesTotals(D.salesRows(ev, await repo.listOrders({ eventId: ev.id })));
+    const header = ['Verkäufer', 'Steuersatz %', 'Menge', 'Brutto', 'Netto', 'Umsatzsteuer', 'Erstattet brutto (nicht im Umsatz)'];
+    sendCsv(res, `umsaetze-summen-${ev.slug}.csv`, header, totals.map((t) => [t.seller, t.vatRate == null ? 'nicht angegeben' : t.vatRate, t.quantity, centsDe(t.grossCents), t.vatRate == null ? '' : centsDe(t.netCents), t.vatRate == null ? '' : centsDe(t.vatCents), centsDe(t.refundedCents)]));
+  });
+
   route('GET', '/api/admin/events/:id/orders.csv', async (req, res, { params }) => {
     requireStaff(req, 'admin');
     const ev = await getEventOr404(params.id);
     const header = ['Nummer', 'Status', 'Test', 'Mitglied', 'Organisation des Mitglieds', 'Bevorzugte Gruppe', 'Kanal', 'Rufname', 'Drink', 'Sponsoren', 'Sponsortext', 'Bestellt', 'Abholbereit', 'Ausgegeben', 'Storniert', 'Stornogrund', 'Summe', 'Zahlstatus', 'Zahlart', 'Verkäufer'];
     const orgName = (id) => ((ev.organizations.find((o) => o.id === id) || {}).name || '');
-    const rows = (await repo.listOrders({ eventId: ev.id })).map((o) => [o.number, o.status, o.test ? 'ja' : 'nein', o.member ? 'ja' : 'nein', o.memberOrg || '', o.priorityGroupName || o.guestGroupName || '', o.channel, o.callName, o.lines.map((l) => l.name).join(' + '), o.lines.map((l) => l.sponsors.map((s) => s.name).join(' & ')).join(' | '), o.lines.map((l) => l.sponsorText).join(' | '), o.createdAt, o.readyAt, o.pickedUpAt, o.cancelledAt, o.cancelReason, o.payment && o.payment.amountCents ? (o.payment.amountCents / 100).toFixed(2).replace('.', ',') : '0,00', (o.payment && o.payment.status) || 'free', (o.payment && o.payment.method) || '', [...new Set(o.lines.map((l) => orgName(l.sellerOrgId)).filter(Boolean))].join(' & ')]);
+    const rows = (await repo.listOrders({ eventId: ev.id })).map((o) => [o.number, o.status, o.test ? 'ja' : 'nein', o.member ? 'ja' : 'nein', o.memberOrg || '', o.priorityGroupName || o.guestGroupName || '', o.channel, o.callName, o.lines.map((l) => l.name).join(' + '), o.lines.map((l) => l.sponsors.map((s) => s.name).join(' & ')).join(' | '), o.lines.map((l) => l.sponsorText).join(' | '), o.createdAt, o.readyAt, o.pickedUpAt, o.cancelledAt, o.cancelReason, o.payment && o.payment.amountCents ? (o.payment.amountCents / 100).toFixed(2).replace('.', ',') : '0,00', (o.payment && o.payment.status) || 'free', (o.payment && (D.PAYMENT_METHOD_LABELS[o.payment.method] || o.payment.method)) || '', [...new Set(o.lines.map((l) => orgName(l.sellerOrgId)).filter(Boolean))].join(' & ')]);
     const csv = '﻿' + [header, ...rows].map((r) => r.map(csvEscape).join(';')).join('\r\n');
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="bestellungen-${ev.slug}.csv"` });
     res.end(csv);

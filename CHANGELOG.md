@@ -2,6 +2,13 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.15.0 – 2026-12-12
+- **Nur Kartenzahlung:** Die App nimmt kein Bargeld mehr an, damit sie keine Kasse mit TSE-Pflicht ist (§ 146a AO). An der Bar heißt „Bezahlt“ jetzt **💳 Karte bezahlt** bzw. neben dem SumUp-Terminal **Karte anderes Gerät** (statt „Bar bezahlt“); gespeichert wird die Zahlart „Karte (anderes Gerät)“. Hinweis „Nur Kartenzahlung, kein Bargeld annehmen“ an jeder offenen Zahlung.
+- **Bezahlte Verkäufe bleiben erhalten:** Veranstaltungen mit bezahlten Verkäufen lassen sich nicht mehr löschen. Storno einer bezahlten Bestellung nur mit Grund. Neu **Erstattet …** mit Pflichtgrund; mit SumUp bezahlte Bestellungen lassen sich nicht mehr „zurück auf offen“ setzen, erlassen nur offene. Jede Änderung steht mit Zeit, Station und Grund im Zahlungsverlauf.
+- **Umsatz-Export für die Buchhaltung** unter „Auswertung & Export“: „Umsätze je Position“ (Datum, Bestellnummer, Verkäufer, Artikel, Menge, Einzelpreis, Steuersatz, Brutto, Netto, Umsatzsteuer, Zahlart, SumUp-Transaktionscode, Erstattung, Storno; ohne Test, Rufnamen und Erlassenes) und „Umsatzsummen je Verkäufer“ je Steuersatz.
+- **Preisangaben:** neues Artikelfeld **Menge für die Preisangabe** (z. B. „0,3 l“). Gäste sehen Preis und Menge auf der Karte, im Drink und im Warenkorb, dazu „Bezahlung nur mit Karte oder Handy, kein Bargeld“. Die Prüfung meldet fehlende Menge (Getränke mit Preis) und fehlenden Steuersatz.
+- **Jugendschutz:** Hinweis „Alkoholische Drinks nur ab 18 Jahren“ über der Karte, „nur ab 18 Jahren“ im Drink, Marke **ab 18** an der Bar.
+
 ## 1.14.0 – 2026-12-11
 - **Kartenzahlung mit SumUp Solo:** Terminals in der Administration koppeln (Kopplungscode) oder von SumUp übernehmen, Zustand und Akku prüfen. An der Bar „💳 Karte am Terminal“: Betrag erscheint auf dem Solo, die Bestellung steht nach der Zahlung von selbst auf „bezahlt“. Abgelehnt, abgebrochen oder ohne Karte nach 2,5 Minuten → „fehlgeschlagen“ mit Grund. Der Server fragt das Ergebnis selbst ab und braucht keine öffentliche Adresse. Von Hand kassieren geht immer.
 - Zugang nur über Umgebungsvariablen (`SUMUP_API_KEY`, `SUMUP_MERCHANT_CODE` oder `SUMUP_ACCOUNTS` je Verkäufer), nie in der Datenbank. Anleitung docs/SUMUP.md.
