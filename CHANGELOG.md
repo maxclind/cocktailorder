@@ -2,6 +2,15 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.20.0 – 2026-12-13
+Planung, Etappe 2: Zutaten und Gebinde (Max 2026-12-13: Einheiten ml, g und Stück mit Umrechnung; mehrere Einkaufsquellen je Zutat; Preis aus Recherche per Importdatei oder einmal fest gesetzt). Nur das Planungsprogramm ändert sich; der Veranstaltungsserver und das Format des Veranstaltungspakets bleiben gleich.
+- **Grundeinheit je Zutat:** ml, g oder Stück. Gebinde, Portionen und Rezeptzeilen werden darin gerechnet (cl und l zu ml, kg zu g).
+- **Eigene Portionen:** z. B. „Sprühstoß = 0,1 ml“ oder „Dash = 0,8 ml“, einmal ausgemessen und im Rezept als Einheit nutzbar.
+- **Einkaufsquellen:** beliebig viele je Zutat mit Händler, Gebinde, Preis, Link, Stand und Notiz. **Kalkulationspreis** aus einer gewählten Quelle oder von Hand.
+- **Rezeptzeilen mit Menge und Einheit** („4 cl“, „2 Sprühstoß“, „0,5 Stück“, „10 g“). Passt die Einheit nicht zur Zutat, zeigt die Kalkulation das an. Der Mengentext für die Bar entsteht aus den Zeilen. Die Kalkulation im Formular rechnet das Planungsprogramm selbst (eine Rechnung statt zwei).
+- **Preise aus CSV importieren** (`Zutat;Händler;Gebinde;Einheit;Preis;Link;Datum;Notiz`) mit Vorschau je Zeile: neue Quelle, aktualisiert, unverändert oder Fehler. Gedacht für Preislisten, die Claude im Projekt recherchiert; die Planung selbst geht nicht ins Internet.
+- Vorhandene Zutaten (Gebinde in ml, Preis) und Rezeptzeilen in ml werden beim Lesen übernommen, ohne Umbau der Datei.
+
 ## 1.18.1 – 2026-12-13
 Pfand-Abschluss (Max 2026-12-13): Seit Rückgaben im Betrieb nur vermerkt werden können, darf am Ende keine Erstattung vergessen werden.
 - **Pfand-Übersicht in der Administration:** Unter „Übersicht & Öffnen“ steht bei Veranstaltungen mit Pfand ein Kasten **♻️ Pfand**: verkauft, erstattet, gespendet, noch draußen. Stehen Becher als zurückgegeben vermerkt, deren Erstattung noch aussteht, ist der Kasten gelb und listet die Bestellungen mit Nummer, Rufname, Becherzahl und Betrag (mit Hinweis, wenn die Erstattung bei SumUp ungeklärt ist).

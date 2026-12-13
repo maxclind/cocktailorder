@@ -18,6 +18,8 @@
     catalog: null, // { products, ingredients, feePercent, sellers, categories } aus /api/planung
     catalogOpen: null, // id des geöffneten Rezepts oder 'new'
     catalogShowArchived: false,
+    ingOpen: null, // id der geöffneten Zutat oder 'new'
+    csv: null, // { name, text, einheit, vorschau } beim Preisimport
   };
 
   const f = (label, input, help = '', wide = false) => html`<label class="f ${wide ? 'wide' : ''}"><span>${label}</span>${input}${help ? html`<small>${help}</small>` : ''}</label>`;
@@ -36,39 +38,6 @@
     return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : undefined;
   };
   const normName = (x) => String(x || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  // Gleiche Rechnung wie costOf/calc in server/planung/katalog.js
-  function costOf(x, ingredients) {
-    const byName = new Map((ingredients || []).filter((i) => i.packSizeMl > 0 && i.packPriceCents != null).map((i) => [normName(i.name), i]));
-    const extra = Number.isInteger(x.extraCostCents) ? x.extraCostCents : null;
-    const missing = [];
-    let recipeCents = null;
-    let source = 'none';
-    if (Number.isInteger(x.purchaseCents)) source = 'purchase';
-    else {
-      for (const it of ((x.recipe && x.recipe.items) || []).filter((i) => Number(i.amountMl) > 0)) {
-        const ing = byName.get(normName(it.name));
-        if (!ing) { missing.push(it.name); continue; }
-        recipeCents = (recipeCents || 0) + (Number(it.amountMl) * ing.packPriceCents) / ing.packSizeMl;
-      }
-      if (recipeCents != null) { recipeCents = Math.round(recipeCents); source = 'recipe'; }
-    }
-    const baseCents = source === 'purchase' ? x.purchaseCents : recipeCents;
-    return { costCents: baseCents == null && extra == null ? null : (baseCents || 0) + (extra || 0), baseCents, extraCents: extra, source, missing };
-  }
-  function calcOf({ priceCents, vatRate, costCents, feePercent, targetCostPercent }) {
-    const out = { netCents: null, vatCents: null, feeCents: null, marginCents: null, costPercent: null, suggestedPriceCents: null };
-    const vat = vatRate == null || vatRate === '' ? null : Number(vatRate);
-    if (targetCostPercent && costCents != null && vat != null) out.suggestedPriceCents = Math.ceil(Math.round((costCents / (targetCostPercent / 100)) * (1 + vat / 100)) / 10) * 10;
-    if (!priceCents || vat == null) return out;
-    out.netCents = Math.round((priceCents * 100) / (100 + vat));
-    out.vatCents = priceCents - out.netCents;
-    out.feeCents = Math.round((priceCents * (Number(feePercent) || 0)) / 100);
-    if (costCents != null) {
-      out.marginCents = out.netCents - costCents - out.feeCents;
-      out.costPercent = out.netCents > 0 ? Math.round((costCents / out.netCents) * 1000) / 10 : null;
-    }
-    return out;
-  }
   const pct = (v) => (v == null ? '–' : `${String(v).replace('.', ',')} %`);
   function calcPanel(cost, k, { priceCents, vatRate, feePercent }) {
     const src = { purchase: 'Einkaufspreis', recipe: 'Rezept', none: '' }[cost.source];
@@ -86,7 +55,8 @@
     } else rows.push(['Preis', 'kostenlos bzw. gesponsert']);
     if (k.suggestedPriceCents) rows.push(['Preisvorschlag aus Zielquote', eur(k.suggestedPriceCents)]);
     return html`<table class="t calc-table"><tbody>${rows.map(([a, b]) => html`<tr><td>${a}</td><td><strong>${b}</strong></td></tr>`)}</tbody></table>
-      ${cost.missing.length ? html`<p class="small" style="color:var(--danger);margin:.3rem 0 0">Ohne Einkaufspreis: ${cost.missing.join(', ')}. Preise unten unter „Einkaufspreise der Zutaten“ eintragen.</p>` : ''}`;
+      ${(cost.einheitFehler || []).length ? html`<p class="small" style="color:var(--danger);margin:.3rem 0 0">Einheit passt nicht: ${cost.einheitFehler.join('; ')}.</p>` : ''}
+      ${cost.missing.length ? html`<p class="small" style="color:var(--danger);margin:.3rem 0 0">Ohne Preis: ${[...new Set(cost.missing)].join(', ')}. Preise unten unter „Zutaten und Einkaufspreise“ eintragen.</p>` : ''}`;
   }
 
   // Seite
@@ -162,10 +132,13 @@
         <div class="f wide"><span>Für das Barteam</span></div>
         ${f('Glas', inp('glass', r.glass))}
         ${f('Garnitur', inp('garnish', r.garnish))}
-        ${f('Rezeptmengen (Text)', ta('amounts', r.amounts), 'Wird aus den Rezeptzeilen erzeugt, wenn welche da sind.', true)}
+        ${f('Rezeptmengen (Text)', ta('amounts', r.amounts), 'Wird beim Speichern aus den Rezeptzeilen erzeugt, wenn welche da sind.', true)}
         ${f('Arbeitsschritte', ta('steps', r.steps, 3), '', true)}
         <div class="f wide"><span>Rezept mit Mengen (Grundlage der Kalkulation und der Cocktailmaschine)</span>
-          <table class="t"><thead><tr><th>Zutat</th><th>ml</th><th>Alkohol %</th><th></th></tr></thead><tbody data-ritems>${(r.items || []).map((it) => ritemRow(it))}</tbody></table>
+          <datalist id="zutatNamen">${state.catalog.ingredients.map((i) => html`<option value="${i.name}"></option>`)}</datalist>
+          <datalist id="einheiten">${einheitenListe().map((x) => html`<option value="${x}"></option>`)}</datalist>
+          <table class="t"><thead><tr><th>Zutat</th><th>Menge</th><th>Einheit</th><th>Alkohol %</th><th></th></tr></thead><tbody data-ritems>${(r.items || []).map((it) => ritemRow(it))}</tbody></table>
+          <small>Einheit: ml, cl, l, g, kg, Stück oder eine Portion der Zutat (z. B. Sprühstoß), siehe „Zutaten und Einkaufspreise“.</small>
           <div><button type="button" class="btn btn-sm" data-act="catalog-add-ritem">+ Zutat</button></div></div>
         <div class="f wide"><span>Kalkulation (intern)</span></div>
         ${f('Einkaufspreis je Stück in € (Zukaufware)', money('purchaseCents', v.purchaseCents, 'z. B. 0,80'), 'Ersetzt die Rezeptkosten.')}
@@ -179,30 +152,43 @@
         ${f('Startbestand', html`<input type="number" name="initialStock" min="0" value="${v.initialStock == null ? '' : v.initialStock}" placeholder="unbegrenzt">`)}
         ${f('Höchstens pro Bestellung', html`<input type="number" name="maxPerOrder" min="1" value="${v.maxPerOrder == null ? '' : v.maxPerOrder}" placeholder="ohne Grenze">`)}
       </div>
-      <div data-calcbox>${productCalc(v)}</div>
+      <div data-calcbox>${productCalc(p ? { ...p, cost: p.cost, calc: p.calc } : null)}</div>
       <div class="row"><button class="btn btn-primary">Rezept speichern</button><button type="button" class="btn btn-ghost" data-act="catalog-cancel">Abbrechen</button><span class="spacer"></span>
         ${p ? html`<button type="button" class="btn btn-sm" data-catalogarchive="${p.id}">${p.archived ? 'Wiederherstellen' : 'Archivieren'}</button><button type="button" class="btn btn-sm btn-ghost" data-catalogdelete="${p.id}">Löschen</button>` : ''}</div>
     </form>`;
   }
-  const ritemRow = (it = {}) => html`<tr><td><input type="text" name="ri_name" value="${it.name || ''}" maxlength="80" placeholder="z. B. Weißer Rum"></td><td><input type="number" name="ri_ml" min="0" value="${it.amountMl || ''}" style="width:5rem"></td><td><input type="number" name="ri_alc" min="0" max="100" value="${it.alcohol || ''}" style="width:5rem"><input type="hidden" name="ri_hand" value="${it.hand ? '1' : ''}"></td><td><button type="button" class="btn btn-sm btn-ghost" data-act="catalog-del-ritem" aria-label="Zeile entfernen">✕</button></td></tr>`;
-  function productCalc(v) {
-    const c = state.catalog || { ingredients: [], feePercent: 1.39 };
-    const cost = costOf(v, c.ingredients);
-    const args = { priceCents: v.priceCents, vatRate: v.vatRate, feePercent: c.feePercent };
-    return calcPanel(cost, calcOf({ ...args, costCents: cost.costCents, targetCostPercent: v.targetCostPercent }), args);
+  const einheitenListe = () => [...new Set(['ml', 'cl', 'l', 'g', 'kg', 'Stück', ...state.catalog.ingredients.flatMap((i) => (i.portionen || []).map((p) => p.name))])];
+  const mengeIn = (v) => (v == null || v === '' || v === 0 ? '' : String(v).replace('.', ','));
+  const ritemRow = (it = {}) => html`<tr><td><input type="text" name="ri_name" value="${it.name || ''}" maxlength="80" placeholder="z. B. Weißer Rum" list="zutatNamen"></td><td><input type="text" inputmode="decimal" name="ri_menge" value="${mengeIn(it.menge)}" style="width:5rem" placeholder="4"></td><td><input type="text" name="ri_einheit" value="${it.einheit === 'stueck' ? 'Stück' : it.einheit || 'cl'}" list="einheiten" maxlength="30" style="width:7rem"></td><td><input type="number" name="ri_alc" min="0" max="100" value="${it.alcohol || ''}" style="width:5rem"><input type="hidden" name="ri_hand" value="${it.hand ? '1' : ''}"></td><td><button type="button" class="btn btn-sm btn-ghost" data-act="catalog-del-ritem" aria-label="Zeile entfernen">✕</button></td></tr>`;
+  // Kalkulation kommt vom Planungsprogramm (eine Rechnung, katalog.js); view = { cost, calc, priceCents, vatRate }
+  function productCalc(view) {
+    if (!view || !view.cost) return html`<p class="small muted">Die Kalkulation erscheint beim Ausfüllen.</p>`;
+    return calcPanel(view.cost, view.calc, { priceCents: view.priceCents, vatRate: view.vatRate, feePercent: state.catalog.feePercent });
+  }
+  let calcTimer = null;
+  function refreshCalc(form) {
+    clearTimeout(calcTimer);
+    calcTimer = setTimeout(async () => {
+      const { product } = readProductForm(form);
+      try {
+        const view = await api('/api/kalkulation', { method: 'POST', body: { product } });
+        const box = form.querySelector('[data-calcbox]');
+        if (box) box.innerHTML = String(productCalc(view));
+      } catch { /* nächste Eingabe versucht es erneut */ }
+    }, 250);
   }
   function readProductForm(form) {
     const fd = new FormData(form);
     const get = (k) => String(fd.get(k) || '');
-    const names = fd.getAll('ri_name'); const mls = fd.getAll('ri_ml'); const alcs = fd.getAll('ri_alc'); const hands = fd.getAll('ri_hand');
-    const items = names.map((n, i) => ({ name: String(n).trim(), amountMl: Math.max(0, Math.round(Number(mls[i]) || 0)), alcohol: Math.max(0, Number(alcs[i]) || 0), hand: !!hands[i] })).filter((x) => x.name);
+    const names = fd.getAll('ri_name'); const mengen = fd.getAll('ri_menge'); const einheiten = fd.getAll('ri_einheit'); const alcs = fd.getAll('ri_alc'); const hands = fd.getAll('ri_hand');
+    const items = names.map((n, i) => ({ name: String(n).trim(), menge: Number(String(mengen[i]).replace(',', '.')) || 0, einheit: String(einheiten[i] || 'ml').trim() || 'ml', alcohol: Math.max(0, Number(alcs[i]) || 0), hand: !!hands[i] })).filter((x) => x.name);
     const num = (k) => (get(k) === '' ? null : Number(get(k)));
     const p = {
       name: get('name').trim(), kind: get('kind'), vatRate: get('vatRate') === '' ? null : Number(get('vatRate')), categoryName: get('categoryName'),
       shortDescription: get('shortDescription'), ingredients: get('ingredients').split(/\n|,/).map((x) => x.trim()).filter(Boolean), allergens: get('allergens'),
       volume: get('volume'), alcoholFree: fd.get('alcoholFree') === 'on', alcoholNote: get('alcoholNote'), barcode: get('barcode'), allergenCodes: fd.getAll('allergenCodes'),
       imageUrl: get('imageUrl'), story: get('story'),
-      recipe: { glass: get('glass'), garnish: get('garnish'), amounts: items.length ? PL.amountsText(items) : get('amounts'), steps: get('steps'), items },
+      recipe: { glass: get('glass'), garnish: get('garnish'), amounts: get('amounts'), steps: get('steps'), items },
       purchaseCents: parseEuro(get('purchaseCents')), extraCostCents: parseEuro(get('extraCostCents')), targetCostPercent: num('targetCostPercent'), note: get('note'),
       priceCents: parseEuro(get('priceCents')), depositCents: parseEuro(get('depositCents')), sellerName: get('sellerName'), initialStock: num('initialStock'), maxPerOrder: num('maxPerOrder'),
     };
@@ -210,26 +196,110 @@
     return { product: p, bad };
   }
 
+  // Zutaten und Einkaufspreise (Etappe 2): Grundeinheit, Portionen, Quellen, Kalkulationspreis, CSV-Import
+  const EINHEIT_NAME = { ml: 'ml', g: 'g', stueck: 'Stück' };
+  const zahlText = (n) => (n == null ? '' : String(n).replace('.', ','));
+  const preisText = (i) => {
+    if (!i.preis) return 'kein Preis';
+    const je = i.einheit === 'stueck' ? i.preis.preisCents / i.preis.gebinde : (i.preis.preisCents * (i.einheit === 'ml' ? 10 : 100)) / i.preis.gebinde;
+    return `${eur(i.preis.preisCents)} je ${zahlText(i.preis.gebinde)} ${EINHEIT_NAME[i.einheit]}${i.preis.quelle ? ` (${i.preis.quelle})` : ' (von Hand)'} · ${eur(Math.round(je))} je ${i.einheit === 'stueck' ? 'Stück' : i.einheit === 'ml' ? '10 ml' : '100 g'}`;
+  };
   function ingredientSection(c) {
     const known = new Set(c.ingredients.map((i) => normName(i.name)));
     const missing = [...new Set(c.products.filter((p) => !p.archived).flatMap((p) => p.cost.missing))].filter((n) => !known.has(normName(n)));
-    return html`<section class="card stack"><h3 style="margin:0">Einkaufspreise der Zutaten</h3>
-      <p class="small muted" style="margin:0">Preis je Gebinde (z. B. 0,7-l-Flasche = 700 ml). Die Kalkulation verbindet Zutaten über den Namen mit den Rezeptzeilen.</p>
-      <form id="ingredientForm" class="stack">
-        <table class="t"><thead><tr><th>Zutat</th><th>Gebinde in ml</th><th>Preis je Gebinde in €</th><th>je 10 ml</th><th></th></tr></thead>
-          <tbody data-ingrows>${c.ingredients.map((i) => ingRow(i))}</tbody></table>
-        <div class="row"><button type="button" class="btn btn-sm" data-act="ingredient-add">+ Zutat</button>
-          ${missing.length ? html`<button type="button" class="btn btn-sm" data-act="ingredient-missing" data-names="${missing.join('\n')}">${missing.length} fehlende aus den Rezepten ergänzen</button>` : ''}</div>
-        <div class="form-grid">${f('Kartengebühr je Zahlung in %', html`<input type="text" inputmode="decimal" name="feePercent" value="${String(c.feePercent).replace('.', ',')}">`, 'SumUp-Standard 1,39 %. Geht in den Deckungsbeitrag ein.')}</div>
-        <div><button class="btn btn-primary">Zutatenpreise speichern</button></div>
-      </form></section>`;
+    return html`<section class="card stack"><div class="row"><h3 style="margin:0">Zutaten und Einkaufspreise (${c.ingredients.length})</h3><span class="spacer"></span>
+        <button class="btn btn-sm btn-primary" data-act="ingredient-new">+ Neue Zutat</button></div>
+      <p class="small muted" style="margin:0">Jede Zutat hat eine Grundeinheit (ml, g oder Stück), beliebig viele Einkaufsquellen und einen Kalkulationspreis: aus einer gewählten Quelle oder von Hand. Eigene Portionen wie „Sprühstoß“ oder „Dash“ einmal ausmessen und in ml eintragen. Rezeptzeilen werden über den Namen verbunden.</p>
+      ${missing.length ? html`<div class="row"><span class="small">Ohne Zutat in der Liste: ${missing.join(', ')}</span><button class="btn btn-sm" data-act="ingredient-missing" data-names="${missing.join('\n')}">${missing.length} anlegen</button></div>` : ''}
+      ${state.ingOpen === 'new' ? ingredientForm(null) : ''}
+      ${c.ingredients.map((i) => html`<div class="list-item">
+        <div class="list-head"><h3>${i.name}</h3><span class="small muted">${EINHEIT_NAME[i.einheit]}${(i.portionen || []).length ? ` · ${i.portionen.map((p) => `${p.name} = ${zahlText(p.menge)} ${EINHEIT_NAME[i.einheit]}`).join(', ')}` : ''} · ${(i.quellen || []).length} Quelle${(i.quellen || []).length === 1 ? '' : 'n'} · ${preisText(i)}</span>
+          <span class="spacer"></span><button class="btn btn-sm" data-ingedit="${i.id}">${state.ingOpen === i.id ? 'Zuklappen' : 'Bearbeiten'}</button></div>
+        ${state.ingOpen === i.id ? ingredientForm(i) : ''}</div>`)}
+      <form id="feeForm" class="row" style="border-top:1px solid var(--line);padding-top:.6rem">${f('Kartengebühr je Zahlung in %', html`<input type="text" inputmode="decimal" name="feePercent" value="${String(c.feePercent).replace('.', ',')}" style="width:6rem">`, 'SumUp-Standard 1,39 %. Geht in den Deckungsbeitrag ein.')}<button class="btn btn-sm">Speichern</button></form>
+    </section>
+    ${csvSection()}`;
   }
-  const ingRow = (i = {}) => html`<tr><td><input type="hidden" name="i_id" value="${i.id || ''}"><input type="text" name="i_name" value="${i.name || ''}" maxlength="80"></td>
-    <td><input type="number" name="i_pack" min="1" value="${i.packSizeMl || ''}" placeholder="700" style="width:6rem"></td>
-    <td><input type="text" inputmode="decimal" name="i_price" value="${euroIn(i.packPriceCents)}" placeholder="14,00" style="width:6rem"></td>
-    <td class="small muted">${i.packSizeMl && i.packPriceCents != null ? eur(Math.round((i.packPriceCents * 10) / i.packSizeMl)) : ''}</td>
-    <td><button type="button" class="btn btn-sm btn-ghost" data-act="ingredient-remove" aria-label="Zutat entfernen">✕</button></td></tr>`;
-
+  function ingredientForm(i) {
+    const v = i || { einheit: 'ml', portionen: [], quellen: [], kalkulation: {} };
+    const k = v.kalkulation || {};
+    const eh = EINHEIT_NAME[v.einheit];
+    return html`<form class="stack" data-ingform="${i ? i.id : 'new'}" style="margin-top:.75rem">
+      <div class="form-grid">
+        ${f('Name', html`<input type="text" name="name" value="${v.name || ''}" maxlength="80" required>`)}
+        ${f('Grundeinheit', html`<select name="einheit">${['ml', 'g', 'stueck'].map((x) => html`<option value="${x}" ${v.einheit === x ? 'selected' : ''}>${EINHEIT_NAME[x]}</option>`)}</select>`, 'Gebinde, Portionen und Rezeptzeilen werden darin gerechnet. cl und l passen zu ml, kg zu g.')}
+      </div>
+      <div class="f wide"><span>Eigene Portionen</span>
+        <table class="t"><thead><tr><th>Name</th><th>entspricht (${eh})</th><th></th></tr></thead><tbody data-portionen>${(v.portionen || []).map((p) => portionRow(p))}</tbody></table>
+        <div><button type="button" class="btn btn-sm" data-act="portion-add">+ Portion</button></div>
+        <small>Beispiel: Sprühstoß = 0,1 ml. So messen: Zerstäuber wiegen, 20 Mal sprühen, wieder wiegen, Differenz durch 20 (1 g ≈ 1 ml).</small></div>
+      <div class="f wide"><span>Einkaufsquellen und Kalkulationspreis</span>
+        <table class="t"><thead><tr><th>Kalk.</th><th>Händler</th><th>Gebinde (${eh})</th><th>Preis €</th><th>Link</th><th>Stand</th><th>Notiz</th><th></th></tr></thead>
+          <tbody data-quellen>${(v.quellen || []).map((q) => quelleRow(q, k.quelleId === q.id))}</tbody></table>
+        <div><button type="button" class="btn btn-sm" data-act="quelle-add">+ Quelle</button></div>
+        <label class="check"><input type="radio" name="kalk" value="" ${k.quelleId ? '' : 'checked'}> Preis von Hand:</label>
+        <div class="row"><input type="text" inputmode="decimal" name="handGebinde" value="${zahlText(k.gebinde)}" placeholder="Gebinde in ${eh}, z. B. 700" style="width:12rem"><input type="text" inputmode="decimal" name="handPreis" value="${euroIn(k.preisCents)}" placeholder="Preis €, z. B. 14,00" style="width:10rem"></div>
+        <small>Mit „Kalk.“ eine Quelle als Kalkulationspreis wählen: Ändert sich ihr Preis (z. B. durch einen Import), ändert sich die Kalkulation mit.</small></div>
+      <div class="row"><button class="btn btn-primary">Zutat speichern</button><button type="button" class="btn btn-ghost" data-act="ingredient-cancel">Abbrechen</button><span class="spacer"></span>
+        ${i ? html`<button type="button" class="btn btn-sm btn-ghost" data-ingdelete="${i.id}">Löschen</button>` : ''}</div>
+    </form>`;
+  }
+  const portionRow = (p = {}) => html`<tr><td><input type="text" name="p_name" value="${p.name || ''}" maxlength="30" placeholder="z. B. Sprühstoß"></td><td><input type="text" inputmode="decimal" name="p_menge" value="${zahlText(p.menge)}" placeholder="0,1" style="width:6rem"></td><td><button type="button" class="btn btn-sm btn-ghost" data-act="row-remove" aria-label="Zeile entfernen">✕</button></td></tr>`;
+  let quelleSeq = 0;
+  const quelleRow = (q = {}, kalk = false) => {
+    const key = q.id || `neu${(quelleSeq += 1)}`;
+    return html`<tr><td><input type="radio" name="kalk" value="${key}" ${kalk ? 'checked' : ''} aria-label="Als Kalkulationspreis"><input type="hidden" name="q_id" value="${key}"></td>
+      <td><input type="text" name="q_haendler" value="${q.haendler || ''}" maxlength="80" placeholder="z. B. Metro" style="width:8rem"></td>
+      <td><input type="text" inputmode="decimal" name="q_gebinde" value="${zahlText(q.gebinde)}" style="width:5rem"></td>
+      <td><input type="text" inputmode="decimal" name="q_preis" value="${euroIn(q.preisCents)}" style="width:5rem"></td>
+      <td>${q.link ? html`<a href="${q.link}" target="_blank" rel="noopener noreferrer" title="${q.link}">↗</a> ` : ''}<input type="url" name="q_link" value="${q.link || ''}" placeholder="https://…" style="width:8rem"></td>
+      <td><input type="date" name="q_datum" value="${q.datum || ''}"></td>
+      <td><input type="text" name="q_notiz" value="${q.notiz || ''}" maxlength="200" style="width:8rem"></td>
+      <td><button type="button" class="btn btn-sm btn-ghost" data-act="row-remove" aria-label="Quelle entfernen">✕</button></td></tr>`;
+  };
+  function readIngredientForm(form) {
+    const fd = new FormData(form);
+    const num = (x) => { const t = String(x || '').trim().replace(',', '.'); return t === '' ? null : Number(t); };
+    const pn = fd.getAll('p_name'); const pm = fd.getAll('p_menge');
+    const ids = fd.getAll('q_id'); const h = fd.getAll('q_haendler'); const g = fd.getAll('q_gebinde'); const pr = fd.getAll('q_preis'); const l = fd.getAll('q_link'); const d = fd.getAll('q_datum'); const n = fd.getAll('q_notiz');
+    const quellen = ids.map((id, x) => ({ id: /^qul_/.test(id) ? id : undefined, key: id, haendler: String(h[x] || '').trim(), gebinde: num(g[x]), preisCents: parseEuro(pr[x]), link: l[x], datum: d[x], notiz: n[x] }))
+      .filter((q) => q.haendler || q.preisCents != null); // leere Zeilen verwirft auch das Planungsprogramm
+    const bad = quellen.some((q) => q.preisCents === undefined) || parseEuro(fd.get('handPreis')) === undefined;
+    const kalk = String(fd.get('kalk') || '');
+    return {
+      bad,
+      kalkKey: kalk,
+      zutat: {
+        name: String(fd.get('name') || '').trim(), einheit: fd.get('einheit'),
+        portionen: pn.map((name, x) => ({ name, menge: num(pm[x]) })).filter((p) => String(p.name).trim()),
+        quellen,
+        kalkulation: { quelleId: null, gebinde: num(fd.get('handGebinde')), preisCents: parseEuro(fd.get('handPreis')) },
+      },
+    };
+  }
+  function csvSection() {
+    const v = state.csv;
+    const zs = v && v.vorschau && v.vorschau.zusammenfassung;
+    const AKTION = { neu: 'neue Quelle', aktualisiert: 'Preis aktualisiert', gleich: 'unverändert', fehler: 'Fehler' };
+    return html`<section class="card stack"><h3 style="margin:0">Preise aus CSV importieren</h3>
+      <p class="small muted" style="margin:0">Für recherchierte Preise (z. B. von Claude): Kopfzeile <code>Zutat;Händler;Gebinde;Einheit;Preis;Link;Datum;Notiz</code>, eine Zeile je Angebot. Gleicher Händler mit gleichem Gebinde aktualisiert die Quelle, sonst kommt eine neue dazu. Unbekannte Zutaten werden angelegt; ihre erste Quelle wird Kalkulationspreis. Erst Vorschau, dann übernehmen.</p>
+      <div class="row"><label class="btn btn-sm">CSV-Datei wählen <input type="file" id="csvFile" accept=".csv,text/csv,text/plain" hidden></label>
+        <label class="small">Grundeinheit neuer Zutaten ohne Einheit: <select id="csvEinheit">${['ml', 'g', 'stueck'].map((x) => html`<option value="${x}" ${(state.csvEinheit || 'ml') === x ? 'selected' : ''}>${EINHEIT_NAME[x]}</option>`)}</select></label></div>
+      ${zs ? html`<div class="stack" style="border-top:1px solid var(--line);padding-top:.6rem">
+        <strong>Vorschau: ${v.name}</strong>
+        <p class="small" style="margin:0">${zs.neueZutaten} neue Zutaten, ${zs.neueQuellen} neue Quellen, ${zs.aktualisiert} Preise aktualisiert, ${zs.gleich} unverändert${zs.fehler ? `, ${zs.fehler} Zeilen mit Fehler (werden übersprungen)` : ''}. ${zs.kalkulationGeaendert ? `${zs.kalkulationGeaendert} Kalkulationspreise ändern sich.` : ''}</p>
+        <table class="t"><thead><tr><th>Zeile</th><th>Zutat</th><th>Händler</th><th>Gebinde</th><th>Preis</th><th>Ergebnis</th></tr></thead><tbody>
+          ${v.vorschau.zeilen.map((z) => html`<tr><td>${z.zeile}</td><td>${z.zutat}${z.neueZutat ? html` <span class="pill">neu</span>` : ''}</td><td>${z.haendler}</td><td>${z.gebindeText || ''}</td><td>${z.preisCents != null ? eur(z.preisCents) : ''}</td><td>${z.aktion === 'fehler' ? html`<span style="color:var(--danger)">${z.fehler}</span>` : AKTION[z.aktion]}${z.kalkulation ? ' · Kalkulation' : ''}</td></tr>`)}
+        </tbody></table>
+        <div class="row">${zs.neueQuellen + zs.aktualisiert ? html`<button class="btn btn-primary btn-sm" data-act="csv-apply">Übernehmen</button>` : ''}<button class="btn btn-sm btn-ghost" data-act="csv-cancel">Schließen</button></div>
+      </div>` : ''}
+    </section>`;
+  }
+  async function csvVorschau() {
+    const v = state.csv;
+    v.vorschau = await api('/api/quellen/vorschau', { method: 'POST', body: { csv: v.text, einheit: v.einheit } });
+    render();
+  }
 
   function render() {
     main.innerHTML = String(viewPage());
@@ -256,13 +326,27 @@
       if (ds.catalogedit) { state.catalogOpen = state.catalogOpen === ds.catalogedit ? null : ds.catalogedit; render(); return; }
       if (ds.act === 'catalog-add-ritem') { b.closest('form').querySelector('[data-ritems]').insertAdjacentHTML('beforeend', String(ritemRow())); return; }
       if (ds.act === 'catalog-del-ritem') { const form = b.closest('form'); b.closest('tr').remove(); form.dispatchEvent(new Event('input', { bubbles: true })); return; }
-      if (ds.act === 'ingredient-add') { b.closest('form').querySelector('[data-ingrows]').insertAdjacentHTML('beforeend', String(ingRow())); return; }
-      if (ds.act === 'ingredient-remove') { b.closest('tr').remove(); return; }
+      if (ds.act === 'ingredient-new') { state.ingOpen = 'new'; render(); return; }
+      if (ds.act === 'ingredient-cancel') { state.ingOpen = null; render(); return; }
+      if (ds.ingedit) { state.ingOpen = state.ingOpen === ds.ingedit ? null : ds.ingedit; render(); return; }
+      if (ds.act === 'portion-add') { b.closest('form').querySelector('[data-portionen]').insertAdjacentHTML('beforeend', String(portionRow())); return; }
+      if (ds.act === 'quelle-add') { b.closest('form').querySelector('[data-quellen]').insertAdjacentHTML('beforeend', String(quelleRow())); return; }
+      if (ds.act === 'row-remove') { b.closest('tr').remove(); return; }
       if (ds.act === 'ingredient-missing') {
-        const body = b.closest('form').querySelector('[data-ingrows]');
-        for (const name of ds.names.split('\n')) body.insertAdjacentHTML('beforeend', String(ingRow({ name })));
-        b.remove();
-        return;
+        const r = await api('/api/zutaten', { method: 'POST', body: { namen: ds.names.split('\n') } });
+        state.catalog = r.planung; render(); toast(`${r.angelegt} Zutaten angelegt. Preise bei den Zutaten eintragen.`, 'ok'); return;
+      }
+      if (ds.ingdelete) {
+        const z = state.catalog.ingredients.find((x) => x.id === ds.ingdelete);
+        if (!window.confirm(`Zutat „${z.name}“ mit allen Quellen löschen?`)) return;
+        const r = await api(`/api/zutaten/${z.id}`, { method: 'DELETE' });
+        state.ingOpen = null; state.catalog = r.planung; render(); toast('Zutat gelöscht.', 'ok'); return;
+      }
+      if (ds.act === 'csv-cancel') { state.csv = null; render(); return; }
+      if (ds.act === 'csv-apply') {
+        const r = await api('/api/quellen/import', { method: 'POST', body: { csv: state.csv.text, einheit: state.csv.einheit } });
+        state.csv = null; state.catalog = r.planung; render();
+        toast(`Übernommen: ${r.zusammenfassung.neueQuellen} neue Quellen, ${r.zusammenfassung.aktualisiert} Preise aktualisiert.`, 'ok', 6000); return;
       }
       if (ds.catalogarchive) {
         const p = productOf(ds.catalogarchive);
@@ -293,13 +377,24 @@
         state.catalogOpen = null; await load(); render(); toast('Rezept gespeichert.', 'ok');
         return;
       }
-      if (form.id === 'ingredientForm') {
-        const fd = new FormData(form);
-        const ids = fd.getAll('i_id'); const packs = fd.getAll('i_pack'); const prices = fd.getAll('i_price');
-        const ingredients = fd.getAll('i_name').map((name, i) => ({ id: ids[i] || undefined, name: String(name).trim(), packSizeMl: Number(packs[i]) || null, packPriceCents: parseEuro(prices[i]) })).filter((x) => x.name);
-        if (ingredients.some((x) => x.packPriceCents === undefined)) { toast('Bitte Preise in Euro angeben, z. B. 14,00.', 'error'); return; }
-        await api('/api/zutaten', { method: 'PUT', body: { ingredients, feePercent: fd.get('feePercent') } });
-        await load(); render(); toast('Zutatenpreise gespeichert.', 'ok');
+      if (form.dataset.ingform) {
+        const { zutat, bad, kalkKey } = readIngredientForm(form);
+        if (bad) { toast('Bitte Preise in Euro angeben, z. B. 14,00.', 'error'); return; }
+        const id = form.dataset.ingform;
+        // Neue Quellen bekommen ihre Kennung erst beim Speichern: Auswahl „Kalk.“ danach zuordnen
+        const idx = /^qul_/.test(kalkKey) ? -1 : zutat.quellen.findIndex((q) => q.key === kalkKey);
+        if (/^qul_/.test(kalkKey)) zutat.kalkulation.quelleId = kalkKey;
+        zutat.quellen.forEach((q) => { delete q.key; });
+        let r = id === 'new' ? await api('/api/zutaten', { method: 'POST', body: { zutat } }) : await api(`/api/zutaten/${id}`, { method: 'PUT', body: { zutat } });
+        if (idx >= 0 && r.zutat.quellen[idx]) {
+          r = await api(`/api/zutaten/${r.zutat.id}`, { method: 'PUT', body: { zutat: { ...r.zutat, kalkulation: { ...r.zutat.kalkulation, quelleId: r.zutat.quellen[idx].id } } } });
+        }
+        state.ingOpen = null; state.catalog = r.planung; render(); toast('Zutat gespeichert.', 'ok');
+        return;
+      }
+      if (form.id === 'feeForm') {
+        state.catalog = await api('/api/einstellungen', { method: 'PUT', body: { feePercent: new FormData(form).get('feePercent') } });
+        render(); toast('Kartengebühr gespeichert.', 'ok');
       }
     } catch (err) { toast(err.message, 'error', 7000); }
   });
@@ -309,10 +404,8 @@
     const el = e.target;
     const pform = el.closest && el.closest('form[data-productform]');
     if (!pform) return;
-    const { product } = readProductForm(pform);
     if (el.name === 'kind' && pform.elements.vatRate.value === '') pform.elements.vatRate.value = String((KINDS.find((k) => k.id === el.value) || KINDS[0]).vatRate);
-    const box = pform.querySelector('[data-calcbox]');
-    if (box) box.innerHTML = String(productCalc({ ...product, vatRate: pform.elements.vatRate.value === '' ? null : Number(pform.elements.vatRate.value) }));
+    refreshCalc(pform);
   });
   main.addEventListener('change', (e) => {
     const el = e.target;
@@ -321,6 +414,11 @@
     if (el.dataset && el.dataset.pick) { if (el.checked) state.picked.add(el.dataset.pick); else state.picked.delete(el.dataset.pick); render(); return; }
     if (el.id === 'paketEvent') { state.eventName = el.value.trim(); return; }
     if (el.id === 'eventFile' && el.files && el.files[0]) readEventFile(el.files[0]);
+    if (el.id === 'csvFile' && el.files && el.files[0]) {
+      const file = el.files[0];
+      file.text().then((text) => { state.csv = { name: file.name, text, einheit: state.csvEinheit || 'ml' }; return csvVorschau(); }).catch((err) => toast(err.message, 'error', 7000));
+    }
+    if (el.id === 'csvEinheit') { state.csvEinheit = el.value; if (state.csv) { state.csv.einheit = el.value; csvVorschau().catch((err) => toast(err.message, 'error', 7000)); } }
   });
   async function readEventFile(file) {
     try {

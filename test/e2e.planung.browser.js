@@ -1,6 +1,6 @@
 'use strict';
 // Browser-Durchlauf Planung als eigenes Programm (1.18.0, Variante B):
-// Planung: Zutatenpreis, Rezept mit Kalkulation, Exportdatei einer Veranstaltung einlesen, Paket herunterladen.
+// Planung: CSV-Preisimport, Zutat mit Portion und Quelle, Rezept mit Kalkulation, Exportdatei einer Veranstaltung einlesen, Paket herunterladen.
 // Veranstaltung (Entwurf): Paket importieren mit Vorschau, übernehmen; zweiter Import ändert nichts;
 // eröffnete Veranstaltung: kein Import.
 //   node test/e2e.planung.browser.js [screenshot-ordner]
@@ -64,14 +64,43 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     const plan = watch(await ctx.newPage());
     await plan.goto(planBase);
     await plan.waitForSelector('h2:has-text("Planung")');
-    await plan.click('[data-act="ingredient-add"]');
-    const row = plan.locator('[data-ingrows] tr').last();
-    await row.locator('[name=i_name]').fill('Weißer Rum');
-    await row.locator('[name=i_pack]').fill('700');
-    await row.locator('[name=i_price]').fill('14,00');
-    await plan.click('#ingredientForm button:has-text("Zutatenpreise speichern")');
-    await plan.waitForSelector('[data-ingrows] td:has-text("0,20")');
-    step('Zutatenpreis gespeichert (je 10 ml 0,20 €)');
+    // Preise aus CSV (wie von Claude recherchiert): Vorschau, dann übernehmen
+    const csv = 'Zutat;Händler;Gebinde;Einheit;Preis;Link;Datum\nWeißer Rum;Metro;0,7;l;14,00;https://example.org/rum;13.12.2026\nWeißer Rum;Getränkemarkt;1;l;21,00;;13.12.2026\nLimette;Markt;10;Liter-Fehler;2,99;;';
+    await plan.setInputFiles('#csvFile', { name: 'preise.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+    await plan.waitForSelector('text=Vorschau: preise.csv');
+    const csvPrev = await plan.locator('section:has-text("Preise aus CSV importieren")').innerText();
+    assert.match(csvPrev, /1 neue Zutaten, 2 neue Quellen/);
+    assert.match(csvPrev, /Unbekannte Einheit „Liter-Fehler“/);
+    await plan.locator('section:has-text("Preise aus CSV importieren")').scrollIntoViewIfNeeded();
+    await shot(plan, '140-planung-csv-vorschau');
+    await plan.click('[data-act="csv-apply"]');
+    await plan.waitForSelector('.list-item:has(h3:text-is("Weißer Rum")) :text("14,00 € je 700 ml (Metro) · 0,20 € je 10 ml")');
+    step('CSV-Preisimport: Vorschau mit Fehlerzeile, 2 Quellen übernommen, Metro als Kalkulationspreis (0,20 € je 10 ml)');
+
+    // Neue Zutat mit eigener Portion „Sprühstoß“ und Preis von Hand
+    await plan.click('[data-act="ingredient-new"]');
+    const ing = plan.locator('form[data-ingform="new"]');
+    await ing.locator('[name=name]').fill('Angostura');
+    await ing.locator('[data-act="portion-add"]').click();
+    await ing.locator('[name=p_name]').fill('Sprühstoß');
+    await ing.locator('[name=p_menge]').fill('0,1');
+    await ing.locator('[name=handGebinde]').fill('200');
+    await ing.locator('[name=handPreis]').fill('12,00');
+    await ing.locator('button:has-text("Zutat speichern")').click();
+    await plan.waitForSelector('.list-item:has(h3:text-is("Angostura")) :text("Sprühstoß = 0,1 ml")');
+    // Quelle hinzufügen und als Kalkulationspreis wählen
+    await plan.click('.list-item:has(h3:text-is("Angostura")) [data-ingedit]');
+    const ing2 = plan.locator('form[data-ingform]');
+    await ing2.locator('[data-act="quelle-add"]').click();
+    await ing2.locator('[name=q_haendler]').fill('Bar-Shop');
+    await ing2.locator('[name=q_gebinde]').fill('200');
+    await ing2.locator('[name=q_preis]').fill('12,00');
+    await ing2.locator('[data-quellen] input[type=radio]').check();
+    await ing2.locator('[data-quellen]').scrollIntoViewIfNeeded();
+    await shot(plan, '141-planung-zutat-portion-quelle');
+    await ing2.locator('button:has-text("Zutat speichern")').click();
+    await plan.waitForSelector('.list-item:has(h3:text-is("Angostura")) :text("(Bar-Shop)")');
+    step('Zutat mit Portion „Sprühstoß = 0,1 ml“, Quelle als Kalkulationspreis gewählt');
 
     await plan.click('[data-act="catalog-new"]');
     const form = plan.locator('form[data-productform="new"]');
@@ -82,20 +111,27 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await form.locator('[name=volume]').fill('0,3 l');
     await form.locator('[data-act="catalog-add-ritem"]').click();
     await form.locator('[name=ri_name]').last().fill('Weißer Rum');
-    await form.locator('[name=ri_ml]').last().fill('40');
+    await form.locator('[name=ri_menge]').last().fill('4');
+    await form.locator('[name=ri_einheit]').last().fill('cl');
+    await form.locator('[data-act="catalog-add-ritem"]').click();
+    await form.locator('[name=ri_name]').last().fill('Angostura');
+    await form.locator('[name=ri_menge]').last().fill('2');
+    await form.locator('[name=ri_einheit]').last().fill('Sprühstoß');
     await form.locator('[name=extraCostCents]').fill('0,90');
     await form.locator('[name=priceCents]').fill('6,00');
     await form.locator('[name=targetCostPercent]').fill('25');
-    await form.locator('[data-calcbox]:has-text("Deckungsbeitrag je Stück")').waitFor();
+    await form.locator('[data-calcbox]:has-text("Preisvorschlag aus Zielquote")').waitFor();
     const calcText = await form.locator('[data-calcbox]').innerText();
-    assert.match(calcText, /Wareneinsatz je Stück\s+1,70\s€/);
-    assert.match(calcText, /Deckungsbeitrag je Stück\s+3,26\s€/);
-    assert.match(calcText, /Preisvorschlag aus Zielquote\s+8,10\s€/);
+    // 4 cl Rum 0,80 € + 2 Sprühstöße Angostura 0,01 € + Verpackung 0,90 € = 1,71 €
+    assert.match(calcText, /Wareneinsatz je Stück\s+1,71\s€/);
+    assert.match(calcText, /Deckungsbeitrag je Stück\s+3,25\s€/);
+    assert.match(calcText, /Preisvorschlag aus Zielquote\s+8,20\s€/);
     await form.locator('[data-calcbox]').scrollIntoViewIfNeeded();
     await shot(plan, '130-planung-kalkulation');
     await form.locator('button:has-text("Rezept speichern")').click();
     await plan.waitForSelector('.list-item h3:has-text("Mojito")');
-    step('Rezept mit Kalkulation im Planungsprogramm: Wareneinsatz 1,70 €, DB 3,26 €, Vorschlag 8,10 €');
+    assert.match(await plan.locator('.list-item:has(h3:text-is("Mojito"))').innerText(), /Wareneinsatz 1,71/);
+    step('Rezept mit cl und Sprühstoß: Wareneinsatz 1,71 €, DB 3,25 €, Vorschlag 8,20 €');
 
     // Exportdatei der Veranstaltung einlesen: Rezepte für die vorhandenen Artikel
     await plan.setInputFiles('#eventFile', { name: 'veranstaltung.json', mimeType: 'application/json', buffer: Buffer.from(exportFile) });
@@ -140,16 +176,16 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await admin.waitForSelector('.toast:has-text("Übernommen: 1 neu, 1 geändert")');
     let saved = await app.repo.getEvent(ev.id);
     const mojito = saved.drinks.find((d) => d.name === 'Mojito');
-    assert.deepEqual([mojito.status, mojito.costCents, mojito.priceCents], ['hidden', 170, 600]);
+    assert.deepEqual([mojito.status, mojito.costCents, mojito.priceCents], ['hidden', 171, 600]);
     const seedItem = saved.drinks.find((d) => d.name === firstSeed);
     const before = JSON.parse(exportFile).event.drinks[0];
     assert.deepEqual([seedItem.shortDescription, seedItem.costCents, seedItem.priceCents, seedItem.status], ['Neue Beschreibung aus der Planung', 110, before.priceCents, before.status]);
     assert.match(seedItem.catalogId, /^prd_/);
     await admin.click('.list-item:has(h3:has-text("Mojito")) [data-drinkopen]');
     await admin.locator('[data-drinkcalc]').first().scrollIntoViewIfNeeded();
-    assert.match(await admin.locator('.list-item:has(h3:has-text("Mojito")) [data-drinkcalc]').innerText(), /Wareneinsatz je Stück\s+1,70\s€ \(aus der Planung\)/);
+    assert.match(await admin.locator('.list-item:has(h3:has-text("Mojito")) [data-drinkcalc]').innerText(), /Wareneinsatz je Stück\s+1,71\s€ \(aus der Planung\)/);
     await shot(admin, '133-artikel-aus-paket');
-    step('Import im Entwurf: Mojito neu (ausgeblendet, 1,70 €), vorhandener Artikel über seine Kennung aktualisiert, Preis und Sichtbarkeit unverändert');
+    step('Import im Entwurf: Mojito neu (ausgeblendet, 1,71 €), vorhandener Artikel über seine Kennung aktualisiert, Preis und Sichtbarkeit unverändert');
 
     // Dasselbe Paket noch einmal: nichts zu tun
     await admin.setInputFiles('#planPaketFile', paketPath);

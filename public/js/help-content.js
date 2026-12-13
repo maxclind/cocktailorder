@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.18.1',
+    version: '1.20.0',
     topics: [
       {
         id: 'start',
@@ -313,10 +313,25 @@ Gäste wählen am iPad und Handy Größe und Stärke, wenn mehr als ein Eintrag 
 - **Preis, Pfand, Startbestand, Höchstens pro Bestellung** sind nur Vorschläge für neue Artikel einer Veranstaltung.
 - Nicht mehr gebrauchte Rezepte **archivieren** oder löschen. Veranstaltungen, die ein Rezept schon importiert haben, behalten ihre Kopie.
 
+## Zutaten und Einkaufspreise
+- Jede Zutat hat eine **Grundeinheit**: ml, g oder Stück. Gebinde, Portionen und Rezeptzeilen rechnet die Planung darin; cl und l passen zu ml, kg zu g.
+- **Eigene Portionen** für Dinge, die man nicht abmisst, z. B. „Sprühstoß“ oder „Dash“: einmal festlegen, wie viel ml das ist. Ausmessen mit einer Waage (0,01 g genau): Zerstäuber wiegen, 20 Mal sprühen, wieder wiegen, Differenz durch 20; Bitter wiegt etwa 1 g je ml.
+- **Einkaufsquellen**: beliebig viele je Zutat, mit Händler, Gebinde, Preis, Link, Stand und Notiz.
+- **Kalkulationspreis**: entweder eine Quelle wählen („Kalk.“), dann rechnet die Kalkulation mit deren Preis und folgt späteren Preisänderungen dieser Quelle, oder **Preis von Hand** (Gebinde und Preis) einmal festlegen.
+- Rezeptzutaten ohne Eintrag in der Liste zeigt die Seite oben an; **anlegen** legt sie leer an.
+
+## Preise aus CSV importieren
+Für recherchierte Preise, z. B. eine Liste, die Claude im Projekt zusammenstellt. Kopfzeile \`Zutat;Händler;Gebinde;Einheit;Preis;Link;Datum;Notiz\` (Pflicht: Zutat, Gebinde, Preis; Trenner Semikolon, Komma oder Tab), eine Zeile je Angebot, z. B. \`Weißer Rum;Metro;0,7;l;14,99;https://…;13.12.2026;\`.
+- Erst kommt eine **Vorschau** je Zeile: neue Quelle, Preis aktualisiert, unverändert oder Fehler (z. B. Einheit passt nicht zur Zutat). Fehlerzeilen werden übersprungen.
+- Gleicher Händler mit gleichem Gebinde aktualisiert die vorhandene Quelle; sonst kommt eine neue dazu.
+- Unbekannte Zutaten werden angelegt (Grundeinheit aus der Spalte Einheit, sonst aus der Auswahl neben dem Knopf); ihre erste Quelle wird Kalkulationspreis.
+- Die Planung selbst geht nicht ins Internet; sie liest nur die Datei.
+
 ## Kalkulation
-- Unten auf der Seite **Einkaufspreise der Zutaten** eintragen: Gebinde in ml und Preis je Gebinde, z. B. Weißer Rum, 700 ml, 14,00 €. Die Zutaten werden über den Namen mit den Rezeptzeilen (Zutat und ml) verbunden. **Fehlende aus den Rezepten ergänzen** legt Zeilen für alle Rezeptzutaten ohne Preis an.
+- **Rezeptzeilen** mit Zutat, Menge und Einheit, z. B. „4 cl Weißer Rum“, „2 Sprühstoß Angostura“, „0,5 Stück Limette“, „10 g Zucker“. Passt die Einheit nicht zur Zutat (g bei einer Zutat in ml), zeigt die Kalkulation das an. Der Mengentext für die Bar entsteht beim Speichern aus den Zeilen.
+- Im Veranstaltungspaket stehen Zeilen in ml als ganze ml (für Bar und Cocktailmaschine); Zeilen in g, Stück oder unter 1 ml kommen als „von Hand“ an.
 - Für Zukaufware (Brezel, Shirt) statt Rezeptzeilen den **Einkaufspreis je Stück** eintragen. **Verpackung und Sonstiges** (Becher, Strohhalm, Garnitur) kommt immer dazu.
-- Die Planung rechnet **Wareneinsatz**, **Netto** (Preis ohne Umsatzsteuer), **Kartengebühr** (Standard 1,39 %, unter den Zutatenpreisen einstellbar), **Deckungsbeitrag** (Netto minus Wareneinsatz minus Gebühr) und die **Wareneinsatzquote** (Wareneinsatz geteilt durch Netto). Mit einer **Ziel-Wareneinsatzquote**, z. B. 25 %, schlägt sie einen Preis vor (auf 10 Cent aufgerundet).
+- Die Planung rechnet **Wareneinsatz**, **Netto** (Preis ohne Umsatzsteuer), **Kartengebühr** (Standard 1,39 %, unter den Zutaten einstellbar), **Deckungsbeitrag** (Netto minus Wareneinsatz minus Gebühr) und die **Wareneinsatzquote** (Wareneinsatz geteilt durch Netto). Mit einer **Ziel-Wareneinsatzquote**, z. B. 25 %, schlägt sie einen Preis vor (auf 10 Cent aufgerundet).
 
 ## Veranstaltungspaket: von der Planung in die Veranstaltung
 1. In der Planung die Rezepte links **ankreuzen**, optional den Namen der Veranstaltung eintragen, **Paket herunterladen**. Fehlen Zutatenpreise, steht ein Hinweis dabei; das Paket geht trotzdem.

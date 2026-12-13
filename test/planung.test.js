@@ -160,9 +160,10 @@ test('Planungsprogramm: eigene Datenbank, Rezepte, Zutatenpreise, Paket, Exportd
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-security-policy'), /default-src 'self'/);
 
-  let r = await call('PUT', '/api/zutaten', { ingredients: [{ name: 'Weißer Rum', packSizeMl: 700, packPriceCents: 1400 }, { name: 'weißer rum', packSizeMl: 1 }], feePercent: '1,39' });
-  assert.equal(r.status, 200, JSON.stringify(r.data));
-  assert.equal(r.data.ingredients.length, 1, 'doppelte Namen zusammengefasst');
+  let r = await call('POST', '/api/zutaten', { zutat: { name: 'Weißer Rum', einheit: 'ml', kalkulation: { gebinde: 700, preisCents: 1400 } } });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal((await call('POST', '/api/zutaten', { zutat: { name: 'weißer rum' } })).status, 400, 'doppelte Namen abgelehnt');
+  assert.equal((await call('PUT', '/api/einstellungen', { feePercent: '1,39' })).data.feePercent, 1.39);
   r = await call('POST', '/api/rezepte', { product: { name: 'Mojito', vatRate: 19, priceCents: 600, recipe: { items: [{ name: 'Weißer Rum', amountMl: 40 }] }, extraCostCents: 20 } });
   assert.equal(r.status, 201, JSON.stringify(r.data));
   const mojito = r.data.product;

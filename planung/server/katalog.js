@@ -7,6 +7,7 @@
 
 const crypto = require('node:crypto');
 const V = require('../../vertrag/paket');
+const Z = require('./zutaten');
 
 const newId = (prefix) => `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
 const nowIso = () => new Date().toISOString();
@@ -62,6 +63,8 @@ function emptyProduct() {
   };
 }
 
+// Rezeptzeilen der Planung: Menge mit Einheit (ml, cl, l, g, kg, Stück oder eine Portion der Zutat,
+// z. B. „Sprühstoß“). Ältere Zeilen mit amountMl werden zu Menge in ml.
 function normalizeRecipe(r) {
   const x = r && typeof r === 'object' ? r : {};
   return {
@@ -69,12 +72,17 @@ function normalizeRecipe(r) {
     steps: str(x.steps, 4000),
     garnish: str(x.garnish, 200),
     glass: str(x.glass, 100),
-    items: (Array.isArray(x.items) ? x.items : []).slice(0, 30).map((i) => ({
-      name: str(i && i.name, 80).trim(),
-      amountMl: Math.max(0, Math.min(2000, Number(i && i.amountMl) || 0)),
-      alcohol: Math.max(0, Math.min(100, Number(i && i.alcohol) || 0)),
-      hand: !!(i && i.hand),
-    })).filter((i) => i.name),
+    items: (Array.isArray(x.items) ? x.items : []).slice(0, 30).map((i) => {
+      const legacy = i && i.menge == null && i.amountMl != null;
+      const menge = Z.zahl(legacy ? i.amountMl : i && i.menge);
+      return {
+        name: str(i && i.name, 80).trim(),
+        menge: menge > 0 ? Math.min(Math.round(menge * 1000) / 1000, 100000) : 0,
+        einheit: str(legacy ? 'ml' : (i && i.einheit) || 'ml', 30).trim() || 'ml',
+        alcohol: Math.max(0, Math.min(100, Number(i && i.alcohol) || 0)),
+        hand: !!(i && i.hand),
+      };
+    }).filter((i) => i.name),
   };
 }
 
@@ -93,7 +101,11 @@ function normalizeProduct(input, prev) {
   set('alcoholNote', (v) => str(v, 120));
   set('imageUrl', (v) => str(v, 500));
   set('story', (v) => str(v, 2000));
-  set('recipe', normalizeRecipe);
+  set('recipe', (v) => {
+    const r = normalizeRecipe(v);
+    if (r.items.length) r.amounts = mengenTextAus(r.items); // Text für die Bar aus den Zeilen
+    return r;
+  });
   set('viaMachine', (v) => v !== false);
   set('kind', (v) => (V.ITEM_KINDS.includes(v) ? v : 'drink'));
   set('volume', (v) => str(v, 20));
@@ -122,48 +134,46 @@ function validateProduct(p, others = []) {
   return issues;
 }
 
-// Einkaufspreise der Zutaten: Gebinde in ml und Preis des Gebindes in Cent.
+// Zutaten (Liste) in saubere Form bringen; gleiche Namen nur einmal. Details in zutaten.js.
 function normalizeIngredients(list) {
   const seen = new Set();
   const out = [];
-  for (const raw of (Array.isArray(list) ? list : []).slice(0, 300)) {
-    const name = str(raw && raw.name, 80).trim();
-    if (!name || seen.has(norm(name))) continue;
-    seen.add(norm(name));
-    const pack = Math.round(Number(raw.packSizeMl));
-    out.push({
-      id: /^ing_[a-z0-9]{4,24}$/i.test((raw && raw.id) || '') ? raw.id : newId('ing'),
-      type: 'ingredient',
-      name,
-      packSizeMl: Number.isFinite(pack) && pack > 0 ? Math.min(pack, 100000) : null,
-      packPriceCents: centsOrNull(raw && raw.packPriceCents),
-    });
+  for (const raw of (Array.isArray(list) ? list : []).slice(0, 500)) {
+    const ing = Z.normalizeIngredient(raw);
+    if (!ing.name || seen.has(norm(ing.name))) continue;
+    seen.add(norm(ing.name));
+    out.push(ing);
   }
   return out;
 }
 
 // Wareneinsatz je Stück: Einkaufspreis (Zukaufware) oder Summe der Rezeptzutaten, plus Verpackung.
-// Liefert costCents = null, wenn nichts bekannt ist. missing = Rezeptzutaten ohne Preis.
+// Liefert costCents = null, wenn nichts bekannt ist. missing = Rezeptzutaten ohne Preis,
+// einheitFehler = Zeilen, deren Einheit nicht zur Zutat passt (z. B. g bei einer Zutat in ml).
 function costOf(entity, ingredients = []) {
-  const byName = new Map(ingredients.filter((i) => i.packSizeMl > 0 && i.packPriceCents != null).map((i) => [norm(i.name), i]));
+  const byName = new Map(ingredients.map((i) => [norm(i.name), Z.normalizeIngredient(i)]));
   const extra = Number.isInteger(entity.extraCostCents) ? entity.extraCostCents : null;
   const missing = [];
+  const einheitFehler = [];
   let recipeCents = null;
   let source = 'none';
   if (Number.isInteger(entity.purchaseCents)) {
     source = 'purchase';
   } else {
-    const items = ((entity.recipe && entity.recipe.items) || []).filter((i) => Number(i.amountMl) > 0);
+    const items = normalizeRecipe(entity.recipe).items.filter((i) => i.menge > 0);
     for (const it of items) {
       const ing = byName.get(norm(it.name));
-      if (!ing) { missing.push(it.name); continue; }
-      recipeCents = (recipeCents || 0) + (Number(it.amountMl) * ing.packPriceCents) / ing.packSizeMl;
+      const preis = ing && Z.kalkPreis(ing);
+      if (!preis) { missing.push(it.name); continue; }
+      const m = Z.inGrundeinheit(it.menge, it.einheit, ing);
+      if (m.fehler) { einheitFehler.push(`${it.name}: ${m.fehler}`); missing.push(it.name); continue; }
+      recipeCents = (recipeCents || 0) + (m.menge * preis.preisCents) / preis.gebinde;
     }
     if (recipeCents != null) { recipeCents = Math.round(recipeCents); source = 'recipe'; }
   }
   const baseCents = source === 'purchase' ? entity.purchaseCents : recipeCents;
   const costCents = baseCents == null && extra == null ? null : (baseCents || 0) + (extra || 0);
-  return { costCents, baseCents, extraCents: extra, recipeCents, source, missing };
+  return { costCents, baseCents, extraCents: extra, recipeCents, source, missing, einheitFehler };
 }
 
 // Kalkulation für einen Brutto-Preis. Rundung auf Cent; Quote mit einer Nachkommastelle.
@@ -235,6 +245,29 @@ function importEventExport(datei, products) {
 }
 
 // Veranstaltungspaket (vertrag/paket.js) aus ausgewählten Rezepten.
+// Rezeptzeilen als Mengentext für die Bar: „4 cl Weißer Rum, 2 Sprühstoß Angostura“
+function mengenTextAus(items) {
+  return (items || []).filter((x) => x && x.name).map((x) => {
+    const m = Z.mengenText(x.menge, x.einheit);
+    return `${m ? `${m} ` : ''}${x.name}${x.hand ? ' (von Hand)' : ''}`;
+  }).join(', ');
+}
+
+// Rezept in der Form der Veranstaltung (vertrag/paket.js: Zeilen in ganzen ml für Kalkulation am
+// Stand und Cocktailmaschine). Zeilen in g, Stück oder unter 1 ml werden „von Hand“ mit 0 ml.
+function rezeptFuerVeranstaltung(recipe, ingredients) {
+  const r = normalizeRecipe(recipe);
+  const byName = new Map((ingredients || []).map((i) => [norm(i.name), Z.normalizeIngredient(i)]));
+  const items = r.items.map((it) => {
+    const ing = byName.get(norm(it.name));
+    const m = Z.inGrundeinheit(it.menge, it.einheit, ing);
+    const istMl = !m.fehler && (ing ? ing.einheit === 'ml' : m.basis === 'ml');
+    const ml = istMl ? Math.round(m.menge) : 0;
+    return { name: it.name, amountMl: ml, alcohol: it.alcohol, hand: it.hand || ml < 1 };
+  });
+  return { amounts: r.amounts || mengenTextAus(r.items), steps: r.steps, garnish: r.garnish, glass: r.glass, items };
+}
+
 function paketAus(products, ingredients, { feePercent, veranstaltung = '' } = {}) {
   return {
     typ: V.TYP,
@@ -251,7 +284,7 @@ function paketAus(products, ingredients, { feePercent, veranstaltung = '' } = {}
         artikelIds: (p.herkunftArtikelIds || []).slice(-50),
         kostenStatus: cost.costCents == null ? 'unbekannt' : cost.missing.length ? 'teilweise' : 'vollstaendig',
         fehlendePreise: cost.missing,
-        felder: { ...pick(p, TEMPLATE_FIELDS), costCents: cost.costCents },
+        felder: { ...pick(p, TEMPLATE_FIELDS), recipe: rezeptFuerVeranstaltung(p.recipe, ingredients), costCents: cost.costCents },
         vorschlaege: pick(p, V.VORSCHLAG_FELDER),
       };
     }),
@@ -262,5 +295,5 @@ function paketAus(products, ingredients, { feePercent, veranstaltung = '' } = {}
 module.exports = {
   TEMPLATE_FIELDS, FIELD_LABELS, DEFAULT_FEE_PERCENT,
   emptyProduct, normalizeProduct, validateProduct, normalizeIngredients, normalizeRecipe,
-  costOf, calc, productView, productFromItem, importEventExport, paketAus,
+  costOf, calc, productView, productFromItem, importEventExport, paketAus, rezeptFuerVeranstaltung, mengenTextAus,
 };
