@@ -191,6 +191,22 @@
     return t ? t.id : 'start';
   }
 
+  // Pfand auf einen Blick, mit Hinweis auf Erstattungen, die noch ausstehen (vor dem Beenden erledigen)
+  function depositCard(s) {
+    const v = s.depositOverview;
+    if (!v || !v.soldUnits) return '';
+    const cur = (s.settings.payment && s.settings.payment.currency) || 'EUR';
+    const m = (c) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: cur }).format((c || 0) / 100);
+    return html`<div class="card stack ${v.pendingOrders ? 'pay-later-card' : ''}" id="depositOverview">
+      <strong>♻️ Pfand</strong>
+      <div class="small">Verkauft: ${v.soldUnits} Becher (${m(v.soldCents)}) · erstattet: ${v.returnedUnits} (${m(v.returnedCents)})${v.donatedUnits ? ` · gespendet: ${v.donatedUnits} (${m(v.donatedCents)})` : ''} · noch draußen: ${v.outUnits} (${m(v.outCents)})</div>
+      ${v.pendingOrders ? html`<div><strong>🕓 ${v.pendingUnits} Becher zurück, Erstattung noch offen (${m(v.pendingCents)}, ${v.pendingOrders} Bestellung${v.pendingOrders === 1 ? '' : 'en'})</strong></div>
+        <ul class="small" style="margin:0;padding-left:1.2rem">${v.pending.map((x) => html`<li>${x.number}${x.callName ? ` · ${x.callName}` : ''} · ${x.units} Becher · ${m(x.cents)}${x.unclear ? ' · bei SumUp ungeklärt, erst im SumUp-Konto nachsehen' : ''}</li>`)}</ul>
+        <div class="small">Vor dem Beenden an der Bar unter „♻️ Pfand“ erledigen (dort stehen sie oben). Das geht auch nach dem Beenden noch, solange die Veranstaltung auf den Geräten aktiv ist.</div>`
+        : html`<div class="small muted">Keine Erstattung offen.</div>`}
+    </div>`;
+  }
+
   function statusText(s) { return { draft: 'Entwurf', open: 'geöffnet', closed: 'beendet' }[s] || s; }
 
   // -------------------------------------------------------------------------
@@ -319,6 +335,7 @@
           ${s.status === 'closed' ? html`<button class="btn" data-act="reopen-draft">Zurück in den Entwurf</button>` : ''}
           <button class="btn" data-duplicate="${s.id}">Für Folgeveranstaltung duplizieren</button>
         </div>
+        ${depositCard(s)}
         ${s.status === 'open' ? html`<p class="small muted">Während der Veranstaltung werden Änderungen sofort live übernommen, aber nur gespeichert, wenn sie gültig bleiben. Bereits angenommene Bestellungen behalten ihren Sponsor.</p>` : ''}
       </section>`;
   }
@@ -1822,7 +1839,17 @@ Bis bald am Stand!`;
         }
         case 'close': {
           if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Wirklich beenden?'; return; }
-          await api(`/api/admin/events/${d.id}/close`, { method: 'POST' }); await loadEvents(); await loadEvent(d.id); render(); break;
+          try {
+            await api(`/api/admin/events/${d.id}/close`, { method: 'POST', body: { force: b.dataset.force === '1' } });
+          } catch (err) {
+            if (err.code !== 'deposit_pending' && !(err.data && err.data.code === 'deposit_pending')) throw err;
+            // Offene Pfand-Erstattungen: erst hinweisen, beim nächsten Tipp trotzdem beenden
+            CB.toast(err.message, 'error', 12000);
+            b.dataset.force = '1';
+            b.textContent = 'Trotzdem beenden (Erstattungen bleiben offen)';
+            return;
+          }
+          await loadEvents(); await loadEvent(d.id); render(); break;
         }
         case 'purge-personal': {
           if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Wirklich löschen? Das lässt sich nicht rückgängig machen.'; return; }

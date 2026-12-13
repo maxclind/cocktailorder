@@ -2,8 +2,14 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
-## 1.18.1 – 2026-12-13
+## 1.18.2 – 2026-12-13
 - **Neuer Name: Thekenwerk** (Max 2026-12-13), weil die Software nicht mehr nur Cocktails ausgibt. Geändert sind sichtbare Titel (Übersicht, Administration, Hilfe, Planung), die Meldung im Serverfenster, die Quelle im CocktailBerry-Export und die Doku. Repository, Ordner, Raspberry-Pi-Dienst, Datenpfade und gespeicherte Schlüssel bleiben unverändert; bestehende Installationen laufen ohne Umbau weiter.
+
+## 1.18.1 – 2026-12-13
+Pfand-Abschluss (Max 2026-12-13): Seit Rückgaben im Betrieb nur vermerkt werden können, darf am Ende keine Erstattung vergessen werden.
+- **Pfand-Übersicht in der Administration:** Unter „Übersicht & Öffnen“ steht bei Veranstaltungen mit Pfand ein Kasten **♻️ Pfand**: verkauft, erstattet, gespendet, noch draußen. Stehen Becher als zurückgegeben vermerkt, deren Erstattung noch aussteht, ist der Kasten gelb und listet die Bestellungen mit Nummer, Rufname, Becherzahl und Betrag (mit Hinweis, wenn die Erstattung bei SumUp ungeklärt ist).
+- **Warnung beim Beenden:** „Veranstaltung beenden“ weist auf offene Erstattungen hin und beendet erst nach einem weiteren Tipp auf „Trotzdem beenden“. Die Erstattungen lassen sich auch danach noch an der Bar unter „♻️ Pfand“ erledigen, solange die Veranstaltung auf den Geräten aktiv ist.
+- **Späte Rückgaben:** Bringt jemand den Becher erst nach dem Ende zurück, findet die Bar die Bestellung trotzdem: Die Suche unter „♻️ Pfand“ (Rufname oder Nummer) und das Scanfeld (Beleg-QR oder iPad-QR) suchen auch in beendeten Veranstaltungen. Solche Treffer tragen den Namen der Veranstaltung („beendet: …“). Erstattet wird wie sonst; nimmt SumUp die Erstattung nicht mehr an, wird die Rückgabe vermerkt. Gelöschte Rufnamen (Löschfrist) lassen sich nicht mehr suchen, Nummer und Beleg schon.
 
 ## 1.18.0 – 2026-12-13
 Planung, Etappe 1, als **eigenes Programm** (Max 2026-12-13: möglichst stabile Software, keine Abhängigkeiten zwischen Planung und Veranstaltung, weder im Code noch in der Datenbank; Prüfung durch Codex, Variante B):

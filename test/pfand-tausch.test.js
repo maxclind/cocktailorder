@@ -279,8 +279,17 @@ test('Tausch, Teilrückgaben, offenes Pfand und Bestätigung für den Gast über
   const n0 = fake.st.refunds.length;
   r = await staff('POST', `/api/bar/orders/${r.data.order.id}/deposit-return`, { units: 1, note: true });
   assert.deepEqual([r.status, r.data.noted, fake.st.refunds.length], [200, 'asked', n0]);
+  // Abschluss: Übersicht in der Administration, Beenden warnt bei offenen Erstattungen
+  let view = (await staff('GET', `/api/admin/events/${ev.id}`)).data.event.depositOverview;
+  assert.deepEqual([view.pendingOrders, view.pendingUnits, view.pendingCents, view.pending[0].number], [1, 1, 200, r.data.order.number]);
+  assert.equal(view.soldUnits, view.returnedUnits + view.donatedUnits + view.outUnits + view.pendingUnits);
+  const blocked = await staff('POST', `/api/admin/events/${ev.id}/close`, {});
+  assert.deepEqual([blocked.status, blocked.data.code, blocked.data.depositOverview.pendingOrders], [409, 'deposit_pending', 1]);
+  assert.equal((await app.repo.getEvent(ev.id)).status, 'open');
   r = await staff('POST', `/api/bar/orders/${r.data.order.id}/deposit-return`, { settle: true, units: 1 });
   assert.deepEqual([r.status, r.data.returnedCents, fake.st.refunds.length], [200, 200, n0 + 1]);
+  view = (await staff('GET', `/api/admin/events/${ev.id}`)).data.event.depositOverview;
+  assert.deepEqual([view.pendingOrders, view.pending.length], [0, 0]);
 
   // Becher-Tausch: zwei neue Drinks, ein Becher kommt zurück → nur 2 € Pfand
   r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id, cup.id], idempotencyKey: 'k2' });
@@ -319,4 +328,35 @@ test('Tausch, Teilrückgaben, offenes Pfand und Bestätigung für den Gast über
   assert.equal((await staff('POST', `/api/bar/orders/${zero.id}/status`, { status: 'picked_up' })).status, 200);
   assert.equal((await staff('POST', `/api/bar/orders/${zero.id}/deposit-swap`, { units: 0 })).data.code, 'closed');
   assert.equal((await app.repo.getOrder(zero.id)).payment.status, 'free');
+
+  r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id], callName: 'Spaeti', idempotencyKey: 'kspaet' });
+  const lateId = r.data.order.id;
+  await pay(r.data.order, 31);
+  // Ohne offene Erstattung lässt sich die Veranstaltung beenden; mit offener nur ausdrücklich
+  r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id], idempotencyKey: 'kende' });
+  await pay(r.data.order, 30);
+  await staff('POST', `/api/bar/orders/${r.data.order.id}/deposit-return`, { units: 1, note: true });
+  assert.equal((await staff('POST', `/api/admin/events/${ev.id}/close`, {})).status, 409);
+  r = await staff('POST', `/api/admin/events/${ev.id}/close`, { force: true });
+  assert.deepEqual([r.status, r.data.event.status, r.data.event.depositOverview.pendingOrders], [200, 'closed', 1]);
+
+  // Späte Rückgabe: Nach dem Beenden läuft eine andere Veranstaltung. Suche und Beleg-Scan finden die alte Bestellung.
+  const lateOpen = await app.repo.getOrder(lateId);
+  const ev2 = await require('../server/seed').seedDemoEvent(app.repo);
+  ev2.name = 'Folgeveranstaltung';
+  ev2.status = 'open';
+  await app.repo.saveEvent(ev2);
+  await app.repo.setActiveEventId(ev2.id);
+  r = await staff('GET', '/api/bar/deposits');
+  assert.deepEqual([r.data.total, r.data.late], [0, 0]); // ohne Suchbegriff nur die laufende Veranstaltung
+  r = await staff('GET', `/api/bar/deposits?q=${encodeURIComponent(lateOpen.callName)}`);
+  const found = r.data.orders.find((o) => o.id === lateOpen.id);
+  assert.deepEqual([r.data.late >= 1, found.otherEvent.id], [true, ev.id]);
+  r = await staff('GET', `/api/bar/lookup?q=${encodeURIComponent(`https://stand.example/beleg/${lateOpen.receiptToken}`)}`);
+  assert.deepEqual([r.status, r.data.order.id, r.data.order.otherEvent.id], [200, lateOpen.id, ev.id]);
+  const openBefore = D.depositSummary(lateOpen).openUnits;
+  r = await staff('POST', `/api/bar/orders/${lateOpen.id}/deposit-return`, { units: 1 });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(D.depositSummary(await app.repo.getOrder(lateOpen.id)).openUnits, openBefore - 1);
+  assert.deepEqual(fake.st.refunds.at(-1), { transactionId: 'tid-31', amount: 2 });
 });

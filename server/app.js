@@ -798,7 +798,33 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       machineTokenSet: !!(config.machine && config.machine.token),
       stockBlocked: stockBlocked(ev),
       sumup: sumupView(ev),
+      depositOverview: depositOverview(orders),
     };
+  }
+
+  // Pfand einer Veranstaltung auf einen Blick: verkauft, erstattet, gespendet, noch draußen und
+  // vor allem: Becher, die zurück sind, deren Erstattung aber noch aussteht („später prüfen“).
+  function depositOverview(orders) {
+    const v = { soldUnits: 0, soldCents: 0, returnedUnits: 0, returnedCents: 0, donatedUnits: 0, donatedCents: 0, pendingOrders: 0, pendingUnits: 0, pendingCents: 0, unclearOrders: 0, outUnits: 0, outCents: 0, pending: [] };
+    for (const o of orders) {
+      if (o.test || !o.payment || o.payment.status !== 'paid') continue;
+      const dep = D.depositSummary(o);
+      if (!dep.units) continue;
+      const unit = dep.units ? Math.round(dep.cents / dep.units) : 0;
+      const held = Math.min(heldUnits(o.payment), dep.openUnits);
+      v.soldUnits += dep.units; v.soldCents += dep.cents;
+      v.returnedUnits += dep.returnedUnits; v.returnedCents += dep.returnedCents;
+      v.donatedUnits += dep.donatedUnits; v.donatedCents += dep.donatedUnits * unit;
+      v.outUnits += dep.openUnits - held; v.outCents += (dep.openUnits - held) * unit;
+      if (held) {
+        const pend = o.payment.depositRefundPending;
+        const cents = (pend ? pend.cents : 0) + ((o.payment.depositNoted && o.payment.depositNoted.units) || 0) * unit;
+        v.pendingOrders += 1; v.pendingUnits += held; v.pendingCents += cents;
+        if (pend) v.unclearOrders += 1;
+        if (v.pending.length < 30) v.pending.push({ number: o.number, callName: o.callName || '', units: held, cents, unclear: !!pend });
+      }
+    }
+    return v;
   }
 
   function networkInfo() {
@@ -2003,6 +2029,19 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
 
   // Offenes Pfand: bezahlte Bestellungen der Veranstaltung, für die noch Becher fehlen (neueste oben).
   // Für Gäste ohne Handy und ohne Nummer: Suche nach Rufname oder Bestellnummer.
+  // Bezahlte Bestellungen mit offenem Pfand aus beendeten Veranstaltungen, mit Namen der Veranstaltung
+  async function lateDepositOrders(exceptEventId) {
+    const out = [];
+    for (const e of await repo.listEvents()) {
+      if (e.id === exceptEventId || e.status !== 'closed') continue;
+      for (const o of await repo.listOrders({ eventId: e.id })) {
+        if (o.test || !o.payment || o.payment.status !== 'paid' || !(D.depositSummary(o).openUnits > 0)) continue;
+        out.push({ ...o, otherEvent: { id: e.id, name: e.name, closedAt: e.closedAt || null } });
+      }
+    }
+    return out.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  }
+
   route('GET', '/api/bar/deposits', async (req, res, { query }) => {
     requireStaff(req);
     const ev = await resolveEvent({ query });
@@ -2013,8 +2052,12 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
       // Vom Gast angemeldete Rückgaben zuerst, die neueste Anmeldung oben
       .sort((a, b) => (heldUnits(b.payment) ? 1 : 0) - (heldUnits(a.payment) ? 1 : 0) || (liveRequest(a.payment) ? 0 : 1) - (liveRequest(b.payment) ? 0 : 1) || String((liveRequest(b.payment) || {}).at || '').localeCompare(String((liveRequest(a.payment) || {}).at || '')));
-    const hits = q ? all.filter((o) => String(o.callName || '').toLowerCase().includes(q) || o.number.toLowerCase().replace('-', '').includes(q.replace(/[\s-]/g, ''))) : all;
-    send(res, 200, { checks: all.filter((o) => heldUnits(o.payment) > 0).length, requests: all.filter((o) => liveRequest(o.payment)).length, total: all.length, openUnits: all.reduce((n, o) => n + D.depositSummary(o).openUnits, 0), orders: hits.slice(0, 60) });
+    const matches = (o) => String(o.callName || '').toLowerCase().includes(q) || o.number.toLowerCase().replace('-', '').includes(q.replace(/[\s-]/g, ''));
+    const hits = q ? all.filter(matches) : all;
+    // Späte Rückgaben: Mit Suchbegriff auch in beendeten Veranstaltungen suchen (Becher kommt nach dem Ende zurück)
+    let late = [];
+    if (q.length >= 2) late = (await lateDepositOrders(ev.id)).filter(matches).slice(0, 20);
+    send(res, 200, { checks: all.filter((o) => heldUnits(o.payment) > 0).length, requests: all.filter((o) => liveRequest(o.payment)).length, total: all.length, openUnits: all.reduce((n, o) => n + D.depositSummary(o).openUnits, 0), orders: [...hits.slice(0, 60), ...late], late: late.length });
   });
 
   // Scanner und Suche an der Bar: Artikel-Barcode, Bestellnummer oder Beleg-QR (…/beleg/<token>)
@@ -2033,7 +2076,12 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     let trackKey = (q.match(/[?&]bestellung=([^&#\s]{8,100})/) || [])[1];
     if (trackKey) { try { trackKey = decodeURIComponent(trackKey); } catch { /* bleibt roh */ } }
     const order = token ? orders.find((o) => o.receiptToken === token) : trackKey ? orders.find((o) => o.idempotencyKey === trackKey) : orders.find((o) => o.number.toUpperCase() === number || o.number.toUpperCase().replace('-', '') === number);
-    if (!order) throw new HttpError(404, token || trackKey ? 'Diesen Beleg gibt es bei dieser Veranstaltung nicht.' : `Keine Bestellung und kein Artikel zu „${q}“.`, { code: 'not_found' });
+    if (!order && (token || trackKey)) {
+      // Beleg einer beendeten Veranstaltung: Pfand lässt sich auch später noch zurückgeben
+      const old = (await lateDepositOrders(ev.id)).find((o) => (token ? o.receiptToken === token : o.idempotencyKey === trackKey));
+      if (old) return send(res, 200, { order: old, deposit: D.depositSummary(old) });
+    }
+    if (!order) throw new HttpError(404, token || trackKey ? 'Diesen Beleg gibt es bei dieser Veranstaltung nicht, und bei beendeten Veranstaltungen ist dafür kein Pfand mehr offen.' : `Keine Bestellung und kein Artikel zu „${q}“.`, { code: 'not_found' });
     send(res, 200, { order, deposit: D.depositSummary(order) });
   });
 
@@ -2244,6 +2292,12 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   route('POST', '/api/admin/events/:id/close', async (req, res, { params }) => {
     requireStaff(req, 'admin');
     const ev = await getEventOr404(params.id);
+    const body = await readJson(req).catch(() => ({}));
+    // Vermerkte Rückgaben nicht vergessen: Vor dem Beenden auf offene Erstattungen hinweisen
+    const dep = depositOverview(await repo.listOrders({ eventId: ev.id }));
+    if (dep.pendingOrders && !(body && body.force)) {
+      throw new HttpError(409, `Bei ${dep.pendingOrders} Bestellung${dep.pendingOrders === 1 ? ' ist' : 'en sind'} Becher zurück, aber das Pfand noch nicht erstattet (${dep.pendingUnits} Becher). Bitte zuerst an der Bar unter „♻️ Pfand“ erledigen.`, { code: 'deposit_pending', depositOverview: dep });
+    }
     ev.status = 'closed';
     ev.closedAt = D.nowIso();
     touch(ev);

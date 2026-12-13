@@ -6,14 +6,14 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.18.1',
+    version: '1.18.2',
     topics: [
       {
         id: 'start',
         title: 'Erste Schritte und Ansichten',
         sections: ['events'],
         covers: [],
-        text: `Thekenwerk (bis Version 1.18.0 „Cocktailbestellung“) läuft auf einem Laptop oder Raspberry Pi am Stand. Alle Geräte (iPads, Monitor, Handys im Stand-WLAN) öffnen sie im Browser, Internet ist nicht nötig.
+        text: `Thekenwerk (bis Version 1.18.1 „Cocktailbestellung“) läuft auf einem Laptop oder Raspberry Pi am Stand. Alle Geräte (iPads, Monitor, Handys im Stand-WLAN) öffnen sie im Browser, Internet ist nicht nötig.
 
 ## Starten
 - Windows: **start.bat** doppelklicken, das Fenster offen lassen. Beim ersten Start erscheinen Admin- und Bar-Passwort einmalig im Fenster.
@@ -243,6 +243,8 @@ Ist die Bezahlung eingeschaltet, zeigt jede kostenpflichtige Bestellung Betrag u
 - Der aktuelle Ablauf mit Sonderfällen, Testfällen und offenen Fragen steht in docs/PFAND.md. Er ist ein Arbeitsstand und wird mit den Erfahrungen am Stand weiterentwickelt.
 - Tippen zwei Geräte gleichzeitig auf die Rückgabe derselben Bestellung, erstattet nur eines; das andere zeigt einen Hinweis.
 - **Rückgabe vermerken, Erstattung später:** Antwortet SumUp nicht oder lehnt gerade ab, geht der Betrieb weiter: Der Becher ist als zurückgegeben vermerkt, das Fenster schließt, oben steht „♻️ Pfand · 1 später prüfen“. Bei Andrang geht das auch von Hand mit **Rückgabe vermerken, später erstatten**. Wenn Zeit ist: **♻️ Pfand** öffnen, die Bestellungen mit 🕓 stehen oben. Dort **Jetzt auf die Karte erstatten (SumUp)** oder **Am Kartengerät erstattet** tippen. Hatte SumUp nicht geantwortet, vorher im SumUp-Konto unter Transaktionen nachsehen und festhalten: **Steht bei SumUp: erstattet** oder **Steht nicht dort**. So wird nichts doppelt erstattet. Vor dem Schließen der Veranstaltung die Liste einmal leeren.
+- **Abschluss:** In der Administration unter „Übersicht & Öffnen“ zeigt der Kasten **♻️ Pfand**, wie viele Becher verkauft, erstattet, gespendet und noch draußen sind, und listet die Bestellungen, bei denen die Erstattung noch aussteht. „Veranstaltung beenden“ warnt, solange dort etwas offen ist, und beendet erst nach einem weiteren Tipp.
+- **Späte Rückgaben:** Kommt ein Becher erst nach dem Ende zurück, unter **♻️ Pfand** nach Rufname oder Nummer suchen oder den Beleg scannen. Die Suche findet auch Bestellungen aus beendeten Veranstaltungen und zeigt dazu „beendet: Name der Veranstaltung“. Nach der Löschfrist sind Rufnamen gelöscht, dann hilft die Nummer oder der Beleg.
 - **Rückgabe-Modus:** Ist nach einer Rückgabe nichts mehr offen, schließt das Fenster von selbst und das Scanfeld ist wieder bereit. Sind mehrere Becher draußen, die Stückzahl ausdrücklich wählen. Das Scanfeld erkennt den Beleg-QR und auch den QR „Bestellung am Handy verfolgen“ vom iPad (zum Beispiel als Foto).
 - **Becher getauscht** braucht bei einem Becher nur einen Tipp, bei mehreren einen Tipp auf die Zahl. Ändern lässt es sich nur, solange keine Zahlung am Terminal läuft und die Bestellung noch nicht ausgegeben ist. Nach einem Abbruch am Terminal kurz warten, bis SumUp den Abbruch gemeldet hat.
 - **🧾 Beleg:** Bezahlte Bestellungen haben einen Beleg mit Verkäufer, Anschrift, Artikeln, Steuersätzen und SumUp-Transaktion. Am Handy erscheint „Beleg ansehen“, an der Bar zeigt **Beleg-QR zeigen** einen Code zum Scannen. Der Beleg ist freiwillig und braucht keine TSE, weil die App kein Bargeld annimmt. Auf dem Beleg steht die Anschrift aus „Organisationen“; die Prüfung meldet, wenn sie bei einem Verkäufer fehlt.

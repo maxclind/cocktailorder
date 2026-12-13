@@ -4,7 +4,7 @@ Planen, bestellen, ausgeben: lokal betriebene Browser-Anwendung für Veranstaltu
 
 Erster Einsatz: Messestand von **verdigado eG** und **netzbegrünung e.V.** Die Anwendung lässt sich für weitere Organisationen und Veranstaltungen duplizieren.
 
-Die Software hieß bis Version 1.18.0 „Cocktailbestellung“. Repository (`cocktailorder`), Ordnernamen, der Raspberry-Pi-Dienst `cocktailbestellung.service`, Datenpfade und gespeicherte Schlüssel heißen weiter wie bisher, damit bestehende Installationen ohne Umbau weiterlaufen.
+Die Software hieß bis Version 1.18.1 „Cocktailbestellung“. Repository (`cocktailorder`), Ordnernamen, der Raspberry-Pi-Dienst `cocktailbestellung.service`, Datenpfade und gespeicherte Schlüssel heißen weiter wie bisher, damit bestehende Installationen ohne Umbau weiterlaufen.
 
 ## Schnellstart
 
