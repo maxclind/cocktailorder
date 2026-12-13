@@ -14,6 +14,9 @@ Pfand-Rückgabe schneller und nachweisbar (Max 2026-12-12: „Handy-QR plus Bech
 - **Erster Tipp am Handy geht nicht mehr verloren:** Zeichnete die Bestellseite gerade neu (neuer Status, Ton freigeschaltet), verschluckte sie den Tipp auf einen Knopf. Jetzt wartet sie, bis der Finger wieder oben ist. Eine späte Antwort zur alten Bestellung verdrängt außerdem nicht mehr die Bestätigung einer neuen.
 - **Ablauf dokumentiert:** `docs/PFAND.md` beschreibt den aktuellen Pfand-Ablauf Schritt für Schritt mit Sonderfällen, Testfällen und offenen Fragen. Es ist ein Arbeitsstand, der mit der Entwicklung weiterwächst, keine endgültige Regel.
 - **Keine doppelte Erstattung:** Tippen zwei Geräte gleichzeitig auf die Pfandrückgabe derselben Bestellung, geht nur eine Erstattung an SumUp; das zweite Gerät bekommt einen Hinweis.
+- **Unklare Antwort von SumUp** (Befund aus der Prüfung durch Codex): Antwortet SumUp auf eine Erstattung nicht (Netz weg, Zeitüberschreitung, Serverfehler), kann sie trotzdem angekommen sein. Die Bestellung zeigt dann **⚠️ Erstattung klären** und lässt keine zweite Erstattung, keine Spende und keine Anmeldung zu, auch nach einem Neustart des Servers. Das Team sieht im SumUp-Konto nach und hält fest: „Steht bei SumUp: erstattet“ (wird gebucht, ohne neuen Aufruf) oder „Steht nicht dort“ (Rückgabe wieder frei). Das Handy zeigt so lange „Becher angenommen, Erstattung wird geprüft“.
+- **Becher-Tausch abgesichert:** Der Tausch lässt sich nicht ändern, während am Terminal eine Zahlung angefordert wird, solange SumUp eine eben abgebrochene Zahlung noch nicht als abgebrochen meldet, und nicht mehr nach der Ausgabe.
+- **Rückgabe anmelden** geht erst nach der Ausgabe; eine Teilrückgabe kürzt die Anmeldung nur um die zurückgegebenen Becher, statt sie ganz zu löschen.
 
 ## 1.16.4 – 2026-12-12
 Kleine Befunde der Generalprobe:

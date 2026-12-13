@@ -184,6 +184,27 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await bar.click('#depositSheet [data-close]');
     step('Handy: Pfand gespendet, nichts erstattet, an der Bar nicht mehr offen');
 
+    // Ungeklärte Erstattung (SumUp hat nicht geantwortet): Bar sieht die Warnung und hält das Ergebnis fest
+    const ou = await bar.evaluate(({ eventId, id }) => fetch('/api/bar/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ eventId, itemIds: [id], callName: 'Uli', idempotencyKey: 'e2e-unklar' }) }).then((x) => x.json()), { eventId: ev.id, id: mule.id });
+    const numU = ou.order.number;
+    await bar.click(`.order:has-text("${numU}") >> [data-pay=paid]`);
+    await bar.waitForSelector(`.order:has-text("${numU}") >> text=Pfand zurück (1 offen)`);
+    const stuck = await app.repo.getOrder(ou.order.id);
+    stuck.payment.depositRefundPending = { at: new Date().toISOString(), units: 1, cents: 200, by: 'Theke', unclear: true, error: 'SumUp ist nicht erreichbar.' };
+    await app.repo.updateOrder(stuck);
+    await bar.reload();
+    await bar.waitForSelector(`.order:has-text("${numU}") >> text=Erstattung klären`);
+    await bar.click(`.order:has-text("${numU}") >> text=Erstattung klären`);
+    await bar.waitForSelector('#orderSheet >> text=Erstattung bei SumUp ungeklärt');
+    assert.equal(await bar.$('#orderSheet [data-depret]'), null); // keine zweite Erstattung möglich
+    await shot(bar, '120-bar-erstattung-ungeklaert');
+    await bar.click('#orderSheet [data-depresolve=refunded]');
+    await bar.waitForSelector('#orderSheet >> text=vollständig zurückgegeben');
+    const solved = await app.repo.getOrder(ou.order.id);
+    assert.deepEqual([solved.payment.depositRefundPending, solved.payment.depositReturns.length], [undefined, 1]);
+    await bar.click('#orderSheet [data-close]');
+    step('Bar: ungeklärte Erstattung gesperrt, nach Blick ins SumUp-Konto als erstattet festgehalten');
+
     assert.deepEqual(errors, []);
     console.log('Alle Schritte bestanden.');
   } finally {
