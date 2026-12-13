@@ -3,6 +3,8 @@
 // Kalkulationspreis und Preisimport aus CSV. Fachlogik ohne Ein-/Ausgabe.
 //
 // Zutat (type 'ingredient'):
+//   art         'zutat' | 'material'   Material = Gläser, Becher, Strohhalme usw. (Max 2026-12-13: Gefäße als Material bei den Zutaten)
+//   fuellmengeMl, mehrweg              nur Material: Füllmenge eines Gefäßes; Mehrweg zählt nicht in den Wareneinsatz
 //   einheit     'ml' | 'g' | 'stueck'  Grundeinheit, in der Gebinde und Portionen gemessen werden
 //   portionen   [{ name, menge }]      eigene Einheiten, z. B. { name: 'Sprühstoß', menge: 0.1 } (menge in Grundeinheit)
 //   quellen     [{ id, haendler, gebinde, preisCents, link, datum, notiz }]   gebinde in Grundeinheit
@@ -17,6 +19,7 @@ const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 const round3 = (n) => Math.round(n * 1000) / 1000;
 
 const GRUNDEINHEITEN = ['ml', 'g', 'stueck'];
+const ARTEN = ['zutat', 'material'];
 const GRUNDEINHEIT_NAMEN = { ml: 'ml', g: 'g', stueck: 'Stück' };
 // Feste Einheiten für Rezeptzeilen und Gebinde: Faktor zur Grundeinheit
 const EINHEITEN = {
@@ -94,6 +97,9 @@ function normalizeIngredient(raw, prev) {
     id: /^ing_[a-z0-9]{4,24}$/i.test(x.id || base.id || '') ? (x.id || base.id) : newId('ing'),
     type: 'ingredient',
     name: str(x.name != null ? x.name : base.name, 80).trim(),
+    art: ARTEN.includes(x.art) ? x.art : ARTEN.includes(base.art) ? base.art : 'zutat',
+    fuellmengeMl: positiv('fuellmengeMl' in x ? x.fuellmengeMl : base.fuellmengeMl, 10000),
+    mehrweg: !!('mehrweg' in x ? x.mehrweg : base.mehrweg),
     einheit,
     portionen,
     quellen,
@@ -141,13 +147,14 @@ function mengenText(menge, einheit) {
 
 // --- Preisimport aus CSV ----------------------------------------------------------------------
 // Spalten (Kopfzeile, Groß-/Kleinschreibung egal, Trenner ; oder , oder Tab):
-//   Zutat; Händler; Gebinde; Einheit; Preis; Link; Datum; Notiz
+//   Zutat; Händler; Gebinde; Einheit; Preis; Link; Datum; Notiz; optional Art (Zutat oder Material, nur für neue)
 // Gebinde mit Einheit: „0,7“ + „l“ = 700 ml. Fehlt die Einheit, gilt die Grundeinheit der Zutat.
 const SPALTEN = {
   zutat: ['zutat', 'name', 'produkt'],
   haendler: ['händler', 'haendler', 'handler', 'quelle', 'shop', 'laden'],
   gebinde: ['gebinde', 'menge', 'größe', 'groesse', 'inhalt'],
   einheit: ['einheit'],
+  art: ['art', 'typ'],
   preis: ['preis', 'preis €', 'preis eur', 'preis (€)', 'preis in €'],
   link: ['link', 'url', 'adresse'],
   datum: ['datum', 'stand', 'recherchiert'],
@@ -200,8 +207,9 @@ function quellenImport(text, ingredients, { neueZutatenEinheit = null } = {}) {
     if (einheitRoh && !key) { z.fehler = `Unbekannte Einheit „${einheitRoh}“ (ml, cl, l, g, kg, Stück).`; return; }
     const neu = !ing;
     if (neu) {
-      const basis = key ? EINHEITEN[key].basis : neueZutatenEinheit || 'ml';
-      ing = normalizeIngredient({ name: z.zutat, einheit: basis });
+      const art = /^mat/i.test(get('art')) ? 'material' : 'zutat';
+      const basis = key ? EINHEITEN[key].basis : art === 'material' ? 'stueck' : neueZutatenEinheit || 'ml';
+      ing = normalizeIngredient({ name: z.zutat, einheit: basis, art });
     }
     const roh = zahl(get('gebinde'));
     if (!(roh > 0)) { z.fehler = 'Gebinde fehlt oder ist keine Zahl.'; return; }
@@ -243,6 +251,6 @@ function quellenImport(text, ingredients, { neueZutatenEinheit = null } = {}) {
 }
 
 module.exports = {
-  GRUNDEINHEITEN, GRUNDEINHEIT_NAMEN, EINHEITEN,
+  GRUNDEINHEITEN, GRUNDEINHEIT_NAMEN, EINHEITEN, ARTEN,
   zahl, euroCents, normalizeIngredient, normalizeQuelle, kalkPreis, einheitKey, inGrundeinheit, mengenText, csvZeilen, quellenImport,
 };

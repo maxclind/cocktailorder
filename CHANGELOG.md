@@ -9,6 +9,7 @@ Planung, Etappe 2: Zutaten und Gebinde (Max 2026-12-13: Einheiten ml, g und Stü
 - **Einkaufsquellen:** beliebig viele je Zutat mit Händler, Gebinde, Preis, Link, Stand und Notiz. **Kalkulationspreis** aus einer gewählten Quelle oder von Hand.
 - **Rezeptzeilen mit Menge und Einheit** („4 cl“, „2 Sprühstoß“, „0,5 Stück“, „10 g“). Passt die Einheit nicht zur Zutat, zeigt die Kalkulation das an. Der Mengentext für die Bar entsteht aus den Zeilen. Die Kalkulation im Formular rechnet das Planungsprogramm selbst (eine Rechnung statt zwei).
 - **Preise aus CSV importieren** (`Zutat;Händler;Gebinde;Einheit;Preis;Link;Datum;Notiz`) mit Vorschau je Zeile: neue Quelle, aktualisiert, unverändert oder Fehler. Gedacht für Preislisten, die Claude im Projekt recherchiert; die Planung selbst geht nicht ins Internet.
+- **Material: Gläser, Becher, Strohhalme** (Max 2026-12-13: „Als Material bei den Zutaten“): Zutaten haben eine Art (Zutat oder Material), Gefäße dazu Füllmenge und Mehrweg. Das Rezept wählt sein **Glas oder seinen Becher** aus dem Material; es zählt mit 1 Stück in den Wareneinsatz (Mehrweg nicht), die Kalkulation warnt, wenn das Rezept mehr enthält, als das Gefäß fasst. Die Veranstaltung bekommt den Namen im Feld „Glas“. CSV-Spalte `Art` für neue Einträge.
 - Vorhandene Zutaten (Gebinde in ml, Preis) und Rezeptzeilen in ml werden beim Lesen übernommen, ohne Umbau der Datei.
 
 ## 1.18.1 – 2026-12-13

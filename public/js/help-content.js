@@ -319,9 +319,10 @@ Gäste wählen am iPad und Handy Größe und Stärke, wenn mehr als ein Eintrag 
 - **Einkaufsquellen**: beliebig viele je Zutat, mit Händler, Gebinde, Preis, Link, Stand und Notiz.
 - **Kalkulationspreis**: entweder eine Quelle wählen („Kalk.“), dann rechnet die Kalkulation mit deren Preis und folgt späteren Preisänderungen dieser Quelle, oder **Preis von Hand** (Gebinde und Preis) einmal festlegen.
 - Rezeptzutaten ohne Eintrag in der Liste zeigt die Seite oben an; **anlegen** legt sie leer an.
+- **Material** (Gläser, Becher, Strohhalme, Servietten) pflegst du wie Zutaten, mit Quellen und Preis: **+ Neues Material** (Grundeinheit Stück). Gefäße haben zusätzlich **Füllmenge** und **Mehrweg**. Im Rezept unter „Glas oder Becher“ das Gefäß wählen: Es zählt mit 1 Stück in den Wareneinsatz, Mehrweg zählt nicht. Enthält das Rezept mehr, als das Gefäß fasst, zeigt die Kalkulation einen Hinweis. Strohhalm und Co. kannst du als Rezeptzeile mit „1 Stück“ eintragen.
 
 ## Preise aus CSV importieren
-Für recherchierte Preise, z. B. eine Liste, die Claude im Projekt zusammenstellt. Kopfzeile \`Zutat;Händler;Gebinde;Einheit;Preis;Link;Datum;Notiz\` (Pflicht: Zutat, Gebinde, Preis; Trenner Semikolon, Komma oder Tab), eine Zeile je Angebot, z. B. \`Weißer Rum;Metro;0,7;l;14,99;https://…;13.12.2026;\`.
+Für recherchierte Preise, z. B. eine Liste, die Claude im Projekt zusammenstellt. Kopfzeile \`Zutat;Händler;Gebinde;Einheit;Preis;Link;Datum;Notiz\` (Pflicht: Zutat, Gebinde, Preis; optional Art = Zutat oder Material; Trenner Semikolon, Komma oder Tab), eine Zeile je Angebot, z. B. \`Weißer Rum;Metro;0,7;l;14,99;https://…;13.12.2026;\`.
 - Erst kommt eine **Vorschau** je Zeile: neue Quelle, Preis aktualisiert, unverändert oder Fehler (z. B. Einheit passt nicht zur Zutat). Fehlerzeilen werden übersprungen.
 - Gleicher Händler mit gleichem Gebinde aktualisiert die vorhandene Quelle; sonst kommt eine neue dazu.
 - Unbekannte Zutaten werden angelegt (Grundeinheit aus der Spalte Einheit, sonst aus der Auswahl neben dem Knopf); ihre erste Quelle wird Kalkulationspreis.

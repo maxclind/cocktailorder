@@ -137,3 +137,24 @@ test('Planungsprogramm: Zutaten einzeln, Kalkulation im Formular, CSV-Import mit
   assert.equal((await call('POST', '/api/quellen/vorschau', { csv: 'nix' })).status, 400);
   assert.equal((await call('DELETE', `/api/zutaten/${ango.id}`)).status, 200);
 });
+
+test('Material: Gefäß im Rezept zählt 1 Stück, Mehrweg nicht, Füllmenge wird geprüft; Paket bekommt das Glas als Text', () => {
+  const rum = Z.normalizeIngredient({ name: 'Weißer Rum', kalkulation: { gebinde: 700, preisCents: 1400 } });
+  const becher = Z.normalizeIngredient({ name: 'Becher 0,3 l', art: 'material', einheit: 'stueck', fuellmengeMl: 300, kalkulation: { gebinde: 100, preisCents: 1000 } });
+  const glas = Z.normalizeIngredient({ name: 'Longdrinkglas', art: 'material', einheit: 'stueck', mehrweg: true, kalkulation: { gebinde: 6, preisCents: 1200 } });
+  assert.deepEqual([becher.art, becher.fuellmengeMl, becher.mehrweg, rum.art], ['material', 300, false, 'zutat']);
+  const p = K.normalizeProduct({ name: 'Mojito', extraCostCents: 5, recipe: { gefaess: 'becher 0,3 l', glass: 'alt', items: [{ name: 'Weißer Rum', menge: 4, einheit: 'cl' }] } });
+  const cost = K.costOf(p, [rum, becher]);
+  assert.deepEqual([cost.costCents, cost.gefaessCents, cost.hinweise], [95, 10, []]);
+  assert.equal(K.costOf({ purchaseCents: 50, recipe: { gefaess: 'Becher 0,3 l' } }, [becher]).costCents, 60, 'auch bei Zukaufware');
+  const zuViel = K.costOf(K.normalizeProduct({ name: 'x', recipe: { gefaess: 'Becher 0,3 l', items: [{ name: 'Weißer Rum', menge: 35, einheit: 'cl' }] } }), [rum, becher]);
+  assert.match(zuViel.hinweise.join(), /350 ml, Becher 0,3 l fasst 300 ml/);
+  const mehrweg = K.costOf(K.normalizeProduct({ name: 'x', recipe: { gefaess: 'Longdrinkglas', items: [{ name: 'Weißer Rum', menge: 4, einheit: 'cl' }] } }), [rum, glas]);
+  assert.deepEqual([mehrweg.costCents, mehrweg.gefaessCents], [80, null]);
+  assert.match(mehrweg.hinweise.join(), /Mehrweg/);
+  assert.deepEqual(K.costOf(K.normalizeProduct({ name: 'x', recipe: { gefaess: 'Unbekannt' } }), []).missing, ['Unbekannt']);
+  assert.equal(K.rezeptFuerVeranstaltung(p.recipe, [rum, becher]).glass, 'becher 0,3 l', 'Veranstaltung bekommt das Gefäß im Feld Glas');
+  // CSV: Art „Material“ für neue Einträge, Grundeinheit Stück
+  const r = Z.quellenImport('Zutat;Art;Händler;Gebinde;Preis\nBecher 0,4 l;Material;Großhandel;50;7,50', []);
+  assert.deepEqual([r.geaendert[0].art, r.geaendert[0].einheit, Z.kalkPreis(r.geaendert[0]).preisCents], ['material', 'stueck', 750]);
+});

@@ -42,7 +42,7 @@
   function calcPanel(cost, k, { priceCents, vatRate, feePercent }) {
     const src = { purchase: 'Einkaufspreis', recipe: 'Rezept', none: '' }[cost.source];
     const rows = [
-      ['Wareneinsatz je Stück', cost.costCents == null ? 'noch nicht bekannt' : `${eur(cost.costCents)}${src ? ` (${src}${cost.extraCents ? ` + ${eur(cost.extraCents)} Verpackung` : ''})` : ''}`],
+      ['Wareneinsatz je Stück', cost.costCents == null ? 'noch nicht bekannt' : `${eur(cost.costCents)}${src || cost.gefaessCents ? ` (${[src, cost.gefaessCents ? `${eur(cost.gefaessCents)} Gefäß` : '', cost.extraCents ? `${eur(cost.extraCents)} Verpackung` : ''].filter(Boolean).join(' + ')})` : ''}`],
     ];
     if (priceCents) {
       rows.push(['Preis brutto', eur(priceCents)]);
@@ -55,6 +55,7 @@
     } else rows.push(['Preis', 'kostenlos bzw. gesponsert']);
     if (k.suggestedPriceCents) rows.push(['Preisvorschlag aus Zielquote', eur(k.suggestedPriceCents)]);
     return html`<table class="t calc-table"><tbody>${rows.map(([a, b]) => html`<tr><td>${a}</td><td><strong>${b}</strong></td></tr>`)}</tbody></table>
+      ${(cost.hinweise || []).length ? html`<p class="small muted" style="margin:.3rem 0 0">${cost.hinweise.join(' ')}</p>` : ''}
       ${(cost.einheitFehler || []).length ? html`<p class="small" style="color:var(--danger);margin:.3rem 0 0">Einheit passt nicht: ${cost.einheitFehler.join('; ')}.</p>` : ''}
       ${cost.missing.length ? html`<p class="small" style="color:var(--danger);margin:.3rem 0 0">Ohne Preis: ${[...new Set(cost.missing)].join(', ')}. Preise unten unter „Zutaten und Einkaufspreise“ eintragen.</p>` : ''}`;
   }
@@ -130,7 +131,8 @@
         ${f('Bild (Adresse)', inp('imageUrl', v.imageUrl, 'placeholder="/media/… oder https://…"'))}
         ${f('Geschichte (optional)', ta('story', v.story), '', true)}
         <div class="f wide"><span>Für das Barteam</span></div>
-        ${f('Glas', inp('glass', r.glass))}
+        ${f('Glas oder Becher', html`<select name="gefaess"><option value="">– aus dem Material wählen –</option>${state.catalog.ingredients.filter((i) => i.art === 'material' || i.name === r.gefaess).map((i) => html`<option value="${i.name}" ${i.name === r.gefaess ? 'selected' : ''}>${i.name}${i.fuellmengeMl ? ` (${zahlText(i.fuellmengeMl)} ml)` : ''}${i.mehrweg ? ' · Mehrweg' : ''}</option>`)}</select>`, 'Zählt mit 1 Stück in den Wareneinsatz (Mehrweg nicht). Neue Gläser und Becher unter „Zutaten und Material“ als Material anlegen.')}
+        ${f('Glas als Text (falls nicht in der Liste)', inp('glass', r.glass))}
         ${f('Garnitur', inp('garnish', r.garnish))}
         ${f('Rezeptmengen (Text)', ta('amounts', r.amounts), 'Wird beim Speichern aus den Rezeptzeilen erzeugt, wenn welche da sind.', true)}
         ${f('Arbeitsschritte', ta('steps', r.steps, 3), '', true)}
@@ -188,7 +190,7 @@
       shortDescription: get('shortDescription'), ingredients: get('ingredients').split(/\n|,/).map((x) => x.trim()).filter(Boolean), allergens: get('allergens'),
       volume: get('volume'), alcoholFree: fd.get('alcoholFree') === 'on', alcoholNote: get('alcoholNote'), barcode: get('barcode'), allergenCodes: fd.getAll('allergenCodes'),
       imageUrl: get('imageUrl'), story: get('story'),
-      recipe: { glass: get('glass'), garnish: get('garnish'), amounts: get('amounts'), steps: get('steps'), items },
+      recipe: { gefaess: get('gefaess'), glass: get('glass'), garnish: get('garnish'), amounts: get('amounts'), steps: get('steps'), items },
       purchaseCents: parseEuro(get('purchaseCents')), extraCostCents: parseEuro(get('extraCostCents')), targetCostPercent: num('targetCostPercent'), note: get('note'),
       priceCents: parseEuro(get('priceCents')), depositCents: parseEuro(get('depositCents')), sellerName: get('sellerName'), initialStock: num('initialStock'), maxPerOrder: num('maxPerOrder'),
     };
@@ -207,26 +209,34 @@
   function ingredientSection(c) {
     const known = new Set(c.ingredients.map((i) => normName(i.name)));
     const missing = [...new Set(c.products.filter((p) => !p.archived).flatMap((p) => p.cost.missing))].filter((n) => !known.has(normName(n)));
-    return html`<section class="card stack"><div class="row"><h3 style="margin:0">Zutaten und Einkaufspreise (${c.ingredients.length})</h3><span class="spacer"></span>
-        <button class="btn btn-sm btn-primary" data-act="ingredient-new">+ Neue Zutat</button></div>
-      <p class="small muted" style="margin:0">Jede Zutat hat eine Grundeinheit (ml, g oder Stück), beliebig viele Einkaufsquellen und einen Kalkulationspreis: aus einer gewählten Quelle oder von Hand. Eigene Portionen wie „Sprühstoß“ oder „Dash“ einmal ausmessen und in ml eintragen. Rezeptzeilen werden über den Namen verbunden.</p>
-      ${missing.length ? html`<div class="row"><span class="small">Ohne Zutat in der Liste: ${missing.join(', ')}</span><button class="btn btn-sm" data-act="ingredient-missing" data-names="${missing.join('\n')}">${missing.length} anlegen</button></div>` : ''}
-      ${state.ingOpen === 'new' ? ingredientForm(null) : ''}
-      ${c.ingredients.map((i) => html`<div class="list-item">
-        <div class="list-head"><h3>${i.name}</h3><span class="small muted">${EINHEIT_NAME[i.einheit]}${(i.portionen || []).length ? ` · ${i.portionen.map((p) => `${p.name} = ${zahlText(p.menge)} ${EINHEIT_NAME[i.einheit]}`).join(', ')}` : ''} · ${(i.quellen || []).length} Quelle${(i.quellen || []).length === 1 ? '' : 'n'} · ${preisText(i)}</span>
+    const zutaten = c.ingredients.filter((i) => i.art !== 'material');
+    const material = c.ingredients.filter((i) => i.art === 'material');
+    const ingItem = (i) => html`<div class="list-item">
+        <div class="list-head"><h3>${i.name}</h3>${i.art === 'material' ? html`<span class="pill pill-muted">Material${i.mehrweg ? ' · Mehrweg' : ''}</span>` : ''}<span class="small muted">${EINHEIT_NAME[i.einheit]}${i.fuellmengeMl ? ` · fasst ${zahlText(i.fuellmengeMl)} ml` : ''}${(i.portionen || []).length ? ` · ${i.portionen.map((p) => `${p.name} = ${zahlText(p.menge)} ${EINHEIT_NAME[i.einheit]}`).join(', ')}` : ''} · ${(i.quellen || []).length} Quelle${(i.quellen || []).length === 1 ? '' : 'n'} · ${preisText(i)}</span>
           <span class="spacer"></span><button class="btn btn-sm" data-ingedit="${i.id}">${state.ingOpen === i.id ? 'Zuklappen' : 'Bearbeiten'}</button></div>
-        ${state.ingOpen === i.id ? ingredientForm(i) : ''}</div>`)}
+        ${state.ingOpen === i.id ? ingredientForm(i) : ''}</div>`;
+    return html`<section class="card stack"><div class="row"><h3 style="margin:0">Zutaten und Material (${c.ingredients.length})</h3><span class="spacer"></span>
+        <button class="btn btn-sm btn-primary" data-act="ingredient-new">+ Neue Zutat</button><button class="btn btn-sm" data-act="material-new">+ Neues Material</button></div>
+      <p class="small muted" style="margin:0">Material (Gläser, Becher, Strohhalme) wird wie eine Zutat gepflegt, mit Quellen und Preis; Gefäße haben dazu Füllmenge und Mehrweg. Jede Zutat hat eine Grundeinheit (ml, g oder Stück), beliebig viele Einkaufsquellen und einen Kalkulationspreis: aus einer gewählten Quelle oder von Hand. Eigene Portionen wie „Sprühstoß“ oder „Dash“ einmal ausmessen und in ml eintragen. Rezeptzeilen werden über den Namen verbunden.</p>
+      ${missing.length ? html`<div class="row"><span class="small">Ohne Zutat in der Liste: ${missing.join(', ')}</span><button class="btn btn-sm" data-act="ingredient-missing" data-names="${missing.join('\n')}">${missing.length} anlegen</button></div>` : ''}
+      ${state.ingOpen === 'new' || state.ingOpen === 'new-material' ? ingredientForm(null, state.ingOpen === 'new-material') : ''}
+      ${zutaten.map(ingItem)}
+      <h4 style="margin:.6rem 0 0">Material: Gläser, Becher, Strohhalme …</h4>
+      ${material.length ? material.map(ingItem) : html`<p class="small muted" style="margin:0">Noch kein Material. Gläser und Becher hier anlegen; das Rezept wählt sein Gefäß daraus.</p>`}
       <form id="feeForm" class="row" style="border-top:1px solid var(--line);padding-top:.6rem">${f('Kartengebühr je Zahlung in %', html`<input type="text" inputmode="decimal" name="feePercent" value="${String(c.feePercent).replace('.', ',')}" style="width:6rem">`, 'SumUp-Standard 1,39 %. Geht in den Deckungsbeitrag ein.')}<button class="btn btn-sm">Speichern</button></form>
     </section>
     ${csvSection()}`;
   }
-  function ingredientForm(i) {
-    const v = i || { einheit: 'ml', portionen: [], quellen: [], kalkulation: {} };
+  function ingredientForm(i, material = false) {
+    const v = i || { art: material ? 'material' : 'zutat', einheit: material ? 'stueck' : 'ml', portionen: [], quellen: [], kalkulation: {} };
     const k = v.kalkulation || {};
     const eh = EINHEIT_NAME[v.einheit];
-    return html`<form class="stack" data-ingform="${i ? i.id : 'new'}" style="margin-top:.75rem">
+    return html`<form class="stack" data-ingform="${i ? i.id : material ? 'new-material' : 'new'}" style="margin-top:.75rem">
       <div class="form-grid">
         ${f('Name', html`<input type="text" name="name" value="${v.name || ''}" maxlength="80" required>`)}
+        ${f('Art', html`<select name="art"><option value="zutat" ${v.art !== 'material' ? 'selected' : ''}>Zutat</option><option value="material" ${v.art === 'material' ? 'selected' : ''}>Material (Glas, Becher, Strohhalm …)</option></select>`)}
+        ${f('Füllmenge in ml (nur Gefäße)', html`<input type="text" inputmode="decimal" name="fuellmengeMl" value="${zahlText(v.fuellmengeMl)}" placeholder="z. B. 300">`, 'Die Kalkulation warnt, wenn ein Rezept mehr enthält.')}
+        <div class="f"><span>Mehrweg</span><label class="check"><input type="checkbox" name="mehrweg" ${v.mehrweg ? 'checked' : ''}> Mehrweg (Glas, Pfandbecher): zählt nicht in den Wareneinsatz</label></div>
         ${f('Grundeinheit', html`<select name="einheit">${['ml', 'g', 'stueck'].map((x) => html`<option value="${x}" ${v.einheit === x ? 'selected' : ''}>${EINHEIT_NAME[x]}</option>`)}</select>`, 'Gebinde, Portionen und Rezeptzeilen werden darin gerechnet. cl und l passen zu ml, kg zu g.')}
       </div>
       <div class="f wide"><span>Eigene Portionen</span>
@@ -270,7 +280,7 @@
       bad,
       kalkKey: kalk,
       zutat: {
-        name: String(fd.get('name') || '').trim(), einheit: fd.get('einheit'),
+        name: String(fd.get('name') || '').trim(), einheit: fd.get('einheit'), art: fd.get('art'), fuellmengeMl: num(fd.get('fuellmengeMl')), mehrweg: fd.get('mehrweg') === 'on',
         portionen: pn.map((name, x) => ({ name, menge: num(pm[x]) })).filter((p) => String(p.name).trim()),
         quellen,
         kalkulation: { quelleId: null, gebinde: num(fd.get('handGebinde')), preisCents: parseEuro(fd.get('handPreis')) },
@@ -282,7 +292,7 @@
     const zs = v && v.vorschau && v.vorschau.zusammenfassung;
     const AKTION = { neu: 'neue Quelle', aktualisiert: 'Preis aktualisiert', gleich: 'unverändert', fehler: 'Fehler' };
     return html`<section class="card stack"><h3 style="margin:0">Preise aus CSV importieren</h3>
-      <p class="small muted" style="margin:0">Für recherchierte Preise (z. B. von Claude): Kopfzeile <code>Zutat;Händler;Gebinde;Einheit;Preis;Link;Datum;Notiz</code>, eine Zeile je Angebot. Gleicher Händler mit gleichem Gebinde aktualisiert die Quelle, sonst kommt eine neue dazu. Unbekannte Zutaten werden angelegt; ihre erste Quelle wird Kalkulationspreis. Erst Vorschau, dann übernehmen.</p>
+      <p class="small muted" style="margin:0">Für recherchierte Preise (z. B. von Claude): Kopfzeile <code>Zutat;Händler;Gebinde;Einheit;Preis;Link;Datum;Notiz</code>, optional <code>Art</code> (Zutat oder Material), eine Zeile je Angebot. Gleicher Händler mit gleichem Gebinde aktualisiert die Quelle, sonst kommt eine neue dazu. Unbekannte Zutaten werden angelegt; ihre erste Quelle wird Kalkulationspreis. Erst Vorschau, dann übernehmen.</p>
       <div class="row"><label class="btn btn-sm">CSV-Datei wählen <input type="file" id="csvFile" accept=".csv,text/csv,text/plain" hidden></label>
         <label class="small">Grundeinheit neuer Zutaten ohne Einheit: <select id="csvEinheit">${['ml', 'g', 'stueck'].map((x) => html`<option value="${x}" ${(state.csvEinheit || 'ml') === x ? 'selected' : ''}>${EINHEIT_NAME[x]}</option>`)}</select></label></div>
       ${zs ? html`<div class="stack" style="border-top:1px solid var(--line);padding-top:.6rem">
@@ -327,6 +337,7 @@
       if (ds.act === 'catalog-add-ritem') { b.closest('form').querySelector('[data-ritems]').insertAdjacentHTML('beforeend', String(ritemRow())); return; }
       if (ds.act === 'catalog-del-ritem') { const form = b.closest('form'); b.closest('tr').remove(); form.dispatchEvent(new Event('input', { bubbles: true })); return; }
       if (ds.act === 'ingredient-new') { state.ingOpen = 'new'; render(); return; }
+      if (ds.act === 'material-new') { state.ingOpen = 'new-material'; render(); return; }
       if (ds.act === 'ingredient-cancel') { state.ingOpen = null; render(); return; }
       if (ds.ingedit) { state.ingOpen = state.ingOpen === ds.ingedit ? null : ds.ingedit; render(); return; }
       if (ds.act === 'portion-add') { b.closest('form').querySelector('[data-portionen]').insertAdjacentHTML('beforeend', String(portionRow())); return; }
@@ -380,7 +391,7 @@
       if (form.dataset.ingform) {
         const { zutat, bad, kalkKey } = readIngredientForm(form);
         if (bad) { toast('Bitte Preise in Euro angeben, z. B. 14,00.', 'error'); return; }
-        const id = form.dataset.ingform;
+        const id = form.dataset.ingform.startsWith('new') ? 'new' : form.dataset.ingform;
         // Neue Quellen bekommen ihre Kennung erst beim Speichern: Auswahl „Kalk.“ danach zuordnen
         const idx = /^qul_/.test(kalkKey) ? -1 : zutat.quellen.findIndex((q) => q.key === kalkKey);
         if (/^qul_/.test(kalkKey)) zutat.kalkulation.quelleId = kalkKey;

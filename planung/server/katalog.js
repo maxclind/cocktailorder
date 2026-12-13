@@ -43,7 +43,7 @@ function emptyProduct() {
     alcoholNote: '',
     imageUrl: '',
     story: '',
-    recipe: { amounts: '', steps: '', garnish: '', glass: '', items: [] },
+    recipe: { amounts: '', steps: '', garnish: '', glass: '', gefaess: '', items: [] },
     viaMachine: true,
     kind: 'drink',
     volume: '',
@@ -72,6 +72,7 @@ function normalizeRecipe(r) {
     steps: str(x.steps, 4000),
     garnish: str(x.garnish, 200),
     glass: str(x.glass, 100),
+    gefaess: str(x.gefaess, 80).trim(), // Glas oder Becher aus dem Material (Name), zählt mit 1 Stück in den Wareneinsatz
     items: (Array.isArray(x.items) ? x.items : []).slice(0, 30).map((i) => {
       const legacy = i && i.menge == null && i.amountMl != null;
       const menge = Z.zahl(legacy ? i.amountMl : i && i.menge);
@@ -155,6 +156,7 @@ function costOf(entity, ingredients = []) {
   const extra = Number.isInteger(entity.extraCostCents) ? entity.extraCostCents : null;
   const missing = [];
   const einheitFehler = [];
+  const hinweise = [];
   let recipeCents = null;
   let source = 'none';
   if (Number.isInteger(entity.purchaseCents)) {
@@ -171,9 +173,27 @@ function costOf(entity, ingredients = []) {
     }
     if (recipeCents != null) { recipeCents = Math.round(recipeCents); source = 'recipe'; }
   }
+  // Gefäß: 1 Stück aus dem Material, Mehrweg zählt nicht
+  const rezept = normalizeRecipe(entity.recipe);
+  let gefaessCents = null;
+  if (rezept.gefaess) {
+    const g = byName.get(norm(rezept.gefaess));
+    const preis = g && Z.kalkPreis(g);
+    if (g && g.mehrweg) hinweise.push(`${g.name} ist Mehrweg und zählt nicht in den Wareneinsatz.`);
+    else if (!preis) missing.push(rezept.gefaess);
+    else if (g.einheit !== 'stueck') einheitFehler.push(`${g.name}: Gefäß braucht die Grundeinheit Stück`);
+    else gefaessCents = Math.round(preis.preisCents / preis.gebinde);
+    const ml = rezept.items.reduce((sum, it) => {
+      const m = Z.inGrundeinheit(it.menge, it.einheit, byName.get(norm(it.name)));
+      const istMl = !m.fehler && (byName.get(norm(it.name)) ? byName.get(norm(it.name)).einheit === 'ml' : m.basis === 'ml');
+      return sum + (istMl ? m.menge : 0);
+    }, 0);
+    if (g && g.fuellmengeMl && ml > g.fuellmengeMl) hinweise.push(`Rezept hat ${Math.round(ml)} ml, ${g.name} fasst ${g.fuellmengeMl} ml.`);
+  }
   const baseCents = source === 'purchase' ? entity.purchaseCents : recipeCents;
-  const costCents = baseCents == null && extra == null ? null : (baseCents || 0) + (extra || 0);
-  return { costCents, baseCents, extraCents: extra, recipeCents, source, missing, einheitFehler };
+  const parts = [baseCents, extra, gefaessCents];
+  const costCents = parts.every((x) => x == null) ? null : parts.reduce((a, x) => a + (x || 0), 0);
+  return { costCents, baseCents, extraCents: extra, gefaessCents, recipeCents, source, missing, einheitFehler, hinweise };
 }
 
 // Kalkulation für einen Brutto-Preis. Rundung auf Cent; Quote mit einer Nachkommastelle.
@@ -265,7 +285,7 @@ function rezeptFuerVeranstaltung(recipe, ingredients) {
     const ml = istMl ? Math.round(m.menge) : 0;
     return { name: it.name, amountMl: ml, alcohol: it.alcohol, hand: it.hand || ml < 1 };
   });
-  return { amounts: r.amounts || mengenTextAus(r.items), steps: r.steps, garnish: r.garnish, glass: r.glass, items };
+  return { amounts: r.amounts || mengenTextAus(r.items), steps: r.steps, garnish: r.garnish, glass: r.gefaess || r.glass, items };
 }
 
 function paketAus(products, ingredients, { feePercent, veranstaltung = '' } = {}) {
