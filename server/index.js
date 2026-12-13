@@ -44,7 +44,7 @@ const sperre = require('../vertrag/sperre');
     const net = app.networkInfo();
     const urls = net.addresses.length ? net.addresses.map((a) => a.url) : [`http://localhost:${config.port}`];
     console.log('');
-    console.log('Cocktailbestellung läuft.');
+    console.log('Thekenwerk läuft.');
     console.log(`Daten: ${config.dataDir}`);
     if (config.publicHosts.length) console.log(`Öffentliche Hostnamen (nur Gästeseiten): ${config.publicHosts.join(', ')}`);
     if (config.trustProxy.enabled) console.log(`Vertrauenswürdiger Proxy: ${config.trustProxy.any ? 'jeder direkte Absender' : config.trustProxy.list.join(', ')}`);

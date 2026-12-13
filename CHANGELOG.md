@@ -2,6 +2,9 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.18.1 – 2026-12-13
+- **Neuer Name: Thekenwerk** (Max 2026-12-13), weil die Software nicht mehr nur Cocktails ausgibt. Geändert sind sichtbare Titel (Übersicht, Administration, Hilfe, Planung), die Meldung im Serverfenster, die Quelle im CocktailBerry-Export und die Doku. Repository, Ordner, Raspberry-Pi-Dienst, Datenpfade und gespeicherte Schlüssel bleiben unverändert; bestehende Installationen laufen ohne Umbau weiter.
+
 ## 1.18.0 – 2026-12-13
 Planung, Etappe 1, als **eigenes Programm** (Max 2026-12-13: möglichst stabile Software, keine Abhängigkeiten zwischen Planung und Veranstaltung, weder im Code noch in der Datenbank; Prüfung durch Codex, Variante B):
 - **Planung als eigenes Programm:** Start mit `planung.bat` (Windows) bzw. `./planung.sh`, Seite `http://127.0.0.1:8090/`, nur auf diesem Rechner erreichbar. Eigene Datenbank `data/planung/planung.sqlite` mit eigenen Sicherungen. Der Veranstaltungsserver enthält keine Planung mehr (keine Seite, keine Schnittstelle, kein Schalter, keine Tabelle).
