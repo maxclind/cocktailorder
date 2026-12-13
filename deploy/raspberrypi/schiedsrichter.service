@@ -13,7 +13,7 @@ Type=simple
 User=cocktail
 Group=cocktail
 WorkingDirectory=/opt/cocktailbestellung
-Environment=SCHIEDSRICHTER_PORT=8090
+Environment=SCHIEDSRICHTER_PORT=8070
 Environment=SCHIEDSRICHTER_DATEN=/var/lib/cocktailbestellung-schiedsrichter
 EnvironmentFile=/etc/cocktailbestellung-schiedsrichter.env
 ExecStart=/usr/bin/node server/failover/schiedsrichter.js

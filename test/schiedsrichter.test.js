@@ -61,7 +61,7 @@ test('Schlüssel und Einstellungen werden geprüft', () => {
   assert.throws(() => createSchiedsrichter({ schluessel: 'HIER-DEN-GEMEINSAMEN-SCHLUESSEL', dataDir: os.tmpdir() }), /Platzhalter/);
   assert.throws(() => parseKnoten('c=http://x:1'), /Format/);
   assert.deepEqual(parseKnoten('a=http://10.0.0.1:8080/,b=http://10.0.0.2:8080'), { a: 'http://10.0.0.1:8080', b: 'http://10.0.0.2:8080' });
-  const env = { FAILOVER: 'an', FAILOVER_NAME: 'a', FAILOVER_PARTNER: 'http://10.0.0.2:8080', FAILOVER_SCHIEDSRICHTER: 'http://10.0.0.3:8090', FAILOVER_SCHLUESSEL: S };
+  const env = { FAILOVER: 'an', FAILOVER_NAME: 'a', FAILOVER_PARTNER: 'http://10.0.0.2:8080', FAILOVER_SCHIEDSRICHTER: 'http://10.0.0.3:8070', FAILOVER_SCHLUESSEL: S };
   assert.equal(loadConfig({ argv: [], env }).failover.an, true);
   assert.equal(loadConfig({ argv: [], env: {} }).failover.an, false);
   assert.throws(() => loadConfig({ argv: [], env: { ...env, FAILOVER_NAME: 'c' } }), /a oder b/);

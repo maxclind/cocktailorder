@@ -75,6 +75,10 @@ Unter „Grunddaten & Einstieg → Ablauf an der Bar“: *Ausführlich* (Überne
 
 Snacks, Speisen und Fanartikel werden wie Drinks angelegt (Art „Snack“, „Speise“ oder „Fanartikel“, mit vorgeschlagenem Steuersatz). Ab 2 Artikeln pro Bestellung gibt es am iPad und Handy einen Warenkorb, „davon höchstens Drinks“ begrenzt die Getränke. Artikel können Preis, MwSt., Verkäufer, Station, Höchstmenge, Anfangsbestand und Allergene haben (Administration, „Drinks & Kategorien“). Die Bezahlung ist standardmäßig **aus**. Bezahlt wird **nur mit Karte**, die App nimmt kein Bargeld an (sonst bräuchte sie eine TSE). Mit „Karte an eigenem Gerät, an der Bar bestätigen“ zeigt die Bar Betrag und die Knöpfe „Karte bezahlt“/„Erlassen“. Mit „SumUp-Kartenterminal (Solo)“ startet die Bar die Kartenzahlung direkt aus der App, siehe [docs/SUMUP.md](docs/SUMUP.md). Für die Buchhaltung gibt es unter „Auswertung & Export“ die Umsätze je Position und die Summen je Verkäufer und Steuersatz; Veranstaltungen mit bezahlten Verkäufen lassen sich nicht löschen. Details in docs/ANNAHMEN.md.
 
+## Planung: Rezepte und Kalkulation
+
+Die **Planung** ist ein eigenes Programm mit eigener Datenbank (`data/planung/planung.sqlite`): Start mit `planung.bat` bzw. `./planung.sh`, dann `http://127.0.0.1:8090/` (nur auf diesem Rechner). Sie läuft **nie gleichzeitig** mit dem Veranstaltungsserver; beide belegen beim Start dieselbe Sperre. Sie hält Rezepte und Zukaufware mit Kalkulation (Wareneinsatz, Netto, Kartengebühr, Deckungsbeitrag, Quote, Preisvorschlag). Zur Veranstaltung gehen Rezepte nur als Datei: **Veranstaltungspaket** herunterladen und in der Administration unter „Drinks & Kategorien“ importieren, solange die Veranstaltung ein Entwurf ist. Zurück liest die Planung die Datei „Veranstaltung exportieren“. Das Dateiformat steht in `vertrag/paket.js`. Details in der Hilfe („Planung: Rezepte und Kalkulation“) und in docs/ANNAHMEN.md.
+
 ## Cocktailmaschine (vorbereitet)
 
 Schalter „Cocktailmaschine und Zutatenbestand“ in den Grunddaten: Warteschlange für eine CocktailBerry-Maschine (oder eine nachgebaute zum Üben), Größe und Stärke für Gäste, Bestand pro Zutat mit Hinweis „Flasche wechseln“, Rangliste auf dem Monitor. Siehe [docs/MASCHINE.md](docs/MASCHINE.md).
@@ -119,6 +123,7 @@ node test/e2e.abholung.browser.js     # QR-Code „Bestellung am Handy verfolgen
 node test/e2e.maschine.browser.js     # Cocktailmaschine (nachgebaut): Auswahl, Warteschlange, Flaschenwechsel, Rangliste
 node test/e2e.warenkorb.browser.js    # Warenkorb: Drink und Snack in einer Bestellung
 node test/e2e.sumup.browser.js       # SumUp-Terminal (nachgebaute SumUp-API): koppeln und kassieren
+node test/e2e.planung.browser.js     # Planung (eigenes Programm): Rezept, Paket herunterladen, Import mit Vorschau
 ```
 
 Der Browser-Durchlauf deckt Einrichten, Sponsor-Vorschau, Öffnen, iPad-Bestellung, Bar, Monitor, Ausgabe, Handybestellung mit Live-Status, Ausverkauft, Netzabbruch beim Absenden ohne Doppelbestellung, Annahmepause, Auswertung und Duplizieren ab.

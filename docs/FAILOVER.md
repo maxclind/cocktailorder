@@ -12,7 +12,7 @@ Drei Geräte, alle per **Netzwerkkabel** am Stand-Router:
 |---|---|---|
 | Server A (Raspberry Pi 5 mit USB-SSD) | bucht im Normalbetrieb | 192.168.178.21 |
 | Server B (Raspberry Pi 5 mit USB-SSD) | Ersatz in Bereitschaft | 192.168.178.22 |
-| Schiedsrichter (der Laptop oder ein kleiner Pi) | entscheidet, wer buchen darf | 192.168.178.10, Port 8090 |
+| Schiedsrichter (der Laptop oder ein kleiner Pi) | entscheidet, wer buchen darf | 192.168.178.10, Port 8070 |
 | **Gemeinsame Adresse** | gehört immer dem Server, der gerade bucht | **192.168.178.250** |
 
 iPads, Bar, Monitor und Handys nutzen nur die gemeinsame Adresse, z. B. `http://192.168.178.250:8080/kiosk`. Beim Wechsel zieht sie zum anderen Server um, die Geräte merken davon nur die kurze Pause. Bar-Anmeldungen bleiben gültig.
@@ -32,7 +32,7 @@ Warum drei Geräte: Mit zwei Servern allein lässt sich „der andere ist aus“
    FAILOVER=an
    FAILOVER_NAME=a
    FAILOVER_PARTNER=http://192.168.178.22:8080
-   FAILOVER_SCHIEDSRICHTER=http://192.168.178.10:8090
+   FAILOVER_SCHIEDSRICHTER=http://192.168.178.10:8070
    FAILOVER_SCHLUESSEL=ein-langer-gemeinsamer-schluessel
    FAILOVER_ADRESSE_AN=/opt/cocktailbestellung/deploy/raspberrypi/adresse.sh an 192.168.178.250/24 eth0
    FAILOVER_ADRESSE_AUS=/opt/cocktailbestellung/deploy/raspberrypi/adresse.sh aus 192.168.178.250/24 eth0

@@ -66,6 +66,7 @@ async function warteBis(fn, ms = 20000, was = '') {
 async function aufbau(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-failover-'));
   const ports = { a: await freePort(), b: await freePort(), sr: await freePort() };
+  const sperren = { a: await freePort(), b: await freePort() }; // je Server eine eigene Sperre (vertrag/sperre.js), sonst startet nur einer
   const wege = {
     aSr: await durchreiche(ports.sr), bSr: await durchreiche(ports.sr),
     aB: await durchreiche(ports.b), bA: await durchreiche(ports.a),
@@ -81,7 +82,7 @@ async function aufbau(t) {
   }
   function starte(name) {
     const env = {
-      ...process.env, DATA_DIR: path.join(dir, name), PORT: String(ports[name]), HOST: '127.0.0.1',
+      ...process.env, DATA_DIR: path.join(dir, name), PORT: String(ports[name]), SPERRE_PORT: String(sperren[name]), HOST: '127.0.0.1',
       ADMIN_PASSWORD: 'admin-geheim-1', BAR_PASSWORD: 'bar-geheim-22',
       FAILOVER: 'an', FAILOVER_NAME: name, FAILOVER_SCHLUESSEL: SCHLUESSEL, FAILOVER_FRIST_MS: String(FRIST),
       FAILOVER_PARTNER: name === 'a' ? wege.aB.url : wege.bA.url,

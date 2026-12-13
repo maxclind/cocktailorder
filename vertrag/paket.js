@@ -1,0 +1,164 @@
+'use strict';
+// Vertrag zwischen Planung und Veranstaltung: das Veranstaltungspaket (Datei, JSON).
+//
+// Planung (planung/) und Veranstaltungsserver (server/) sind zwei getrennte Programme mit eigener
+// Datenbank. Sie teilen keinen Laufzeitcode außer diesem Ordner. Hier stehen nur die Form der Dateien,
+// ihre Prüfung und feste Listen (Allergene, Arten, Steuersätze). Keine Abhängigkeit zu server/ oder planung/.
+//
+// Format 1 („veranstaltungspaket“), von der Planung erzeugt, in der Veranstaltung importiert:
+// {
+//   typ: 'veranstaltungspaket', formatVersion: 1, paketId: 'pkt_…', erstelltAm: ISO-Zeit,
+//   veranstaltung: { name },                     // Hinweis, für welche Veranstaltung das Paket gedacht ist
+//   kalkulation: { kartengebuehrProzent },        // für die Anzeige der Kalkulation am Artikel
+//   artikel: [{
+//     exportId: 'prd_…', rezeptRev: 3,           // Rezept in der Planung und sein Stand
+//     artikelIds: ['drk_…'],                     // optional: Artikel, aus denen das Rezept stammt (Verknüpfung, nie über Namen)
+//     kostenStatus: 'vollstaendig' | 'teilweise' | 'unbekannt', fehlendePreise: ['Limettensaft'],
+//     felder: { name, shortDescription, ingredients, allergens, allergenCodes, alcoholFree, alcoholNote, imageUrl,
+//               story, recipe, viaMachine, kind, volume, vatRate, barcode, costCents },
+//     vorschlaege: { categoryName, sellerName, priceCents, depositCents, initialStock, maxPerOrder }  // nur für neue Artikel
+//   }],
+//   warenkorb: []                                // ab einer späteren Etappe: mitgenommene Ware je Zutat
+// }
+// Eine inkompatible Änderung erhöht formatVersion; ältere Leser lehnen unbekannte Versionen ab.
+
+const crypto = require('node:crypto');
+
+const TYP = 'veranstaltungspaket';
+const FORMAT_VERSION = 1;
+const ALLERGEN_IDS = ['gluten', 'crustaceans', 'eggs', 'fish', 'peanuts', 'soy', 'milk', 'nuts', 'celery', 'mustard', 'sesame', 'sulphites', 'lupin', 'molluscs'];
+const ITEM_KINDS = ['drink', 'snack', 'food', 'merch'];
+const VAT_RATES = [0, 7, 19];
+const KOSTEN_STATUS = ['vollstaendig', 'teilweise', 'unbekannt'];
+const MAX_ARTIKEL = 200;
+
+// Felder, die die Planung am Artikel setzt. Alles andere (Preis, Pfand, Sponsoren, Verkäufer, Station,
+// Sichtbarkeit, Bestand) gehört der Veranstaltung.
+const PAKET_FELDER = ['name', 'shortDescription', 'ingredients', 'allergens', 'allergenCodes', 'alcoholFree', 'alcoholNote', 'imageUrl', 'story', 'recipe', 'viaMachine', 'kind', 'volume', 'vatRate', 'barcode', 'costCents'];
+const FELD_NAMEN = {
+  name: 'Name', shortDescription: 'Kurzbeschreibung', ingredients: 'Zutaten', allergens: 'Hinweise zu Allergenen', allergenCodes: 'Allergene',
+  alcoholFree: 'Alkoholfrei', alcoholNote: 'Alkoholhinweis', imageUrl: 'Bild', story: 'Geschichte', recipe: 'Rezept', viaMachine: 'Maschine',
+  kind: 'Art', volume: 'Menge', vatRate: 'Steuersatz', barcode: 'Barcode', costCents: 'Wareneinsatz',
+};
+const VORSCHLAG_FELDER = ['categoryName', 'sellerName', 'priceCents', 'depositCents', 'initialStock', 'maxPerOrder'];
+
+const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+const str = (v, max) => String(v == null ? '' : v).slice(0, max);
+const intOrNull = (v, min, max) => (v == null || v === '' ? null : Number.isInteger(v) && v >= min && v <= max ? v : undefined);
+
+function normalizeRecipe(r) {
+  const x = isObj(r) ? r : {};
+  return {
+    amounts: str(x.amounts, 2000),
+    steps: str(x.steps, 4000),
+    garnish: str(x.garnish, 200),
+    glass: str(x.glass, 100),
+    items: (Array.isArray(x.items) ? x.items : []).slice(0, 30).map((i) => ({
+      name: str(i && i.name, 80).trim(),
+      amountMl: Math.max(0, Math.min(2000, Math.round(Number(i && i.amountMl) || 0))),
+      alcohol: Math.max(0, Math.min(100, Number(i && i.alcohol) || 0)),
+      hand: !!(i && i.hand),
+    })).filter((i) => i.name),
+  };
+}
+
+// Felder eines Artikels in saubere Form bringen; fehler bekommt Meldungen für ungültige Werte.
+function normalizeFelder(f, fehler, wo) {
+  const out = {
+    name: str(f.name, 80).trim(),
+    shortDescription: str(f.shortDescription, 300),
+    ingredients: (Array.isArray(f.ingredients) ? f.ingredients : []).map((s) => str(s, 80).trim()).filter(Boolean).slice(0, 40),
+    allergens: str(f.allergens, 300),
+    allergenCodes: [...new Set(Array.isArray(f.allergenCodes) ? f.allergenCodes : [])],
+    alcoholFree: !!f.alcoholFree,
+    alcoholNote: str(f.alcoholNote, 120),
+    imageUrl: str(f.imageUrl, 500),
+    story: str(f.story, 2000),
+    recipe: normalizeRecipe(f.recipe),
+    viaMachine: f.viaMachine !== false,
+    kind: f.kind,
+    volume: str(f.volume, 20),
+    vatRate: f.vatRate == null || f.vatRate === '' ? null : Number(f.vatRate),
+    barcode: str(f.barcode, 40).replace(/\s/g, ''),
+    costCents: intOrNull(f.costCents, 0, 1000000),
+  };
+  if (!out.name) fehler.push(`${wo}: Name fehlt.`);
+  if (!ITEM_KINDS.includes(out.kind)) fehler.push(`${wo}: unbekannte Art „${str(f.kind, 20)}“.`);
+  if (out.vatRate != null && !VAT_RATES.includes(out.vatRate)) fehler.push(`${wo}: Steuersatz ${str(f.vatRate, 10)} ist nicht erlaubt (0, 7 oder 19).`);
+  const badAllergen = out.allergenCodes.filter((c) => !ALLERGEN_IDS.includes(c));
+  if (badAllergen.length) fehler.push(`${wo}: unbekannte Allergene ${badAllergen.join(', ')}.`);
+  if (out.costCents === undefined) fehler.push(`${wo}: Wareneinsatz muss eine ganze Zahl in Cent sein.`);
+  return out;
+}
+
+function normalizeVorschlaege(v, fehler, wo) {
+  const x = isObj(v) ? v : {};
+  const out = {
+    categoryName: str(x.categoryName, 60).trim(),
+    sellerName: str(x.sellerName, 80).trim(),
+    priceCents: intOrNull(x.priceCents, 0, 1000000),
+    depositCents: intOrNull(x.depositCents, 0, 10000),
+    initialStock: intOrNull(x.initialStock, 0, 1000000),
+    maxPerOrder: intOrNull(x.maxPerOrder, 1, 1000),
+  };
+  for (const k of ['priceCents', 'depositCents', 'initialStock', 'maxPerOrder']) if (out[k] === undefined) { fehler.push(`${wo}: Vorschlag ${k} ist ungültig.`); out[k] = null; }
+  return out;
+}
+
+// Prüft eine eingelesene Datei. Liefert { ok, fehler: [...], paket } (paket nur bei ok, in sauberer Form).
+function pruefePaket(input) {
+  const fehler = [];
+  if (!isObj(input)) return { ok: false, fehler: ['Die Datei enthält kein Veranstaltungspaket.'] };
+  if (input.typ !== TYP) return { ok: false, fehler: [`Falscher Dateityp „${str(input.typ, 40)}“. Erwartet: Veranstaltungspaket aus der Planung.`] };
+  if (input.formatVersion !== FORMAT_VERSION) {
+    return { ok: false, fehler: [Number(input.formatVersion) > FORMAT_VERSION
+      ? `Das Paket hat Format ${str(input.formatVersion, 10)} und stammt aus einer neueren Planung. Bitte den Veranstaltungsserver aktualisieren.`
+      : `Unbekanntes Paketformat ${str(input.formatVersion, 10)}.`] };
+  }
+  if (!/^pkt_[a-z0-9]{6,40}$/i.test(input.paketId || '')) fehler.push('Paket-ID fehlt oder ist ungültig.');
+  if (!Array.isArray(input.artikel)) fehler.push('Artikelliste fehlt.');
+  const artikelIn = Array.isArray(input.artikel) ? input.artikel : [];
+  if (artikelIn.length > MAX_ARTIKEL) fehler.push(`Höchstens ${MAX_ARTIKEL} Artikel je Paket.`);
+  const seen = new Set();
+  const artikel = artikelIn.slice(0, MAX_ARTIKEL).map((a, i) => {
+    const wo = `Artikel ${i + 1}${a && a.felder && a.felder.name ? ` („${str(a.felder.name, 40)}“)` : ''}`;
+    if (!isObj(a) || !isObj(a.felder)) { fehler.push(`${wo}: Angaben fehlen.`); return null; }
+    if (!/^prd_[a-z0-9]{4,24}$/i.test(a.exportId || '')) fehler.push(`${wo}: Rezept-ID fehlt oder ist ungültig.`);
+    else if (seen.has(a.exportId)) fehler.push(`${wo}: Rezept-ID kommt doppelt vor.`);
+    seen.add(a.exportId);
+    if (!Number.isInteger(a.rezeptRev) || a.rezeptRev < 1) fehler.push(`${wo}: Stand des Rezepts fehlt.`);
+    return {
+      exportId: a.exportId,
+      rezeptRev: a.rezeptRev,
+      artikelIds: (Array.isArray(a.artikelIds) ? a.artikelIds : []).map(String).filter((x) => /^[a-z]{2,5}_[A-Za-z0-9]{4,40}$/.test(x)).slice(0, 50),
+      kostenStatus: KOSTEN_STATUS.includes(a.kostenStatus) ? a.kostenStatus : 'unbekannt',
+      fehlendePreise: (Array.isArray(a.fehlendePreise) ? a.fehlendePreise : []).map((s) => str(s, 80)).slice(0, 30),
+      felder: normalizeFelder(a.felder, fehler, wo),
+      vorschlaege: normalizeVorschlaege(a.vorschlaege, fehler, wo),
+    };
+  });
+  const fee = isObj(input.kalkulation) ? Number(input.kalkulation.kartengebuehrProzent) : NaN;
+  if (fehler.length) return { ok: false, fehler: fehler.slice(0, 30) };
+  return {
+    ok: true,
+    fehler: [],
+    paket: {
+      typ: TYP,
+      formatVersion: FORMAT_VERSION,
+      paketId: input.paketId,
+      erstelltAm: str(input.erstelltAm, 40),
+      veranstaltung: { name: str(isObj(input.veranstaltung) ? input.veranstaltung.name : '', 120) },
+      kalkulation: { kartengebuehrProzent: fee >= 0 && fee <= 20 ? Math.round(fee * 100) / 100 : null },
+      artikel,
+      warenkorb: [],
+    },
+    hash: inhaltsHash(input),
+  };
+}
+
+// Fingerabdruck des Inhalts: gleiche Paket-ID mit anderem Inhalt wird so erkannt.
+function inhaltsHash(obj) {
+  return crypto.createHash('sha256').update(JSON.stringify(obj)).digest('hex');
+}
+
+module.exports = { TYP, FORMAT_VERSION, ALLERGEN_IDS, ITEM_KINDS, VAT_RATES, KOSTEN_STATUS, PAKET_FELDER, FELD_NAMEN, VORSCHLAG_FELDER, normalizeRecipe, pruefePaket, inhaltsHash };

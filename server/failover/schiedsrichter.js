@@ -2,7 +2,7 @@
 'use strict';
 // Schiedsrichter der Ausfallsicherung: vergibt das Buchungsrecht an genau einen der beiden Server.
 //
-//   node server/failover/schiedsrichter.js --port 8090 --schluessel <geheim> [--data ./schiedsrichter-daten]
+//   node server/failover/schiedsrichter.js --port 8070 --schluessel <geheim> [--data ./schiedsrichter-daten]
 //          [--frist-ms 6000] [--weiterleitung-port 8080 --knoten a=http://192.168.178.21:8080,b=http://192.168.178.22:8080]
 //   (gleich als Umgebungsvariablen: SCHIEDSRICHTER_PORT, FAILOVER_SCHLUESSEL, SCHIEDSRICHTER_DATEN,
 //    FAILOVER_FRIST_MS, WEITERLEITUNG_PORT, FAILOVER_KNOTEN)
@@ -148,7 +148,7 @@ if (require.main === module) {
   const argv = process.argv.slice(2);
   const arg = (n, env, d) => { const i = argv.indexOf(`--${n}`); if (i >= 0 && argv[i + 1]) return argv[i + 1]; return process.env[env] || d; };
   try {
-    const port = Number(arg('port', 'SCHIEDSRICHTER_PORT', 8090));
+    const port = Number(arg('port', 'SCHIEDSRICHTER_PORT', 8070));
     const fristMs = Number(arg('frist-ms', 'FAILOVER_FRIST_MS', 6000));
     const sr = createSchiedsrichter({ schluessel: arg('schluessel', 'FAILOVER_SCHLUESSEL', ''), dataDir: path.resolve(arg('data', 'SCHIEDSRICHTER_DATEN', path.join(__dirname, '..', '..', 'data', 'schiedsrichter'))), fristMs });
     http.createServer(sr.handler).listen(port, '0.0.0.0', () => console.log(`Schiedsrichter läuft auf Port ${port}. Stand: ${JSON.stringify(sr.status())}`));

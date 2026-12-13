@@ -88,7 +88,7 @@ if [ ! -f "$ENV_FILE" ]; then
 # FAILOVER=an
 # FAILOVER_NAME=a
 # FAILOVER_PARTNER=http://192.168.178.22:8080
-# FAILOVER_SCHIEDSRICHTER=http://192.168.178.10:8090
+# FAILOVER_SCHIEDSRICHTER=http://192.168.178.10:8070
 # FAILOVER_SCHLUESSEL=mindestens-16-zeichen-ueberall-gleich
 # FAILOVER_ADRESSE_AN=/opt/cocktailbestellung/deploy/raspberrypi/adresse.sh an 192.168.178.50/24 eth0
 # FAILOVER_ADRESSE_AUS=/opt/cocktailbestellung/deploy/raspberrypi/adresse.sh aus 192.168.178.50/24 eth0

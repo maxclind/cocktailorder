@@ -6,11 +6,15 @@
 
 const { createApp } = require('./app');
 const { loadConfig } = require('./config');
+const sperre = require('../vertrag/sperre');
 
 (async () => {
   let config;
   let app;
   try {
+    // Planung und Veranstaltungsserver laufen nie gleichzeitig (vertrag/sperre.js).
+    // --nur-passwoerter startet keinen Server (z. B. Einrichtung auf dem Raspberry Pi) und braucht die Sperre nicht.
+    if (!process.argv.includes('--nur-passwoerter')) await sperre.belegen('Der Veranstaltungsserver');
     config = loadConfig();
     // Ausfallsicherung: Dieser Server läuft im Verbund mit Ersatz und Schiedsrichter (docs/FAILOVER.md)
     if (config.failover.an && !process.argv.includes('--nur-passwoerter')) {

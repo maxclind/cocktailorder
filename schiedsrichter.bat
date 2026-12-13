@@ -7,7 +7,7 @@ title Cocktailbestellung Schiedsrichter - Fenster offen lassen, nicht hineinklic
 where node >nul 2>nul || (echo Node.js fehlt. Bitte von https://nodejs.org installieren ^(LTS^). & pause & exit /b 1)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0deploy\windows\markieren-aus.ps1" >nul 2>nul
 set FAILOVER_SCHLUESSEL=HIER-DEN-GEMEINSAMEN-SCHLUESSEL-EINTRAGEN
-set SCHIEDSRICHTER_PORT=8090
+set SCHIEDSRICHTER_PORT=8070
 REM set WEITERLEITUNG_PORT=8080
 REM set FAILOVER_KNOTEN=a=http://192.168.178.21:8080,b=http://192.168.178.22:8080
 node server\failover\schiedsrichter.js

@@ -33,7 +33,7 @@
   // Stationsfilter (nur sichtbar, wenn mehr als eine Station angelegt ist)
   const stationList = () => (state.event && state.event.stations) || [];
   const atStation = (o) => !state.stationFilter || stationList().length < 2 || o.lines.some((l) => (l.stationId || 'bar') === state.stationFilter);
-  const visible = () => state.orders.filter(atStation);
+  const visible = () => state.orders.filter((o) => !o.otherEvent && atStation(o)); // Bestellungen beendeter Veranstaltungen (späte Pfandrückgabe) nur im Fenster
   const prepOrders = () => visible().filter((o) => o.status === 'new' || o.status === 'in_progress').sort(byPriority);
   const readyOrders = () => visible().filter((o) => o.status === 'ready').sort((a, b) => Date.parse(a.readyAt) - Date.parse(b.readyAt));
   const doneOrders = () => visible().filter((o) => o.status === 'picked_up' || o.status === 'cancelled').sort((a, b) => Date.parse(b.pickedUpAt || b.cancelledAt) - Date.parse(a.pickedUpAt || a.cancelledAt));
@@ -216,6 +216,7 @@
     modal.innerHTML = String(html`<div class="sheet-backdrop"><div class="sheet stack" id="orderSheet" data-id="${o.id}">
       <h2>Bestellung ${o.number}</h2>
       <p class="muted">${statusLabel(o.status)} · ${fmtTime(o.createdAt)}${o.callName ? ` · ${o.callName}` : ''}</p>
+      ${o.otherEvent ? html`<p class="pill pill-warn">Späte Rückgabe: Bestellung aus der beendeten Veranstaltung „${o.otherEvent.name}“</p>` : ''}
       <ul>${o.lines.map((l) => html`<li>${l.name}${l.unitPriceCents > 0 ? ` · ${money(l.unitPriceCents, cur)}` : ''}${l.depositCents > 0 ? ` · Pfand ${money(l.depositCents, cur)}` : ''}</li>`)}</ul>
       ${p.amountCents ? html`<p><strong>${money(p.amountCents, cur)}</strong> · ${PAY_LABEL[p.status] || p.status}${p.transactionCode ? ` · SumUp ${p.transactionCode}` : ''}</p>` : html`<p class="muted">Kostenlose Bestellung.</p>`}
       ${swapMax(o) && (['open', 'failed'].includes(p.status) || (p.status === 'free' && swapUnits(o))) ? html`<div class="card stack">
@@ -279,11 +280,11 @@
     try {
       const data = await api(`/api/bar/deposits?q=${encodeURIComponent(q)}`);
       depositList = data.orders;
-      const rows = html`${data.orders.length ? html`<ul class="deposit-list">${data.orders.map((x) => { const d = depositInfo(x); return html`<li><button class="btn" data-depopen="${x.id}">${held(x.payment) ? html`<span class="pill pill-warn">🕓 ${held(x.payment)} zurück, Erstattung prüfen</span> ` : ''}${req(x.payment) ? html`<span class="pill pill-warn">🙋 ${Math.min(req(x.payment).units, d.openUnits)} Becher angemeldet</span> ` : ''}<strong>${x.number}</strong>${x.callName ? ` · ${x.callName}` : ''} · ${fmtTime(x.createdAt)} · ${d.openUnits - held(x.payment)} Becher draußen · ${x.lines.map((l) => l.name).join(', ')}</button></li>`; })}</ul>` : html`<p class="muted">${q ? 'Nichts gefunden.' : 'Kein Pfand offen.'}</p>`}`;
+      const rows = html`${data.orders.length ? html`<ul class="deposit-list">${data.orders.map((x) => { const d = depositInfo(x); return html`<li><button class="btn" data-depopen="${x.id}">${held(x.payment) ? html`<span class="pill pill-warn">🕓 ${held(x.payment)} zurück, Erstattung prüfen</span> ` : ''}${req(x.payment) ? html`<span class="pill pill-warn">🙋 ${Math.min(req(x.payment).units, d.openUnits)} Becher angemeldet</span> ` : ''}<strong>${x.number}</strong>${x.callName ? ` · ${x.callName}` : ''} · ${fmtTime(x.createdAt)} · ${d.openUnits - held(x.payment)} Becher draußen${x.otherEvent ? html` · <span class="pill pill-muted">beendet: ${x.otherEvent.name}</span>` : ''} · ${x.lines.map((l) => l.name).join(', ')}</button></li>`; })}</ul>` : html`<p class="muted">${q ? 'Nichts gefunden.' : 'Kein Pfand offen.'}</p>`}`;
       if (document.getElementById('depositRows')) { document.getElementById('depositRows').innerHTML = String(rows); return; }
       modal.innerHTML = String(html`<div class="sheet-backdrop"><div class="sheet stack" id="depositSheet">
         <h2>♻️ Offenes Pfand</h2>
-        <p class="muted">${data.checks ? html`<strong>${data.checks} Bestellung${data.checks === 1 ? '' : 'en'} mit Bechern, die zurück sind, aber noch nicht erstattet (oben, 🕓).</strong> Wenn Zeit ist: antippen und erstatten. ` : ''}${data.requests ? html`<strong>${data.requests} Rückgabe${data.requests === 1 ? '' : 'n'} vom Gast angemeldet (oben).</strong> Becher zählen, antippen, erstatten. ` : ''}${data.total} Bestellungen, ${data.openUnits} Becher noch draußen. Für Gäste ohne Beleg: nach Rufname oder Nummer suchen, Bestellung antippen.</p>
+        <p class="muted">${data.checks ? html`<strong>${data.checks} Bestellung${data.checks === 1 ? '' : 'en'} mit Bechern, die zurück sind, aber noch nicht erstattet (oben, 🕓).</strong> Wenn Zeit ist: antippen und erstatten. ` : ''}${data.requests ? html`<strong>${data.requests} Rückgabe${data.requests === 1 ? '' : 'n'} vom Gast angemeldet (oben).</strong> Becher zählen, antippen, erstatten. ` : ''}${data.total} Bestellungen, ${data.openUnits} Becher noch draußen. Für Gäste ohne Beleg: nach Rufname oder Nummer suchen, Bestellung antippen. Die Suche findet auch Bestellungen aus beendeten Veranstaltungen.</p>
         <input type="search" id="depositSearch" placeholder="Rufname oder Nummer" autocomplete="off" spellcheck="false" aria-label="Offenes Pfand durchsuchen">
         <div id="depositRows">${rows}</div>
         <div class="sheet-actions"><button type="button" class="btn" data-close>Schließen</button></div>
@@ -765,7 +766,7 @@
         if (!modal.innerHTML) { const sc = document.getElementById('scan'); if (sc) sc.focus(); }
       } catch (err) {
         CB.toast(err.message, 'error', 12000);
-        try { const data = await api(`/api/bar/lookup?q=${encodeURIComponent(o.number)}`); if (data.order) { Object.keys(o.payment).forEach((k) => { delete o.payment[k]; }); Object.assign(o, data.order); } } catch { /* bleibt wie es ist */ }
+        try { const data = o.otherEvent ? {} : await api(`/api/bar/lookup?q=${encodeURIComponent(o.number)}`); if (data.order) { Object.keys(o.payment).forEach((k) => { delete o.payment[k]; }); Object.assign(o, data.order); } } catch { /* bleibt wie es ist */ }
         showOrder(o);
         render();
       }

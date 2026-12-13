@@ -30,7 +30,7 @@
 //   FAILOVER                      an | aus
 //   FAILOVER_NAME                 a | b (Name dieses Servers)
 //   FAILOVER_PARTNER              Adresse des anderen Servers, z. B. http://192.168.178.22:8080
-//   FAILOVER_SCHIEDSRICHTER       Adresse des Schiedsrichters, z. B. http://192.168.178.10:8090
+//   FAILOVER_SCHIEDSRICHTER       Adresse des Schiedsrichters, z. B. http://192.168.178.10:8070
 //   FAILOVER_SCHLUESSEL           gemeinsamer Schlüssel (mindestens 16 Zeichen), überall gleich
 //   FAILOVER_ADRESSE_AN / _AUS    Befehle, die die gemeinsame Adresse übernehmen bzw. abgeben (optional)
 //   FAILOVER_FRIST_MS             Frist des Buchungsrechts in ms, Standard 6000
