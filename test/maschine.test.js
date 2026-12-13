@@ -249,3 +249,30 @@ test('Rangliste der Sponsoren auf dem Monitor', async (t) => {
   const lb = (await guest('GET', '/api/monitor')).data.leaderboard;
   assert.deepEqual(lb.map((x) => [x.name, x.count]), [['netzbegrünung', 2], ['verdigado', 1]]);
 });
+
+test('Maschine und Storno-Rücknahme nutzen das Rezept der Bestellung, nicht ein später geändertes', async (t) => {
+  const { app, ev, gf, staff, guest, base } = await start(t, { MODE: 'addon', MACHINE_TOKEN: 'geheimer-maschinen-schluessel' });
+  const machine = client(base);
+  const auth = { Authorization: 'Bearer geheimer-maschinen-schluessel' };
+  const o = (await guest('POST', '/api/guest/orders', { eventId: ev.id, itemId: gf.id, idempotencyKey: 'r1', channel: 'kiosk' })).data.order;
+  // Rezept nach der Bestellung ändern (z. B. in der Administration)
+  const changed = await app.repo.getEvent(ev.id);
+  changed.drinks.find((d) => d.id === gf.id).recipe.items = [{ name: 'Gin', amountMl: 80, alcohol: 40, hand: false }];
+  changed.drinks.find((d) => d.id === gf.id).costCents = 230;
+  await app.repo.saveEvent(changed);
+  const { job } = (await machine('GET', '/api/machine/next', undefined, auth)).data;
+  assert.deepEqual(job.ingredients.filter((x) => !x.hand).map((x) => [x.name, x.ml]), [['Gin', 40], ['Tonic', 160]], 'Rezept der Bestellung');
+  // Storno und Rücknahme: Bestand nach dem Rezept der Bestellung
+  let r = await staff('POST', `/api/bar/orders/${o.id}/status`, { status: 'cancelled', reason: 'Test' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await staff('POST', `/api/bar/orders/${o.id}/status`, { status: 'new' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const use = (await app.repo.listOrders({ eventId: ev.id })).find((x) => x.id === o.id).lines[0].stockUse;
+  const ml = (name) => use.filter((u) => u.name === name).reduce((a, u) => a + u.machine + u.open, 0);
+  assert.deepEqual([ml('Gin'), ml('Tonic')], [40, 160], 'Rücknahme bucht nach dem Rezept der Bestellung ab, nicht 80 ml Gin');
+  // Direkt an der Maschine gewählt: Wareneinsatz wird festgehalten
+  r = await machine('POST', '/api/machine/cocktails', { name: 'Gartenfizz', volume: 200 }, auth);
+  assert.equal(r.status, 201);
+  const direct = (await app.repo.listOrders({ eventId: ev.id })).find((x) => x.number === r.data.number);
+  assert.equal(direct.lines[0].unitCostCents, 230);
+});
