@@ -257,6 +257,7 @@ const CB = (() => {
         ${item('/kiosk', 'Gäste-iPad')}
         <a href="/hilfe#${current === '/admin' ? 'einrichten' : 'bar'}" target="_blank" rel="noopener">Hilfe ↗</a>
         ${role === 'admin' ? item('/admin', 'Administration') : html`<a href="/login?next=/admin&need=admin">Administration (Admin-Passwort)</a>`}
+        ${role === 'admin' ? item('/planung', 'Planung') : ''}
         <hr>
         <label class="check small" style="padding:0 .75rem"><input type="checkbox" data-fspref ${fsPref() ? 'checked' : ''}> Vollbild beim Wechseln</label>
         ${fsSupported() ? html`<button type="button" class="btn btn-sm" data-fstoggle>${isFullscreen() ? 'Vollbild beenden' : 'Vollbild jetzt'}</button>` : ''}

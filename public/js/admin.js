@@ -13,7 +13,7 @@
     { id: 'perDrink', title: 'Sponsoren pro Drink festlegen', help: 'Jeder Drink bekommt eine oder mehrere Organisationen.' },
   ];
   // Leerer Drink (gleiche Felder wie emptyDrink im Server)
-  const newDrink = () => ({ id: `drk_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: '', categoryId: state.draft && state.draft.categories[0] ? state.draft.categories[0].id : null, shortDescription: '', ingredients: [], allergens: '', alcoholFree: false, alcoholNote: '', imageUrl: '', story: '', recipe: { amounts: '', steps: '', garnish: '', glass: '', items: [] }, status: 'hidden', soldOut: false, sponsorOrgIds: [], kind: 'drink', stationId: 'bar', stock: null, initialStock: null, priceCents: null, vatRate: null, sellerOrgId: null, maxPerOrder: null, allergenCodes: [], depositCents: null, barcode: '', catalogId: null, catalogRev: null, extraCostCents: null, purchaseCents: null, catalogSave: true });
+  const newDrink = () => ({ id: `drk_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: '', categoryId: state.draft && state.draft.categories[0] ? state.draft.categories[0].id : null, shortDescription: '', ingredients: [], allergens: '', alcoholFree: false, alcoholNote: '', imageUrl: '', story: '', recipe: { amounts: '', steps: '', garnish: '', glass: '', items: [] }, status: 'hidden', soldOut: false, sponsorOrgIds: [], kind: 'drink', stationId: 'bar', stock: null, initialStock: null, priceCents: null, vatRate: null, sellerOrgId: null, maxPerOrder: null, allergenCodes: [], depositCents: null, barcode: '', catalogId: null, catalogRev: null, costCents: null, catalogSave: true });
   const CBY = window.CB_COCKTAILBERRY;
   // Rezeptzeilen geändert → Mengentext für die Bar neu erzeugen
   const syncRecipeText = (dr) => { if (dr.recipe && (dr.recipe.items || []).length) dr.recipe.amounts = CBY.amountsText(dr.recipe.items); };
@@ -70,10 +70,8 @@
     memberQr: null,
     memberEventId: null,
     memberImport: null, // { csv, fileName, preview }
-    catalog: null, // { products, ingredients, feePercent } aus /api/admin/catalog
-    catalogOpen: null, // id der geöffneten Vorlage oder 'new'
-    catalogShowArchived: false,
-    catalogPick: null, // Set der ausgewählten Vorlagen beim Hinzufügen zu einer Veranstaltung
+    catalog: null, // { enabled, products, ingredients, feePercent } aus /api/planung (nur lesend)
+    catalogPick: null, // Set der ausgewählten Rezepte beim Hinzufügen zu einer Veranstaltung
     catalogCompare: null, // { itemId, diff, applied }
   };
 
@@ -138,6 +136,8 @@
 
   async function save() {
     const d = state.draft;
+    // „Auch als Rezept in die Planung“: erledigt die Planung nach dem Speichern (die Veranstaltung schreibt nie in die Planung)
+    const toPlan = planOn() ? d.drinks.filter((x) => x.catalogSave && !x.catalogId && String(x.name || '').trim()).map((x) => x.id) : [];
     try {
       const { event } = await api(`/api/admin/events/${d.id}`, {
         method: 'PUT',
@@ -149,6 +149,14 @@
       state.sponsorPreview = null;
       savebar.classList.add('hidden');
       CB.toast('Gespeichert.', 'ok');
+      if (toPlan.length) {
+        try {
+          const r = await api(`/api/planung/aus-veranstaltung/${event.id}`, { method: 'POST', body: { itemIds: toPlan } });
+          if (r.event) { state.saved = r.event; state.draft = clone(r.event); }
+          await loadCatalog();
+          CB.toast(`Gespeichert. ${r.created} ${r.created === 1 ? 'Rezept' : 'Rezepte'} in der Planung angelegt${r.linked ? `, ${r.linked} mit gleichnamigen verknüpft` : ''}.`, 'ok', 6000);
+        } catch (err) { CB.toast(`Gespeichert, aber nicht in die Planung übernommen: ${err.message}`, 'error', 7000); }
+      }
       await loadEvents();
       render();
     } catch (err) {
@@ -173,7 +181,7 @@
       ${d ? html`<div class="navsep">${d.name}</div>${SECTIONS.filter((s) => !SECTION_FEATURE[s.id] || feat(d)[SECTION_FEATURE[s.id]] || state.section === s.id).map((s) => html`<button data-section="${s.id}" aria-current="${state.section === s.id}">${s.label}</button>`)}` : ''}
       <div class="navsep">Alle Veranstaltungen</div>
       <button data-section="members" aria-current="${state.section === 'members'}">★ Mitgliederlisten</button>
-      <button data-section="catalog" aria-current="${state.section === 'catalog'}">📦 Produktkatalog</button>
+      ${planOn() ? html`<a class="navlink" href="/planung">📦 Planung ↗</a>` : ''}
       <div class="navsep">System</div>
       <button data-section="system" aria-current="${state.section === 'system'}">Passwörter & Netzwerk</button>
       <a class="help-link" href="/hilfe#${helpTopic(state.section)}" target="_blank" rel="noopener">? Hilfe zu diesem Bereich</a>`);
@@ -186,7 +194,7 @@
     if (state.section === 'stats') await loadStats();
     if (state.section === 'access' || state.section === 'system') await loadNetwork();
     if (state.section === 'members' || state.section === 'groups') await loadMembers();
-    if (state.section === 'catalog' || state.section === 'drinks') await loadCatalog();
+    if (state.section === 'drinks') await loadCatalog();
     render();
     window.scrollTo(0, 0);
   });
@@ -515,7 +523,7 @@
           <div class="list-head">${dr.imageUrl ? html`<img class="thumb" src="${dr.imageUrl}" alt="">` : ''}<h3>${dr.name || ((dr.kind || 'drink') === 'drink' ? '(neuer Drink)' : '(neuer Artikel)')}</h3>
             <span class="pill ${dr.status === 'published' ? '' : 'pill-muted'}">${dr.status === 'published' ? 'veröffentlicht' : 'ausgeblendet'}</span>
             ${dr.soldOut ? html`<span class="pill pill-danger">ausverkauft</span>` : ''}
-            ${dr.catalogId ? html`<span class="pill pill-muted" title="Stammt aus dem Produktkatalog">📦</span>${templateChanged(dr) ? html`<span class="pill pill-warn">Vorlage geändert</span>` : ''}` : ''}
+            ${dr.catalogId ? html`<span class="pill pill-muted" title="Stammt aus der Planung">📦</span>${templateChanged(dr) ? html`<span class="pill pill-warn">In der Planung geändert</span>` : ''}` : ''}
             <span class="small muted">${!eff.length && fe.paid && dr.priceCents > 0 ? html`Preis ${euro(dr.priceCents)} €` : html`Sponsor: ${eff.length ? eff.join(', ') : html`<span style="color:var(--danger)">fehlt</span>`}`}</span>
             <span class="spacer"></span>
             <button class="btn btn-sm" data-drinkmove="${dr.id}" data-dir="-1" ${i === 0 ? 'disabled' : ''}>↑</button>
@@ -785,12 +793,14 @@
   }
 
   // -------------------------------------------------------------------------
-  // Produktkatalog (veranstaltungsübergreifend, server/catalog.js). Vorlagen mit Kalkulation; jede
-  // Veranstaltung hält Kopien mit Verweis (catalogId, catalogRev), keine Live-Verknüpfung.
+  // Planung (eigene Seite /planung, server/planung/). Hier nur die Verbindung der Artikel zur Planung:
+  // Rezepte als Kopie hinzufügen, vergleichen, erneut übernehmen. Der Wareneinsatz steht fertig am
+  // Artikel (costCents); die Veranstaltung rechnet nie mit Zutatenpreisen der Planung.
 
   async function loadCatalog() {
-    try { state.catalog = await api('/api/admin/catalog'); } catch (err) { CB.toast(err.message, 'error'); }
+    try { state.catalog = await api('/api/planung'); } catch (err) { CB.toast(err.message, 'error'); }
   }
+  const planOn = () => !!(state.catalog && state.catalog.enabled);
   const eur = (cents) => (cents == null ? '–' : new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(cents / 100));
   const euroIn = (cents) => (cents == null || cents === '' ? '' : (Number(cents) / 100).toFixed(2).replace('.', ','));
   // „3,50“ → 350; leer → null; ungültig → undefined
@@ -801,25 +811,6 @@
     return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : undefined;
   };
   const normName = (x) => String(x || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  // Gleiche Rechnung wie costOf/calc in server/catalog.js
-  function costOf(x, ingredients) {
-    const byName = new Map((ingredients || []).filter((i) => i.packSizeMl > 0 && i.packPriceCents != null).map((i) => [normName(i.name), i]));
-    const extra = Number.isInteger(x.extraCostCents) ? x.extraCostCents : null;
-    const missing = [];
-    let recipeCents = null;
-    let source = 'none';
-    if (Number.isInteger(x.purchaseCents)) source = 'purchase';
-    else {
-      for (const it of ((x.recipe && x.recipe.items) || []).filter((i) => Number(i.amountMl) > 0)) {
-        const ing = byName.get(normName(it.name));
-        if (!ing) { missing.push(it.name); continue; }
-        recipeCents = (recipeCents || 0) + (Number(it.amountMl) * ing.packPriceCents) / ing.packSizeMl;
-      }
-      if (recipeCents != null) { recipeCents = Math.round(recipeCents); source = 'recipe'; }
-    }
-    const baseCents = source === 'purchase' ? x.purchaseCents : recipeCents;
-    return { costCents: baseCents == null && extra == null ? null : (baseCents || 0) + (extra || 0), baseCents, extraCents: extra, source, missing };
-  }
   function calcOf({ priceCents, vatRate, costCents, feePercent, targetCostPercent }) {
     const out = { netCents: null, vatCents: null, feeCents: null, marginCents: null, costPercent: null, suggestedPriceCents: null };
     const vat = vatRate == null || vatRate === '' ? null : Number(vatRate);
@@ -836,9 +827,8 @@
   }
   const pct = (v) => (v == null ? '–' : `${String(v).replace('.', ',')} %`);
   function calcPanel(cost, k, { priceCents, vatRate, feePercent }) {
-    const src = { purchase: 'Einkaufspreis', recipe: 'Rezept', none: '' }[cost.source];
     const rows = [
-      ['Wareneinsatz je Stück', cost.costCents == null ? 'noch nicht bekannt' : `${eur(cost.costCents)}${src ? ` (${src}${cost.extraCents ? ` + ${eur(cost.extraCents)} Verpackung` : ''})` : ''}`],
+      ['Wareneinsatz je Stück', cost.costCents == null ? 'noch nicht bekannt' : `${eur(cost.costCents)}${cost.source === 'planung' ? ' (aus der Planung)' : ''}`],
     ];
     if (priceCents) {
       rows.push(['Preis brutto', eur(priceCents)]);
@@ -850,26 +840,25 @@
       }
     } else rows.push(['Preis', 'kostenlos bzw. gesponsert']);
     if (k.suggestedPriceCents) rows.push(['Preisvorschlag aus Zielquote', eur(k.suggestedPriceCents)]);
-    return html`<table class="t calc-table"><tbody>${rows.map(([a, b]) => html`<tr><td>${a}</td><td><strong>${b}</strong></td></tr>`)}</tbody></table>
-      ${cost.missing.length ? html`<p class="small" style="color:var(--danger);margin:.3rem 0 0">Ohne Einkaufspreis: ${cost.missing.join(', ')}. Preise im <button type="button" class="btn btn-sm btn-ghost" data-section-go="catalog">Produktkatalog</button> unter „Einkaufspreise der Zutaten“ eintragen.</p>` : ''}`;
+    return html`<table class="t calc-table"><tbody>${rows.map(([a, b]) => html`<tr><td>${a}</td><td><strong>${b}</strong></td></tr>`)}</tbody></table>`;
   }
   const kindLabel = (k) => (KINDS.find((x) => x.id === k) || KINDS[0]).label;
   const productOf = (id) => (state.catalog ? state.catalog.products.find((p) => p.id === id) : null) || null;
-  const templateChanged = (dr) => { const p = productOf(dr.catalogId); return !!(p && p.rev > (dr.catalogRev || 0)); };
+  // Rezept geändert: neuer Stand oder anderer Wareneinsatz (z. B. weil ein Zutatenpreis geändert wurde)
+  const templateChanged = (dr) => { const p = productOf(dr.catalogId); return !!(p && (p.rev > (dr.catalogRev || 0) || (p.cost.costCents == null ? null : p.cost.costCents) !== (dr.costCents == null ? null : dr.costCents))); };
 
   // Kalkulation im Artikel einer Veranstaltung
   function drinkCalc(dr) {
-    const c = state.catalog || { ingredients: [], feePercent: 1.39 };
+    const c = state.catalog || { feePercent: 1.39 };
     const paid = feat().paid;
-    const cost = costOf(dr, c.ingredients);
+    const cost = { costCents: Number.isInteger(dr.costCents) ? dr.costCents : null, source: dr.catalogId ? 'planung' : 'hand' };
     const p = productOf(dr.catalogId);
     const args = { priceCents: paid ? dr.priceCents : null, vatRate: dr.vatRate, feePercent: c.feePercent };
     return calcPanel(cost, calcOf({ ...args, costCents: cost.costCents, targetCostPercent: p ? p.targetCostPercent : null }), args);
   }
   function drinkCalcBlock(dr) {
-    return html`<div class="f wide"><span>Kalkulation (intern, nie für Gäste sichtbar)</span><small>Wareneinsatz aus den Rezeptzutaten mit ml und den Einkaufspreisen im Produktkatalog, oder aus dem Einkaufspreis je Stück.</small></div>
-      ${f('Einkaufspreis je Stück in € (Zukaufware)', html`<input type="text" inputmode="decimal" data-centsbind="drinks.#${dr.id}.purchaseCents" value="${euroIn(dr.purchaseCents)}" placeholder="z. B. 0,80">`, 'Ersetzt die Rezeptkosten, z. B. für Brezeln oder Fanartikel.')}
-      ${f('Verpackung und Sonstiges je Stück in €', html`<input type="text" inputmode="decimal" data-centsbind="drinks.#${dr.id}.extraCostCents" value="${euroIn(dr.extraCostCents)}" placeholder="z. B. 0,20">`, 'Becher, Strohhalm, Serviette, Garnitur.')}
+    return html`<div class="f wide"><span>Kalkulation (intern, nie für Gäste sichtbar)</span><small>${dr.catalogId ? 'Der Wareneinsatz kommt fertig aus der Planung. Ändern dort und hier mit „Mit Planung vergleichen“ übernehmen.' : 'Wareneinsatz von Hand, oder den Artikel in die Planung übernehmen und dort aus Rezept und Zutatenpreisen rechnen lassen.'}</small></div>
+      ${dr.catalogId ? '' : f('Wareneinsatz je Stück in €', html`<input type="text" inputmode="decimal" data-centsbind="drinks.#${dr.id}.costCents" value="${euroIn(dr.costCents)}" placeholder="z. B. 1,20">`, 'Einkauf plus Becher, Strohhalm, Garnitur.')}
       <div class="f wide" data-drinkcalc="${dr.id}">${drinkCalc(dr)}</div>`;
   }
   function refreshDrinkCalc(id) {
@@ -878,196 +867,51 @@
     if (box && dr) box.innerHTML = String(drinkCalc(dr));
   }
 
-  // Verbindung eines Artikels zum Katalog
+  // Verbindung eines Artikels zur Planung
   function drinkCatalogBlock(dr) {
+    if (!planOn()) return '';
     if (!dr.catalogId) {
-      return html`<div class="f wide"><span>Produktkatalog</span>${check(`drinks.#${dr.id}.catalogSave`, 'Beim Speichern auch als Vorlage im Katalog anlegen')}
-        <small>Dann steht der Artikel allen Veranstaltungen zur Verfügung. Gibt es schon eine Vorlage mit gleichem Namen, wird der Artikel mit ihr verknüpft.</small></div>`;
+      return html`<div class="f wide"><span>Planung</span>${check(`drinks.#${dr.id}.catalogSave`, 'Nach dem Speichern auch als Rezept in die Planung übernehmen')}
+        <small>Dann steht der Artikel allen Veranstaltungen zur Verfügung. Gibt es schon ein Rezept mit gleichem Namen, wird der Artikel mit ihm verknüpft.</small></div>`;
     }
     const p = productOf(dr.catalogId);
     const cmp = state.catalogCompare && state.catalogCompare.itemId === dr.id ? state.catalogCompare : null;
-    return html`<div class="f wide"><span>Produktkatalog</span>
-      <div class="row">📦 ${p ? html`Vorlage „${p.name}“${templateChanged(dr) ? html` <span class="pill pill-warn">Vorlage geändert</span>` : ''}` : html`Die Vorlage gibt es im Katalog nicht mehr.`}<span class="spacer"></span>
-        ${p ? html`<button type="button" class="btn btn-sm" data-catalogcompare="${dr.id}">Mit Vorlage vergleichen</button>
-        <button type="button" class="btn btn-sm" data-catalogpush="${dr.id}">Änderungen in die Vorlage übernehmen</button>` : ''}
+    return html`<div class="f wide"><span>Planung</span>
+      <div class="row">📦 ${p ? html`Rezept „${p.name}“${templateChanged(dr) ? html` <span class="pill pill-warn">In der Planung geändert</span>` : ''}` : html`Das Rezept gibt es in der Planung nicht mehr.`}<span class="spacer"></span>
+        ${p ? html`<button type="button" class="btn btn-sm" data-catalogcompare="${dr.id}">Mit Planung vergleichen</button>
+        <button type="button" class="btn btn-sm" data-catalogpush="${dr.id}">Änderungen in die Planung übernehmen</button>` : ''}
         <button type="button" class="btn btn-sm btn-ghost" data-catalogunlink="${dr.id}">Verknüpfung lösen</button></div>
       ${cmp ? (cmp.diff.length
-        ? html`<div class="banner banner-info small">Unterschiede zur Vorlage: ${cmp.diff.map((x) => x.label).join(', ')}. <button type="button" class="btn btn-sm" data-catalogapply="${dr.id}">Vorlage übernehmen</button></div>`
-        : html`<p class="small muted" style="margin:.3rem 0">Artikel und Vorlage stimmen überein.</p>`) : ''}
-      <small>Preis, Pfand, Verkäufer, Sponsoren, Station und Bestand gelten nur in dieser Veranstaltung und werden beim Abgleich nie überschrieben.</small></div>`;
+        ? html`<div class="banner banner-info small">Unterschiede zur Planung: ${cmp.diff.map((x) => x.label).join(', ')}.${state.saved && state.saved.status === 'open' ? html` <strong>Die Veranstaltung ist geöffnet:</strong> neue Bestellungen nutzen danach das neue Rezept, bestehende behalten ihre Werte.` : ''} <button type="button" class="btn btn-sm" data-catalogapply="${dr.id}">Aus der Planung übernehmen</button></div>`
+        : html`<p class="small muted" style="margin:.3rem 0">Artikel und Planung stimmen überein.</p>`) : ''}
+      <small>Preis, Pfand, Verkäufer, Sponsoren, Station und Bestand gelten nur in dieser Veranstaltung und werden beim Übernehmen nie überschrieben.</small></div>`;
   }
 
   // Leiste über der Artikelliste einer Veranstaltung
   function catalogBar(d) {
-    const products = state.catalog ? state.catalog.products.filter((p) => !p.archived) : [];
+    if (!planOn()) return '';
+    const products = state.catalog.products.filter((p) => !p.archived);
     const unlinked = d.drinks.filter((x) => !x.catalogId && String(x.name || '').trim()).length;
     const pick = state.catalogPick;
     const inEvent = new Set(d.drinks.map((x) => x.catalogId).filter(Boolean));
-    return html`<section class="card stack" style="margin-bottom:1rem"><div class="row"><h3 style="margin:0">📦 Produktkatalog</h3><span class="spacer"></span>
-      ${products.length ? html`<button class="btn btn-sm ${pick ? '' : 'btn-primary'}" data-act="catalog-pick">${pick ? 'Auswahl schließen' : 'Aus Katalog hinzufügen'}</button>` : ''}
-      ${unlinked ? html`<button class="btn btn-sm" data-act="catalog-import-event">${unlinked} ${unlinked === 1 ? 'Artikel' : 'Artikel'} ohne Vorlage in den Katalog übernehmen</button>` : ''}
-      <button class="btn btn-sm btn-ghost" data-section-go="catalog">Katalog öffnen</button></div>
-      ${!products.length ? html`<p class="small muted" style="margin:0">Noch keine Vorlagen. Neue Artikel kommen beim Speichern in den Katalog, wenn „Auch als Vorlage im Katalog anlegen“ angehakt ist.</p>` : ''}
+    return html`<section class="card stack" style="margin-bottom:1rem"><div class="row"><h3 style="margin:0">📦 Planung</h3><span class="spacer"></span>
+      ${products.length ? html`<button class="btn btn-sm ${pick ? '' : 'btn-primary'}" data-act="catalog-pick">${pick ? 'Auswahl schließen' : 'Aus der Planung hinzufügen'}</button>` : ''}
+      ${unlinked ? html`<button class="btn btn-sm" data-act="catalog-import-event">${unlinked} Artikel ohne Rezept in die Planung übernehmen</button>` : ''}
+      <a class="btn btn-sm btn-ghost" href="/planung" target="_blank" rel="noopener">Planung öffnen ↗</a></div>
+      ${!products.length ? html`<p class="small muted" style="margin:0">Noch keine Rezepte. Neue Artikel kommen nach dem Speichern in die Planung, wenn „Auch als Rezept in die Planung übernehmen“ angehakt ist.</p>` : ''}
       ${pick ? html`<div class="stack">${products.map((p) => html`<label class="check"><input type="checkbox" data-catalogpick="${p.id}" ${pick.has(p.id) ? 'checked' : ''}> <span><strong>${p.name}</strong> <small class="muted">${kindLabel(p.kind)}${p.priceCents ? ` · ${eur(p.priceCents)}` : ''}${p.categoryName ? ` · ${p.categoryName}` : ''}${inEvent.has(p.id) ? ' · schon in dieser Veranstaltung' : ''}</small></span></label>`)}
-        <div class="row"><button class="btn btn-primary btn-sm" data-act="catalog-pick-apply" ${pick.size ? '' : 'disabled'}>${pick.size || ''} übernehmen</button><span class="small muted">Kommt ausgeblendet dazu; Preis, Pfand und Verkäufer sind Vorschläge der Vorlage.</span></div></div>` : ''}
+        <div class="row"><button class="btn btn-primary btn-sm" data-act="catalog-pick-apply" ${pick.size ? '' : 'disabled'}>${pick.size || ''} übernehmen</button><span class="small muted">Kommt ausgeblendet dazu; Preis, Pfand und Verkäufer sind Vorschläge aus der Planung.</span></div></div>` : ''}
     </section>`;
   }
-
-  // Katalog-Seite
-  function viewCatalog() {
-    const c = state.catalog;
-    if (!c) return html`<h2>📦 Produktkatalog</h2><p class="muted">Wird geladen …</p>`;
-    const list = c.products.filter((p) => state.catalogShowArchived || !p.archived);
-    const archived = c.products.filter((p) => p.archived).length;
-    return html`<h2>📦 Produktkatalog</h2>
-      <p class="muted">Vorlagen für alle Veranstaltungen, mit Kalkulation. In einer Veranstaltung unter „Drinks & Kategorien“ mit „Aus Katalog hinzufügen“ übernehmen. Die Veranstaltung bekommt eine Kopie; Änderungen hier wirken dort erst, wenn sie übernommen werden.</p>
-      <section class="card stack">
-        <div class="row"><h3 style="margin:0">Vorlagen (${c.products.length - archived})</h3><span class="spacer"></span>
-          ${archived ? html`<label class="check"><input type="checkbox" id="catalogArchived" ${state.catalogShowArchived ? 'checked' : ''}> ${archived} archivierte zeigen</label>` : ''}
-          <button class="btn btn-sm btn-primary" data-act="catalog-new">+ Neue Vorlage</button></div>
-        ${state.catalogOpen === 'new' ? productForm(null) : ''}
-        ${list.length ? list.map((p) => html`<div class="list-item">
-          <div class="list-head"><h3>${p.name}</h3>${p.archived ? html`<span class="pill pill-muted">archiviert</span>` : ''}
-            <span class="small muted">${kindLabel(p.kind)}${p.vatRate != null ? ` · ${p.vatRate} %` : ''}${p.priceCents ? ` · Vorschlag ${eur(p.priceCents)}` : ''} · Wareneinsatz ${eur(p.cost.costCents)}${p.calc.costPercent != null ? ` (${pct(p.calc.costPercent)})` : ''}${p.calc.marginCents != null ? ` · DB ${eur(p.calc.marginCents)}` : ''}${p.cost.missing.length ? ' · Zutatenpreis fehlt' : ''}</span>
-            <span class="spacer"></span>
-            <span class="small muted">${p.usedIn.length ? `in ${new Set(p.usedIn.map((u) => u.eventId)).size} Veranstaltung${new Set(p.usedIn.map((u) => u.eventId)).size === 1 ? '' : 'en'}` : 'nicht benutzt'}</span>
-            <button class="btn btn-sm" data-catalogedit="${p.id}">${state.catalogOpen === p.id ? 'Zuklappen' : 'Bearbeiten'}</button></div>
-          ${state.catalogOpen === p.id ? productForm(p) : ''}
-        </div>`) : state.catalogOpen === 'new' ? '' : html`<p class="muted">Noch keine Vorlagen. Neue Vorlage anlegen oder in einer Veranstaltung die Artikel in den Katalog übernehmen.</p>`}
-      </section>
-      ${ingredientSection(c)}`;
-  }
-
-  function productForm(p) {
-    const v = p || { kind: 'drink', vatRate: 19, recipe: { items: [] }, ingredients: [], allergenCodes: [] };
-    const r = v.recipe || {};
-    const sellers = [...new Set([state.draft, ...(state.events || [])].filter(Boolean).flatMap((e) => (e.organizations || []).map((o) => o.shortName || o.name)).filter(Boolean))];
-    const cats = [...new Set([...(state.draft ? state.draft.categories.map((x) => x.name) : []), ...(state.catalog ? state.catalog.products.map((x) => x.categoryName) : [])].filter(Boolean))];
-    const inp = (name, value, attrs = '') => html`<input type="text" name="${name}" value="${value == null ? '' : value}" ${raw(attrs)}>`;
-    const money = (name, cents, ph = '') => html`<input type="text" inputmode="decimal" name="${name}" value="${euroIn(cents)}" placeholder="${ph}">`;
-    const ta = (name, value, rows = 2) => html`<textarea name="${name}" rows="${rows}">${value || ''}</textarea>`;
-    const sel = (name, options, value) => html`<select name="${name}">${options.map((o) => html`<option value="${o.value}" ${String(o.value) === String(value == null ? '' : value) ? 'selected' : ''}>${o.label}</option>`)}</select>`;
-    return html`<form class="stack catalog-form" data-productform="${p ? p.id : 'new'}" data-rev="${p ? p.rev : ''}" style="margin-top:.75rem">
-      <datalist id="catalogCats">${cats.map((x) => html`<option value="${x}"></option>`)}</datalist>
-      <datalist id="catalogSellers">${sellers.map((x) => html`<option value="${x}"></option>`)}</datalist>
-      <div class="form-grid">
-        ${f('Name', inp('name', v.name, 'required maxlength="80"'))}
-        ${f('Art', sel('kind', KINDS.map((k) => ({ value: k.id, label: k.label })), v.kind))}
-        ${f('Mehrwertsteuer', sel('vatRate', [{ value: '', label: '– nicht angegeben –' }, { value: '19', label: '19 %' }, { value: '7', label: '7 %' }, { value: '0', label: '0 %' }], v.vatRate), 'Vorschlag nach Art (Getränke und Fanartikel 19 %, Snacks und Speisen 7 %), je Produkt änderbar, z. B. Milchmischgetränk zum Mitnehmen 7 %.')}
-        ${f('Kategorie', inp('categoryName', v.categoryName, 'list="catalogCats" maxlength="60"'), 'Beim Übernehmen der gleichnamigen Kategorie der Veranstaltung zugeordnet oder dort angelegt.')}
-        ${f('Kurzbeschreibung', ta('shortDescription', v.shortDescription), '', true)}
-        ${f(v.kind === 'merch' ? 'Details (eine pro Zeile)' : 'Zutaten für Gäste (eine pro Zeile)', ta('ingredients', (v.ingredients || []).join('\n'), 3), '', true)}
-        ${f('Hinweise zu Allergenen', inp('allergens', v.allergens, 'maxlength="300"'))}
-        ${f('Menge für die Preisangabe', inp('volume', v.volume, 'maxlength="20" placeholder="z. B. 0,3 l"'))}
-        <div class="f"><span>Alkohol</span><label class="check"><input type="checkbox" name="alcoholFree" ${v.alcoholFree ? 'checked' : ''}> Alkoholfrei</label>${inp('alcoholNote', v.alcoholNote, 'placeholder="Hinweis, z. B. „Garantiert ohne Alkohol“"')}</div>
-        ${f('Barcode', inp('barcode', v.barcode, 'maxlength="40" inputmode="numeric"'))}
-        <div class="f wide"><span>Allergene (LMIV)</span><div class="row" style="flex-wrap:wrap;gap:.2rem .9rem">${ALLERGENS.map((a) => html`<label class="check"><input type="checkbox" name="allergenCodes" value="${a.id}" ${(v.allergenCodes || []).includes(a.id) ? 'checked' : ''}> ${a.name}</label>`)}</div></div>
-        ${f('Bild (Adresse)', inp('imageUrl', v.imageUrl, 'placeholder="/media/… oder https://…"'))}
-        ${f('Geschichte (optional)', ta('story', v.story), '', true)}
-        <div class="f wide"><span>Für das Barteam</span></div>
-        ${f('Glas', inp('glass', r.glass))}
-        ${f('Garnitur', inp('garnish', r.garnish))}
-        ${f('Rezeptmengen (Text)', ta('amounts', r.amounts), 'Wird aus den Rezeptzeilen erzeugt, wenn welche da sind.', true)}
-        ${f('Arbeitsschritte', ta('steps', r.steps, 3), '', true)}
-        <div class="f wide"><span>Rezept mit Mengen (Grundlage der Kalkulation und der Cocktailmaschine)</span>
-          <table class="t"><thead><tr><th>Zutat</th><th>ml</th><th>Alkohol %</th><th></th></tr></thead><tbody data-ritems>${(r.items || []).map((it) => ritemRow(it))}</tbody></table>
-          <div><button type="button" class="btn btn-sm" data-act="catalog-add-ritem">+ Zutat</button></div></div>
-        <div class="f wide"><span>Kalkulation (intern)</span></div>
-        ${f('Einkaufspreis je Stück in € (Zukaufware)', money('purchaseCents', v.purchaseCents, 'z. B. 0,80'), 'Ersetzt die Rezeptkosten.')}
-        ${f('Verpackung und Sonstiges je Stück in €', money('extraCostCents', v.extraCostCents, 'z. B. 0,20'), 'Becher, Strohhalm, Garnitur.')}
-        ${f('Ziel-Wareneinsatzquote in %', html`<input type="number" name="targetCostPercent" min="1" max="100" step="0.5" value="${v.targetCostPercent == null ? '' : v.targetCostPercent}" placeholder="z. B. 25">`, 'Wareneinsatz geteilt durch Netto-Preis. Daraus der Preisvorschlag.')}
-        ${f('Notiz zur Kalkulation', inp('note', v.note, 'maxlength="1000"'))}
-        <div class="f wide"><span>Vorschläge für neue Veranstaltungen</span><small>Werden beim Übernehmen in die Veranstaltung kopiert und gelten dann nur dort.</small></div>
-        ${f('Preis in € (leer = kostenlos)', money('priceCents', v.priceCents, 'z. B. 6,00'))}
-        ${f('Pfand in € je Stück', money('depositCents', v.depositCents, 'z. B. 2,00'))}
-        ${f('Verkäufer (Kurzname)', inp('sellerName', v.sellerName, 'list="catalogSellers" maxlength="80"'), 'Wird der gleichnamigen Organisation der Veranstaltung zugeordnet.')}
-        ${f('Startbestand', html`<input type="number" name="initialStock" min="0" value="${v.initialStock == null ? '' : v.initialStock}" placeholder="unbegrenzt">`)}
-        ${f('Höchstens pro Bestellung', html`<input type="number" name="maxPerOrder" min="1" value="${v.maxPerOrder == null ? '' : v.maxPerOrder}" placeholder="ohne Grenze">`)}
-      </div>
-      <div data-calcbox>${productCalc(v)}</div>
-      <div class="row"><button class="btn btn-primary">Vorlage speichern</button><button type="button" class="btn btn-ghost" data-act="catalog-cancel">Abbrechen</button><span class="spacer"></span>
-        ${p ? html`<button type="button" class="btn btn-sm" data-catalogarchive="${p.id}">${p.archived ? 'Wiederherstellen' : 'Archivieren'}</button>${p.usedIn.length ? '' : html`<button type="button" class="btn btn-sm btn-ghost" data-catalogdelete="${p.id}">Löschen</button>`}` : ''}</div>
-      ${p && p.usedIn.length ? html`<p class="small muted">Benutzt in: ${[...new Set(p.usedIn.map((u) => u.eventName))].join(', ')}. Benutzte Vorlagen lassen sich nur archivieren.</p>` : ''}
-    </form>`;
-  }
-  const ritemRow = (it = {}) => html`<tr><td><input type="text" name="ri_name" value="${it.name || ''}" maxlength="80" placeholder="z. B. Weißer Rum"></td><td><input type="number" name="ri_ml" min="0" value="${it.amountMl || ''}" style="width:5rem"></td><td><input type="number" name="ri_alc" min="0" max="100" value="${it.alcohol || ''}" style="width:5rem"><input type="hidden" name="ri_hand" value="${it.hand ? '1' : ''}"></td><td><button type="button" class="btn btn-sm btn-ghost" data-act="catalog-del-ritem" aria-label="Zeile entfernen">✕</button></td></tr>`;
-  function productCalc(v) {
-    const c = state.catalog || { ingredients: [], feePercent: 1.39 };
-    const cost = costOf(v, c.ingredients);
-    const args = { priceCents: v.priceCents, vatRate: v.vatRate, feePercent: c.feePercent };
-    return calcPanel(cost, calcOf({ ...args, costCents: cost.costCents, targetCostPercent: v.targetCostPercent }), args);
-  }
-  function readProductForm(form) {
-    const fd = new FormData(form);
-    const get = (k) => String(fd.get(k) || '');
-    const names = fd.getAll('ri_name'); const mls = fd.getAll('ri_ml'); const alcs = fd.getAll('ri_alc'); const hands = fd.getAll('ri_hand');
-    const items = names.map((n, i) => ({ name: String(n).trim(), amountMl: Math.max(0, Math.round(Number(mls[i]) || 0)), alcohol: Math.max(0, Number(alcs[i]) || 0), hand: !!hands[i] })).filter((x) => x.name);
-    const num = (k) => (get(k) === '' ? null : Number(get(k)));
-    const p = {
-      name: get('name').trim(), kind: get('kind'), vatRate: get('vatRate') === '' ? null : Number(get('vatRate')), categoryName: get('categoryName'),
-      shortDescription: get('shortDescription'), ingredients: get('ingredients').split(/\n|,/).map((x) => x.trim()).filter(Boolean), allergens: get('allergens'),
-      volume: get('volume'), alcoholFree: fd.get('alcoholFree') === 'on', alcoholNote: get('alcoholNote'), barcode: get('barcode'), allergenCodes: fd.getAll('allergenCodes'),
-      imageUrl: get('imageUrl'), story: get('story'),
-      recipe: { glass: get('glass'), garnish: get('garnish'), amounts: items.length ? CBY.amountsText(items) : get('amounts'), steps: get('steps'), items },
-      purchaseCents: parseEuro(get('purchaseCents')), extraCostCents: parseEuro(get('extraCostCents')), targetCostPercent: num('targetCostPercent'), note: get('note'),
-      priceCents: parseEuro(get('priceCents')), depositCents: parseEuro(get('depositCents')), sellerName: get('sellerName'), initialStock: num('initialStock'), maxPerOrder: num('maxPerOrder'),
-    };
-    const bad = ['purchaseCents', 'extraCostCents', 'priceCents', 'depositCents'].filter((k) => p[k] === undefined);
-    return { product: p, bad };
-  }
-
-  function ingredientSection(c) {
-    const known = new Set(c.ingredients.map((i) => normName(i.name)));
-    const missing = [...new Set(c.products.filter((p) => !p.archived).flatMap((p) => p.cost.missing))].filter((n) => !known.has(normName(n)));
-    return html`<section class="card stack"><h3 style="margin:0">Einkaufspreise der Zutaten</h3>
-      <p class="small muted" style="margin:0">Preis je Gebinde (z. B. 0,7-l-Flasche = 700 ml). Die Kalkulation verbindet Zutaten über den Namen mit den Rezeptzeilen der Vorlagen und Artikel.</p>
-      <form id="ingredientForm" class="stack">
-        <table class="t"><thead><tr><th>Zutat</th><th>Gebinde in ml</th><th>Preis je Gebinde in €</th><th>je 10 ml</th><th></th></tr></thead>
-          <tbody data-ingrows>${c.ingredients.map((i) => ingRow(i))}</tbody></table>
-        <div class="row"><button type="button" class="btn btn-sm" data-act="ingredient-add">+ Zutat</button>
-          ${missing.length ? html`<button type="button" class="btn btn-sm" data-act="ingredient-missing" data-names="${missing.join('\n')}">${missing.length} fehlende aus den Rezepten ergänzen</button>` : ''}</div>
-        <div class="form-grid">${f('Kartengebühr je Zahlung in %', html`<input type="text" inputmode="decimal" name="feePercent" value="${String(c.feePercent).replace('.', ',')}">`, 'SumUp-Standard 1,39 %. Geht in den Deckungsbeitrag ein.')}</div>
-        <div><button class="btn btn-primary">Zutatenpreise speichern</button></div>
-      </form></section>`;
-  }
-  const ingRow = (i = {}) => html`<tr><td><input type="hidden" name="i_id" value="${i.id || ''}"><input type="text" name="i_name" value="${i.name || ''}" maxlength="80"></td>
-    <td><input type="number" name="i_pack" min="1" value="${i.packSizeMl || ''}" placeholder="700" style="width:6rem"></td>
-    <td><input type="text" inputmode="decimal" name="i_price" value="${euroIn(i.packPriceCents)}" placeholder="14,00" style="width:6rem"></td>
-    <td class="small muted">${i.packSizeMl && i.packPriceCents != null ? eur(Math.round((i.packPriceCents * 10) / i.packSizeMl)) : ''}</td>
-    <td><button type="button" class="btn btn-sm btn-ghost" data-act="ingredient-remove" aria-label="Zutat entfernen">✕</button></td></tr>`;
 
   // Klicks und Formulare des Katalogs. Gibt true zurück, wenn der Klick behandelt wurde.
   async function catalogClick(b) {
     const ds = b.dataset;
     const d = state.draft;
     const evBody = () => ({ organizations: d.organizations, categories: d.categories });
-    if (ds.act === 'catalog-new') { state.catalogOpen = 'new'; render(); return true; }
-    if (ds.act === 'catalog-cancel') { state.catalogOpen = null; render(); return true; }
-    if (ds.catalogedit) { state.catalogOpen = state.catalogOpen === ds.catalogedit ? null : ds.catalogedit; render(); return true; }
-    if (ds.act === 'catalog-add-ritem') { b.closest('form').querySelector('[data-ritems]').insertAdjacentHTML('beforeend', String(ritemRow())); return true; }
-    if (ds.act === 'catalog-del-ritem') { const form = b.closest('form'); b.closest('tr').remove(); form.dispatchEvent(new Event('input', { bubbles: true })); return true; }
-    if (ds.act === 'ingredient-add') { b.closest('form').querySelector('[data-ingrows]').insertAdjacentHTML('beforeend', String(ingRow())); return true; }
-    if (ds.act === 'ingredient-remove') { b.closest('tr').remove(); return true; }
-    if (ds.act === 'ingredient-missing') {
-      const body = b.closest('form').querySelector('[data-ingrows]');
-      for (const name of ds.names.split('\n')) body.insertAdjacentHTML('beforeend', String(ingRow({ name })));
-      b.remove();
-      return true;
-    }
-    if (ds.catalogarchive) {
-      const p = productOf(ds.catalogarchive);
-      await api(`/api/admin/catalog/products/${p.id}`, { method: 'PUT', body: { rev: p.rev, product: { archived: !p.archived } } });
-      await loadCatalog(); render(); CB.toast(p.archived ? 'Vorlage wiederhergestellt.' : 'Vorlage archiviert.', 'ok'); return true;
-    }
-    if (ds.catalogdelete) {
-      const p = productOf(ds.catalogdelete);
-      if (!window.confirm(`Vorlage „${p.name}“ endgültig löschen?`)) return true;
-      await api(`/api/admin/catalog/products/${p.id}`, { method: 'DELETE' });
-      state.catalogOpen = null; await loadCatalog(); render(); CB.toast('Vorlage gelöscht.', 'ok'); return true;
-    }
     if (ds.act === 'catalog-pick') { state.catalogPick = state.catalogPick ? null : new Set(); render(); return true; }
     if (ds.act === 'catalog-pick-apply') {
-      const r = await api('/api/admin/catalog/to-items', { method: 'POST', body: { productIds: [...state.catalogPick], ...evBody() } });
+      const r = await api('/api/planung/in-veranstaltung', { method: 'POST', body: { productIds: [...state.catalogPick], ...evBody() } });
       d.categories.push(...r.categories);
       d.drinks.push(...r.items);
       state.catalogPick = null;
@@ -1077,58 +921,36 @@
     }
     if (ds.act === 'catalog-import-event') {
       if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return true; }
-      const r = await api(`/api/admin/events/${d.id}/catalog-import`, { method: 'POST', body: {} });
-      state.saved = r.event; state.draft = clone(r.event);
+      const r = await api(`/api/planung/aus-veranstaltung/${d.id}`, { method: 'POST', body: {} });
+      if (r.event) { state.saved = r.event; state.draft = clone(r.event); }
       await loadCatalog(); render();
-      CB.toast(`${r.created} neue Vorlagen${r.linked ? `, ${r.linked} mit gleichnamigen verknüpft` : ''}.`, 'ok', 6000);
+      CB.toast(`${r.created} neue Rezepte${r.linked ? `, ${r.linked} mit gleichnamigen verknüpft` : ''}.`, 'ok', 6000);
       return true;
     }
     if (ds.catalogcompare) {
       const dr = d.drinks.find((x) => x.id === ds.catalogcompare);
-      const r = await api('/api/admin/catalog/compare', { method: 'POST', body: { item: dr } });
+      const r = await api('/api/planung/vergleich', { method: 'POST', body: { item: dr } });
       state.catalogCompare = { itemId: dr.id, diff: r.diff, applied: r.applied };
       render(); return true;
     }
     if (ds.catalogapply) {
       const i = d.drinks.findIndex((x) => x.id === ds.catalogapply);
-      if (i >= 0 && state.catalogCompare && state.catalogCompare.itemId === ds.catalogapply) { d.drinks[i] = state.catalogCompare.applied; state.catalogCompare = null; changed({ rerender: true }); CB.toast('Vorlage übernommen. Bitte speichern.', 'ok'); }
+      if (i >= 0 && state.catalogCompare && state.catalogCompare.itemId === ds.catalogapply) { d.drinks[i] = state.catalogCompare.applied; state.catalogCompare = null; changed({ rerender: true }); CB.toast('Aus der Planung übernommen. Bitte speichern.', 'ok'); }
       return true;
     }
     if (ds.catalogpush) {
       const dr = d.drinks.find((x) => x.id === ds.catalogpush);
-      const r = await api('/api/admin/catalog/from-item', { method: 'POST', body: { item: dr, ...evBody() } });
+      const r = await api('/api/planung/aus-artikel', { method: 'POST', body: { item: dr, ...evBody() } });
       dr.catalogRev = r.product.rev;
       state.catalogCompare = null;
       await loadCatalog(); changed({ rerender: true });
-      CB.toast('Vorlage aktualisiert. Andere Veranstaltungen sehen „Vorlage geändert“. Bitte diese Veranstaltung speichern.', 'ok', 7000);
+      CB.toast('Rezept in der Planung aktualisiert. Andere Veranstaltungen sehen „In der Planung geändert“. Bitte diese Veranstaltung speichern.', 'ok', 7000);
       return true;
     }
     if (ds.catalogunlink) {
       const dr = d.drinks.find((x) => x.id === ds.catalogunlink);
       dr.catalogId = null; dr.catalogRev = null; dr.catalogSave = false;
       changed({ rerender: true }); return true;
-    }
-    return false;
-  }
-
-  async function catalogSubmit(form) {
-    if (form.dataset.productform) {
-      const { product, bad } = readProductForm(form);
-      if (bad.length) { CB.toast('Bitte Beträge in Euro angeben, z. B. 3,50.', 'error'); return true; }
-      const id = form.dataset.productform;
-      if (id === 'new') await api('/api/admin/catalog/products', { method: 'POST', body: { product } });
-      else await api(`/api/admin/catalog/products/${id}`, { method: 'PUT', body: { rev: Number(form.dataset.rev), product } });
-      state.catalogOpen = null; await loadCatalog(); render(); CB.toast('Vorlage gespeichert.', 'ok');
-      return true;
-    }
-    if (form.id === 'ingredientForm') {
-      const fd = new FormData(form);
-      const ids = fd.getAll('i_id'); const packs = fd.getAll('i_pack'); const prices = fd.getAll('i_price');
-      const ingredients = fd.getAll('i_name').map((name, i) => ({ id: ids[i] || undefined, name: String(name).trim(), packSizeMl: Number(packs[i]) || null, packPriceCents: parseEuro(prices[i]) })).filter((x) => x.name);
-      if (ingredients.some((x) => x.packPriceCents === undefined)) { CB.toast('Bitte Preise in Euro angeben, z. B. 14,00.', 'error'); return true; }
-      state.catalog = await api('/api/admin/catalog/ingredients', { method: 'PUT', body: { ingredients, feePercent: fd.get('feePercent') } });
-      render(); CB.toast('Zutatenpreise gespeichert.', 'ok');
-      return true;
     }
     return false;
   }
@@ -1576,6 +1398,10 @@ Bis bald am Stand!`;
     const net = state.network;
     const pwInput = (name, ph) => html`<input type="password" name="${name}" placeholder="${ph}" autocomplete="new-password" required minlength="10" style="padding:.55rem .7rem;border:1px solid #cfd6cf;border-radius:10px;min-width:16rem">`;
     return html`<h2>Passwörter & Netzwerk</h2>
+      <section class="card stack"><h3 style="margin:0">📦 Planung</h3>
+        <label class="check"><input type="checkbox" id="planningEnabled" ${planOn() ? 'checked' : ''}> Planung einschalten (Rezepte, Zutatenpreise, Kalkulation für alle Veranstaltungen)</label>
+        <p class="small muted" style="margin:0">Aus: Die Seite „Planung“ und die Knöpfe zur Planung in den Veranstaltungen sind ausgeblendet und wirkungslos. Rezepte bleiben gespeichert; Artikel behalten ihren Wareneinsatz. Veranstaltungen laufen davon unabhängig.</p>
+      </section>
       <section class="card stack"><h3 style="margin:0">Passwörter</h3>
         <p class="small muted"><strong>Bar-Passwort</strong>: für die iPads hinter der Theke (Zubereitung, Ausgabe, Verfügbarkeit, Annahmepause). <strong>Admin-Passwort</strong>: für die Administration, gilt auch für die Bar. Mindestens 10 Zeichen, Bar und Admin verschieden. Nach einer Änderung müssen sich andere Geräte dieser Rolle neu anmelden.</p>
         ${['bar', 'admin'].map((role) => html`<form class="pwForm stack" data-role="${role}" style="border-top:1px solid var(--line);padding-top:.75rem">
@@ -1596,7 +1422,6 @@ Bis bald am Stand!`;
     const d = state.draft;
     let out;
     if (state.section === 'members') out = viewMembers();
-    else if (state.section === 'catalog') out = viewCatalog();
     else if (state.section === 'events' || !d) out = state.section === 'system' ? viewSystem() : viewEvents();
     else {
       out = {
@@ -1630,14 +1455,6 @@ Bis bald am Stand!`;
   // Eingaben in gebundene Felder
   main.addEventListener('input', (e) => {
     const el = e.target;
-    const pform = el.closest && el.closest('form[data-productform]');
-    if (pform) {
-      const { product } = readProductForm(pform);
-      if (el.name === 'kind' && pform.elements.vatRate.value === '') pform.elements.vatRate.value = String((KINDS.find((k) => k.id === el.value) || KINDS[0]).vatRate);
-      const box = pform.querySelector('[data-calcbox]');
-      if (box) box.innerHTML = String(productCalc({ ...product, vatRate: pform.elements.vatRate.value === '' ? null : Number(pform.elements.vatRate.value) }));
-      return;
-    }
     if (el.dataset.centsbind) {
       const cents = parseEuro(el.value);
       if (cents !== undefined) { setPath(state.draft, el.dataset.centsbind, cents); changed(); refreshDrinkCalc(el.dataset.centsbind.split('.')[1].slice(1)); }
@@ -1689,8 +1506,10 @@ Bis bald am Stand!`;
 
   main.addEventListener('change', async (e) => {
     const el = e.target;
-    if (el.closest && el.closest('form[data-productform]')) { if (el.tagName === 'SELECT' || el.type === 'checkbox') el.dispatchEvent(new Event('input', { bubbles: true })); return; }
-    if (el.id === 'catalogArchived') { state.catalogShowArchived = el.checked; render(); return; }
+    if (el.id === 'planningEnabled') {
+      try { await api('/api/planung/schalter', { method: 'PUT', body: { enabled: el.checked } }); await loadCatalog(); render(); CB.toast(el.checked ? 'Planung eingeschaltet.' : 'Planung ausgeschaltet.', 'ok'); } catch (err) { CB.toast(err.message, 'error'); }
+      return;
+    }
     if (el.dataset.catalogpick) { if (el.checked) state.catalogPick.add(el.dataset.catalogpick); else state.catalogPick.delete(el.dataset.catalogpick); render(); return; }
     if (el.dataset.stock) {
       const name = el.dataset.stock; const field = el.dataset.field;
@@ -1834,7 +1653,6 @@ Bis bald am Stand!`;
 
   main.addEventListener('submit', async (e) => {
     e.preventDefault();
-    try { if (await catalogSubmit(e.target)) return; } catch (err) { CB.toast(err.message, 'error', 7000); return; }
     if (e.target.id === 'pairForm') {
       if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return; }
       const fd = new FormData(e.target);
@@ -1905,7 +1723,7 @@ Bis bald am Stand!`;
     try {
       if (await catalogClick(b)) return;
       if (ds.issuego) { await goToIssue(ds.issuego); return; }
-      if (ds.sectionGo) { if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return; } state.section = ds.sectionGo; if (ds.sectionGo === 'members') await loadMembers(); if (ds.sectionGo === 'catalog' || ds.sectionGo === 'drinks') await loadCatalog(); render(); window.scrollTo(0, 0); return; }
+      if (ds.sectionGo) { if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return; } state.section = ds.sectionGo; if (ds.sectionGo === 'members') await loadMembers(); if (ds.sectionGo === 'drinks') await loadCatalog(); render(); window.scrollTo(0, 0); return; }
       if (ds.memberqr) { state.memberQr = ds.memberqr; render(); return; }
       if (ds.act === 'member-import-cancel') { state.memberImport = null; render(); return; }
       if (ds.act === 'member-import-apply') {

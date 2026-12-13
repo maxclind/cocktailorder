@@ -1,7 +1,8 @@
 'use strict';
-// Browser-Durchlauf Produktkatalog (1.18.0): Zutatenpreise, Vorlage mit Kalkulation anlegen,
-// in die Veranstaltung übernehmen, neuen Artikel „auch im Katalog“ speichern, Vorlage ändern und abgleichen.
-//   node test/e2e.katalog.browser.js [screenshot-ordner]
+// Browser-Durchlauf Planung (1.18.0): eigene Seite /planung mit Zutatenpreisen und Rezept mit Kalkulation,
+// in die Veranstaltung übernehmen, neuen Artikel „auch in die Planung“ speichern, Rezept und Zutatenpreis
+// ändern und in der Veranstaltung abgleichen, Schalter aus/an.
+//   node test/e2e.planung.browser.js [screenshot-ordner]
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -43,9 +44,15 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await admin.press('input[type=password]', 'Enter');
     await admin.waitForSelector('nav');
 
-    // Katalog: Zutatenpreise
-    await admin.click('nav >> text=Produktkatalog');
-    await admin.waitForSelector('h2:has-text("Produktkatalog")');
+    // Planung: eigene Seite, Zutatenpreise
+    const plan = await admin.context().newPage();
+    plan.on('pageerror', (e) => errors.push(e.message));
+    plan.on('dialog', (d) => d.accept());
+    assert.equal(await admin.locator('nav a[href="/planung"]').count(), 1);
+    await plan.goto(`${base}/planung`);
+    await plan.waitForSelector('h2:has-text("Planung")');
+        {
+    const admin = plan;
     await admin.click('[data-act="ingredient-add"]');
     const row = admin.locator('[data-ingrows] tr').last();
     await row.locator('[name=i_name]').fill('Weißer Rum');
@@ -55,7 +62,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await admin.waitForSelector('[data-ingrows] td:has-text("0,20")');
     step('Zutatenpreis gespeichert (je 10 ml 0,20 €)');
 
-    // Neue Vorlage mit Kalkulation
+    // Neues Rezept mit Kalkulation
     await admin.click('[data-act="catalog-new"]');
     const form = admin.locator('form[data-productform="new"]');
     await form.locator('[name=name]').fill('Mojito');
@@ -75,48 +82,65 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     assert.match(calcText, /Preisvorschlag aus Zielquote\s+8,10\s€/);
     await form.scrollIntoViewIfNeeded();
     await form.locator('[data-calcbox]').scrollIntoViewIfNeeded();
-    await shot(admin, '110-katalog-kalkulation');
+    await shot(admin, '130-planung-kalkulation');
     // Art wechseln: Steuersatz bleibt gewählt (Vorschlag nur, wenn leer)
     await form.locator('[name=kind]').selectOption('snack');
     assert.equal(await form.locator('[name=vatRate]').inputValue(), '19');
     await form.locator('[name=kind]').selectOption('drink');
-    await form.locator('button:has-text("Vorlage speichern")').click();
+    await form.locator('button:has-text("Rezept speichern")').click();
     await admin.waitForSelector('.list-item h3:has-text("Mojito")');
-    step('Vorlage mit Kalkulation: Wareneinsatz 1,70 €, DB 3,26 €, Vorschlag 8,10 €');
+    step('Rezept mit Kalkulation auf eigener Seite: Wareneinsatz 1,70 €, DB 3,26 €, Vorschlag 8,10 €');
+    }
 
-    // In die Veranstaltung übernehmen
+    // In die Veranstaltung übernehmen (Administration neu laden, damit sie die Planung kennt)
+    await admin.reload();
+    await admin.waitForSelector('nav');
     await admin.click(`nav >> text=Drinks & Kategorien`);
     await admin.click('[data-act="catalog-pick"]');
     await admin.check('label:has-text("Mojito") input[data-catalogpick]');
     await admin.click('[data-act="catalog-pick-apply"]');
     await admin.waitForSelector('.list-item h3:has-text("Mojito")');
     await admin.click('.list-item:has(h3:has-text("Mojito")) [data-drinkopen]');
-    await admin.waitForSelector('text=Vorlage „Mojito“');
+    await admin.waitForSelector('text=Rezept „Mojito“');
     await admin.locator('[data-drinkcalc]').scrollIntoViewIfNeeded();
-    assert.match(await admin.locator('[data-drinkcalc]').innerText(), /Deckungsbeitrag je Stück\s+3,26\s€/);
-    await shot(admin, '111-artikel-aus-katalog');
-    // Neuer Artikel landet beim Speichern im Katalog
+    const itemCalc = await admin.locator('[data-drinkcalc]').innerText();
+    assert.match(itemCalc, /Wareneinsatz je Stück\s+1,70\s€ \(aus der Planung\)/);
+    assert.match(itemCalc, /Deckungsbeitrag je Stück\s+3,26\s€/);
+    await shot(admin, '131-artikel-aus-planung');
+    // Neuer Artikel kommt nach dem Speichern in die Planung
     await admin.click('[data-act="add-drink"]');
     const nd = admin.locator('.list-item').last();
     await nd.locator('[data-bind$=".name"]').first().fill('Hugo');
     assert.equal(await nd.locator('[data-bind$=".catalogSave"]').isChecked(), true);
+    await nd.locator('[data-centsbind$=".costCents"]').fill('1,50');
     await admin.click('#save');
-    await admin.waitForSelector('text=Gespeichert.');
-    step('Aus Katalog übernommen, neuer Artikel „auch im Katalog“ gespeichert');
+    await admin.waitForSelector('text=in der Planung angelegt');
+    assert.match((await app.repo.getEvent(ev.id)).drinks.find((d) => d.name === 'Hugo').catalogId, /^prd_/);
+    step('Aus der Planung übernommen, neuer Artikel nach dem Speichern in die Planung übernommen');
 
-    // Katalog zeigt beide Vorlagen; Vorlage ändern → Veranstaltung sieht „Vorlage geändert“
-    await admin.click('nav >> text=Produktkatalog');
-    await admin.waitForSelector('.list-item h3:has-text("Hugo")');
-    await admin.click('.list-item:has(h3:has-text("Mojito")) [data-catalogedit]');
-    await admin.locator('form[data-productform] [name=name]').fill('Mojito Classic');
-    await admin.click('form[data-productform] button:has-text("Vorlage speichern")');
-    await admin.waitForSelector('.list-item h3:has-text("Mojito Classic")');
-    await shot(admin, '112-katalog-liste');
+    // Planung: beide Rezepte; Rezept umbenennen und Rumpreis erhöhen → Veranstaltung sieht „In der Planung geändert“
+    await plan.reload();
+    await plan.waitForSelector('.list-item h3:has-text("Hugo")');
+    assert.match(await plan.locator('.list-item:has(h3:has-text("Hugo"))').innerText(), /Wareneinsatz 1,50/);
+    await plan.click('.list-item:has(h3:has-text("Mojito")) [data-catalogedit]');
+    await plan.locator('form[data-productform] [name=name]').fill('Mojito Classic');
+    await plan.click('form[data-productform] button:has-text("Rezept speichern")');
+    await plan.waitForSelector('.list-item h3:has-text("Mojito Classic")');
+    await plan.locator('[data-ingrows] [name=i_price]').first().fill('21,00');
+    await plan.click('#ingredientForm button:has-text("Zutatenpreise speichern")');
+    await plan.waitForSelector('.list-item:has(h3:has-text("Mojito Classic")) :text("Wareneinsatz 2,10")');
+    await shot(plan, '132-planung-liste');
+    await admin.reload();
+    await admin.waitForSelector('nav');
     await admin.click(`nav >> text=Drinks & Kategorien`);
-    await admin.waitForSelector('.pill:has-text("Vorlage geändert")');
-    await admin.click('.list-item:has(.pill:has-text("Vorlage geändert")) [data-drinkopen]');
+    await admin.waitForSelector('.pill:has-text("In der Planung geändert")');
+    await admin.click('.list-item:has(.pill:has-text("In der Planung geändert")) [data-drinkopen]');
     await admin.click('[data-catalogcompare]');
-    await admin.waitForSelector('text=Unterschiede zur Vorlage: Name');
+    await admin.waitForSelector('.banner:has-text("Unterschiede zur Planung")');
+    const diffText = await admin.locator('.banner:has-text("Unterschiede zur Planung")').innerText();
+    assert.match(diffText, /Name/);
+    assert.match(diffText, /Wareneinsatz/);
+    await shot(admin, '133-vergleich-mit-planung');
     await admin.click('[data-catalogapply]');
     await admin.waitForSelector('.list-item h3:has-text("Mojito Classic")');
     await admin.click('#save');
@@ -125,7 +149,19 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     const m = saved.drinks.find((d) => d.name === 'Mojito Classic');
     assert.equal(m.catalogRev, 2);
     assert.equal(m.priceCents, 600);
-    step('Vorlage geändert, verglichen und in die Veranstaltung übernommen');
+    assert.equal(m.costCents, 210);
+    step('Rezept und Zutatenpreis geändert, verglichen und in die Veranstaltung übernommen (Wareneinsatz 2,10 €)');
+
+    // Schalter: aus → Link und Leiste weg, Seite sagt „ausgeschaltet“; wieder an
+    await admin.click('nav >> text=Passwörter & Netzwerk');
+    await admin.uncheck('#planningEnabled');
+    await admin.waitForSelector('text=Planung ausgeschaltet.');
+    assert.equal(await admin.locator('nav a[href="/planung"]').count(), 0);
+    await plan.reload();
+    await plan.waitForSelector('text=Die Planung ist ausgeschaltet');
+    await admin.check('#planningEnabled');
+    await admin.waitForSelector('nav a[href="/planung"]');
+    step('Schalter aus und wieder an');
 
     assert.deepEqual(errors, []);
     step('keine Browserfehler');

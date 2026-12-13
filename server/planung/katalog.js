@@ -1,22 +1,19 @@
 'use strict';
-// Produktkatalog (veranstaltungsübergreifend): Vorlagen mit Kalkulation, aus denen Veranstaltungen
-// Artikel kopieren, und Artikel aus Veranstaltungen, die als Vorlage gespeichert werden.
-// Fachlogik ohne I/O. Gespeichert wird über repo.listCatalog/putCatalogEntry/deleteCatalogEntry.
+// Planung: Rezepte (Vorlagen) mit Kalkulation und Zutatenpreise, für alle Veranstaltungen.
+// Fachlogik ohne I/O. Gespeichert wird über repo.listCatalog/putCatalogEntries/deleteCatalogEntries.
 //
-// Grundsatz: Eine Veranstaltung hält immer eine Kopie mit Verweis (catalogId, catalogRev), keine
-// Live-Verknüpfung. Änderungen am Katalog wirken erst, wenn sie in der Veranstaltung übernommen werden.
-// Preis, Pfand, Verkäufer, Sponsoren, Bestand und Sichtbarkeit gehören der Veranstaltung und werden
-// beim Abgleich nie überschrieben; im Katalog sind Preis und Pfand nur Vorschläge.
+// Grundsatz: Die Planung übergibt der Veranstaltung nur ein Übernahme-Paket (paketAus, Form siehe
+// server/uebernahme.js). Die Veranstaltung hält eine Kopie mit Verweis (catalogId, catalogRev) und
+// liest die Planung nie. Änderungen hier wirken dort erst, wenn sie übernommen werden.
+// Preis, Pfand, Verkäufer, Sponsoren, Bestand und Sichtbarkeit gehören der Veranstaltung; in der
+// Planung sind Preis und Pfand nur Vorschläge für die erste Übernahme.
 
-const D = require('./domain');
+const D = require('../domain');
+const U = require('../uebernahme');
 
-// Felder, die Vorlage und Artikel gemeinsam haben und beim Abgleich übernommen werden.
-const TEMPLATE_FIELDS = ['name', 'shortDescription', 'ingredients', 'allergens', 'allergenCodes', 'alcoholFree', 'alcoholNote', 'imageUrl', 'story', 'recipe', 'viaMachine', 'kind', 'volume', 'vatRate', 'barcode', 'extraCostCents', 'purchaseCents'];
-const FIELD_LABELS = {
-  name: 'Name', shortDescription: 'Kurzbeschreibung', ingredients: 'Zutaten', allergens: 'Hinweise zu Allergenen', allergenCodes: 'Allergene',
-  alcoholFree: 'Alkoholfrei', alcoholNote: 'Alkoholhinweis', imageUrl: 'Bild', story: 'Geschichte', recipe: 'Rezept', viaMachine: 'Maschine',
-  kind: 'Art', volume: 'Menge', vatRate: 'Steuersatz', barcode: 'Barcode', extraCostCents: 'Verpackung und Sonstiges', purchaseCents: 'Einkaufspreis je Stück',
-};
+// Felder, die Vorlage und Artikel gemeinsam haben (ohne Wareneinsatz, den rechnet die Planung).
+const TEMPLATE_FIELDS = U.PAKET_FELDER.filter((k) => k !== 'costCents');
+const FIELD_LABELS = U.FELD_NAMEN;
 const DEFAULT_FEE_PERCENT = 1.39; // SumUp-Standardgebühr je Kartenzahlung (Stand 12/2026), änderbar im Katalog
 
 const str = (v, max) => String(v == null ? '' : v).slice(0, max);
@@ -193,7 +190,6 @@ function productView(p, ingredients, feePercent) {
 }
 
 const pick = (obj, keys) => Object.fromEntries(keys.map((k) => [k, structuredClone(obj[k])]));
-const orgFor = (event, sellerName) => (sellerName ? (event.organizations || []).find((o) => norm(o.shortName) === norm(sellerName) || norm(o.name) === norm(sellerName)) : null) || null;
 const sellerNameOf = (event, orgId) => { const o = (event.organizations || []).find((x) => x.id === orgId); return o ? (o.shortName || o.name || '') : ''; };
 
 // Vorlage aus einem Artikel der Veranstaltung (neu oder als Aktualisierung einer bestehenden).
@@ -201,6 +197,8 @@ const sellerNameOf = (event, orgId) => { const o = (event.organizations || []).f
 function productFromItem(item, event, prev) {
   const fields = pick(item, TEMPLATE_FIELDS);
   if (prev) return normalizeProduct(fields, prev);
+  // Von Hand eingetragener Wareneinsatz wird zum Einkaufspreis je Stück der neuen Vorlage
+  if (Number.isInteger(item.costCents)) fields.purchaseCents = item.costCents;
   const cat = (event.categories || []).find((c) => c.id === item.categoryId);
   return normalizeProduct({
     ...fields,
@@ -213,35 +211,20 @@ function productFromItem(item, event, prev) {
   });
 }
 
-// Neuer Artikel für die Veranstaltung aus einer Vorlage. Kategorie und Verkäufer werden über den
-// Namen zugeordnet; fehlt die Kategorie, legt die Veranstaltung sie an (categoriesToAdd).
-function itemFromProduct(product, event, categoriesToAdd = []) {
-  const item = { ...D.emptyDrink(), ...pick(product, TEMPLATE_FIELDS) };
-  const allCats = [...(event.categories || []), ...categoriesToAdd];
-  let cat = product.categoryName ? allCats.find((c) => norm(c.name) === norm(product.categoryName)) : null;
-  if (!cat && product.categoryName) { cat = { id: D.newId('cat'), name: product.categoryName }; categoriesToAdd.push(cat); }
-  item.categoryId = cat ? cat.id : (allCats[0] || {}).id || null;
-  const org = orgFor(event, product.sellerName);
-  item.sellerOrgId = org ? org.id : null;
-  item.priceCents = product.priceCents;
-  item.depositCents = product.depositCents;
-  item.initialStock = product.initialStock;
-  item.stock = typeof product.initialStock === 'number' ? product.initialStock : null;
-  item.maxPerOrder = product.maxPerOrder;
-  item.status = 'hidden';
-  item.catalogId = product.id;
-  item.catalogRev = product.rev;
-  return item;
+// Übernahme-Paket für die Veranstaltung: gemeinsame Felder, fertiger Wareneinsatz, Vorschläge.
+function paketAus(product, ingredients = []) {
+  return {
+    catalogId: product.id,
+    catalogRev: product.rev,
+    felder: { ...pick(product, TEMPLATE_FIELDS), costCents: costOf(product, ingredients).costCents },
+    vorschlaege: pick(product, ['categoryName', 'sellerName', 'priceCents', 'depositCents', 'initialStock', 'maxPerOrder']),
+  };
 }
 
 const same = (a, b) => JSON.stringify(a == null ? null : a) === JSON.stringify(b == null ? null : b);
-function diffItemProduct(item, product) {
-  return TEMPLATE_FIELDS.filter((k) => !same(k === 'recipe' ? normalizeRecipe(item[k]) : item[k], product[k])).map((k) => ({ field: k, label: FIELD_LABELS[k] }));
-}
-
-// Vorlage in einen bestehenden Artikel übernehmen (nur gemeinsame Felder).
-function applyProductToItem(item, product) {
-  return { ...item, ...pick(product, TEMPLATE_FIELDS), catalogId: product.id, catalogRev: product.rev };
+// Was würde eine erneute Übernahme am Artikel ändern? (Liste der Felder mit Namen)
+function diffItemPaket(item, paket) {
+  return U.PAKET_FELDER.filter((k) => !same(k === 'recipe' ? normalizeRecipe(item[k]) : item[k], paket.felder[k])).map((k) => ({ field: k, label: FIELD_LABELS[k] }));
 }
 
 // Einmalig: Artikel einer Veranstaltung ohne Vorlage in den Katalog übernehmen. Gleiche Namen
@@ -262,5 +245,5 @@ function importEventItems(event, products) {
 module.exports = {
   TEMPLATE_FIELDS, FIELD_LABELS, DEFAULT_FEE_PERCENT,
   emptyProduct, normalizeProduct, validateProduct, normalizeIngredients, normalizeRecipe,
-  costOf, calc, productView, productFromItem, itemFromProduct, diffItemProduct, applyProductToItem, importEventItems,
+  costOf, calc, productView, productFromItem, paketAus, diffItemPaket, importEventItems,
 };

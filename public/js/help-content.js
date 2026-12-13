@@ -294,34 +294,36 @@ Gäste wählen am iPad und Handy Größe und Stärke, wenn mehr als ein Eintrag 
 - **Wer kassiert?** CocktailBerry kann selbst kassieren (NFC-Guthaben, SumUp). Damit niemand doppelt zahlt, darf nur eine Stelle kassieren. Die Prüfung vor dem Öffnen meldet, wenn beide eingeschaltet sind.`,
       },
       {
-        id: 'katalog',
-        title: 'Produktkatalog und Kalkulation',
-        sections: ['catalog'],
+        id: 'planung',
+        title: 'Planung: Rezepte und Kalkulation',
+        sections: ['planung'],
         covers: [],
-        text: `Der **📦 Produktkatalog** (links unter „Alle Veranstaltungen“) sammelt Vorlagen für Drinks, Snacks, Speisen und Fanartikel, die in jeder Veranstaltung wiederverwendet werden. Eine Veranstaltung bekommt immer eine **Kopie** mit Verweis auf die Vorlage. Änderungen im Katalog wirken dort erst, wenn du sie übernimmst; bereits verkaufte Bestellungen ändern sich nie.
+        text: `Die **📦 Planung** ist eine eigene Seite (Administration links unter „Alle Veranstaltungen“, oder Menü „Ansicht wechseln“ → Planung). Sie sammelt Rezepte für Drinks und Zukaufware wie Snacks, Speisen und Fanartikel mit Zutatenpreisen und Kalkulation, für alle Veranstaltungen. Die Planung ist von den Veranstaltungen getrennt: Eine Veranstaltung bekommt immer eine **Kopie** des Rezepts mit fertigem **Wareneinsatz**. Sie rechnet nie selbst mit Zutatenpreisen. Änderungen in der Planung wirken erst, wenn du sie in der Veranstaltung übernimmst; bereits verkaufte Bestellungen ändern sich nie.
 
-## Vorlage anlegen
-- **+ Neue Vorlage**, Name, Art und Steuersatz wählen. Der **Steuersatz** wird nach Art vorgeschlagen (Getränke und Fanartikel 19 %, Snacks und Speisen 7 %) und ist je Produkt änderbar, z. B. 7 % für ein Milchmischgetränk zum Mitnehmen. Auch Wasser und Saft sind am Stand 19 %.
-- **Kategorie** und **Verkäufer** stehen als Name in der Vorlage. Beim Übernehmen in eine Veranstaltung ordnet die App die gleichnamige Kategorie bzw. Organisation (Kurzname oder Name) zu; eine fehlende Kategorie wird angelegt.
-- **Preis, Pfand, Startbestand, Höchstens pro Bestellung** sind nur Vorschläge für neue Veranstaltungen.
-- Benutzte Vorlagen lassen sich nur **archivieren**, nicht löschen.
+Ein- und ausschalten: Administration → **Passwörter & Netzwerk** → „Planung einschalten“ (Standard an). Aus heißt: Seite und Knöpfe ausgeblendet und wirkungslos. Rezepte bleiben gespeichert, Artikel behalten ihren Wareneinsatz.
+
+## Rezept anlegen
+- **+ Neues Rezept**, Name, Art und Steuersatz wählen. Der **Steuersatz** wird nach Art vorgeschlagen (Getränke und Fanartikel 19 %, Snacks und Speisen 7 %) und ist je Rezept änderbar, z. B. 7 % für ein Milchmischgetränk zum Mitnehmen. Auch Wasser und Saft sind am Stand 19 %.
+- **Kategorie** und **Verkäufer** stehen als Name im Rezept. Beim Übernehmen in eine Veranstaltung ordnet die App die gleichnamige Kategorie bzw. Organisation (Kurzname oder Name) zu; eine fehlende Kategorie wird angelegt.
+- **Preis, Pfand, Startbestand, Höchstens pro Bestellung** sind nur Vorschläge für das erste Hinzufügen zu einer Veranstaltung.
+- Benutzte Rezepte lassen sich nur **archivieren**, nicht löschen.
 
 ## Kalkulation
-- Unten im Katalog **Einkaufspreise der Zutaten** eintragen: Gebinde in ml und Preis je Gebinde, z. B. Weißer Rum, 700 ml, 14,00 €. Die Zutaten werden über den Namen mit den Rezeptzeilen (Zutat und ml) verbunden. **Fehlende aus den Rezepten ergänzen** legt Zeilen für alle Rezeptzutaten ohne Preis an.
-- Für Zukaufware (Brezel, Shirt) statt Rezept den **Einkaufspreis je Stück** eintragen. **Verpackung und Sonstiges** (Becher, Strohhalm, Garnitur) kommt immer dazu.
+- Unten auf der Seite **Einkaufspreise der Zutaten** eintragen: Gebinde in ml und Preis je Gebinde, z. B. Weißer Rum, 700 ml, 14,00 €. Die Zutaten werden über den Namen mit den Rezeptzeilen (Zutat und ml) verbunden. **Fehlende aus den Rezepten ergänzen** legt Zeilen für alle Rezeptzutaten ohne Preis an.
+- Für Zukaufware (Brezel, Shirt) statt Rezeptzeilen den **Einkaufspreis je Stück** eintragen. **Verpackung und Sonstiges** (Becher, Strohhalm, Garnitur) kommt immer dazu.
 - Die App rechnet **Wareneinsatz**, **Netto** (Preis ohne Umsatzsteuer), **Kartengebühr** (Standard 1,39 %, unter den Zutatenpreisen einstellbar), **Deckungsbeitrag** (Netto minus Wareneinsatz minus Gebühr) und die **Wareneinsatzquote** (Wareneinsatz geteilt durch Netto). Mit einer **Ziel-Wareneinsatzquote**, z. B. 25 %, schlägt sie einen Preis vor (auf 10 Cent aufgerundet).
-- Die Kalkulation steht auch an jedem Artikel einer Veranstaltung („Drinks & Kategorien“ → Bearbeiten) und rechnet dort mit dem Preis der Veranstaltung. Gäste, Belege und Exporte zeigen sie nie.
 
 ## In der Veranstaltung
-- **Aus Katalog hinzufügen** oben unter „Drinks & Kategorien“: Vorlagen ankreuzen, übernehmen, prüfen, speichern. Neue Artikel kommen ausgeblendet dazu.
-- Neue Artikel haben das Häkchen **Beim Speichern auch als Vorlage im Katalog anlegen**. Dann sind sie nach dem Speichern auch im Katalog. Gibt es dort schon eine Vorlage mit gleichem Namen, wird der Artikel mit ihr verknüpft.
-- Hat sich die Vorlage geändert, zeigt der Artikel **Vorlage geändert**. **Mit Vorlage vergleichen** zeigt, welche Felder abweichen, **Vorlage übernehmen** übernimmt sie in den Artikel.
-- **Änderungen in die Vorlage übernehmen** schreibt die Änderungen des Artikels (Beschreibung, Zutaten, Rezept, Allergene, Steuersatz, Kalkulation) in den Katalog zurück. Andere Veranstaltungen sehen dann „Vorlage geändert“.
-- Preis, Pfand, Verkäufer, Sponsoren, Station, Bestand und Sichtbarkeit gehören der Veranstaltung und werden beim Abgleich in keine Richtung überschrieben.
-- Ältere Veranstaltungen: **Artikel ohne Vorlage in den Katalog übernehmen** legt für alle Artikel Vorlagen an (vorher speichern).
+- **Aus der Planung hinzufügen** oben unter „Drinks & Kategorien“: Rezepte ankreuzen, übernehmen, prüfen, speichern. Neue Artikel kommen ausgeblendet dazu, mit dem Wareneinsatz aus der Planung.
+- Am Artikel steht die Kalkulation mit dem Preis der Veranstaltung. Artikel ohne Rezept in der Planung bekommen den **Wareneinsatz je Stück** von Hand. Gäste, Belege und Exporte zeigen die Kalkulation nie.
+- Neue Artikel haben das Häkchen **Nach dem Speichern auch als Rezept in die Planung übernehmen**. Gibt es dort schon ein Rezept mit gleichem Namen, wird der Artikel mit ihm verknüpft. Ein von Hand eingetragener Wareneinsatz wird zum Einkaufspreis je Stück des neuen Rezepts.
+- Ändert sich das Rezept oder ein Zutatenpreis, zeigt der Artikel **In der Planung geändert**. **Mit Planung vergleichen** zeigt, welche Felder abweichen (auch „Wareneinsatz“), **Aus der Planung übernehmen** übernimmt sie in den Artikel. Das geht auch bei geöffneter Veranstaltung: Die App warnt dann, neue Bestellungen nutzen das neue Rezept, bestehende behalten Rezept und Wareneinsatz.
+- **Änderungen in die Planung übernehmen** schreibt Beschreibung, Zutaten, Rezept, Allergene und Steuersatz des Artikels in das Rezept zurück. Andere Veranstaltungen sehen dann „In der Planung geändert“.
+- Preis, Pfand, Verkäufer, Sponsoren, Station, Bestand und Sichtbarkeit gehören der Veranstaltung und werden beim Übernehmen in keine Richtung überschrieben.
+- Ältere Veranstaltungen: **Artikel ohne Rezept in die Planung übernehmen** legt für alle Artikel Rezepte an (vorher speichern).
 
 ## Auswertung
-Unter „Auswertung & Export“ stehen der **Wareneinsatz laut Kalkulation** (auch für gesponserte Artikel, z. B. für die Abrechnung mit Sponsoren) und der **Rohertrag** der verkauften Artikel (Netto minus Wareneinsatz, ohne Kartengebühren). Der Wareneinsatz wird beim Bestellen festgehalten; spätere Preisänderungen im Katalog ändern alte Bestellungen nicht.`,
+Unter „Auswertung & Export“ stehen der **Wareneinsatz** (auch für gesponserte Artikel, z. B. für die Abrechnung mit Sponsoren) und der **Rohertrag** der verkauften Artikel (Netto minus Wareneinsatz, ohne Kartengebühren). Der Wareneinsatz wird beim Bestellen je Position festgehalten; spätere Änderungen in der Planung ändern alte Bestellungen nicht.`,
       },
       {
         id: 'auswertung',

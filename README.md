@@ -73,9 +73,9 @@ Unter „Grunddaten & Einstieg → Ablauf an der Bar“: *Ausführlich* (Überne
 
 Snacks, Speisen und Fanartikel werden wie Drinks angelegt (Art „Snack“, „Speise“ oder „Fanartikel“, mit vorgeschlagenem Steuersatz). Ab 2 Artikeln pro Bestellung gibt es am iPad und Handy einen Warenkorb, „davon höchstens Drinks“ begrenzt die Getränke. Artikel können Preis, MwSt., Verkäufer, Station, Höchstmenge, Anfangsbestand und Allergene haben (Administration, „Drinks & Kategorien“). Die Bezahlung ist standardmäßig **aus**. Bezahlt wird **nur mit Karte**, die App nimmt kein Bargeld an (sonst bräuchte sie eine TSE). Mit „Karte an eigenem Gerät, an der Bar bestätigen“ zeigt die Bar Betrag und die Knöpfe „Karte bezahlt“/„Erlassen“. Mit „SumUp-Kartenterminal (Solo)“ startet die Bar die Kartenzahlung direkt aus der App, siehe [docs/SUMUP.md](docs/SUMUP.md). Für die Buchhaltung gibt es unter „Auswertung & Export“ die Umsätze je Position und die Summen je Verkäufer und Steuersatz; Veranstaltungen mit bezahlten Verkäufen lassen sich nicht löschen. Details in docs/ANNAHMEN.md.
 
-## Produktkatalog und Kalkulation
+## Planung: Rezepte und Kalkulation
 
-„📦 Produktkatalog“ (unter „Alle Veranstaltungen“) hält Vorlagen für alle Veranstaltungen, mit Kalkulation aus Einkaufspreisen je Gebinde, Einkaufspreis je Stück und Verpackung: Wareneinsatz, Netto, Kartengebühr, Deckungsbeitrag, Wareneinsatzquote und Preisvorschlag. Unter „Drinks & Kategorien“ übernimmt **Aus Katalog hinzufügen** Vorlagen als Kopie; neue Artikel landen beim Speichern auch im Katalog. Preis, Pfand, Verkäufer und Bestand gehören immer der Veranstaltung. Details in der Hilfe („Produktkatalog und Kalkulation“) und in docs/ANNAHMEN.md.
+Die **Planung** ist eine eigene Seite (`/planung`, nur mit Admin-Passwort), getrennt von den Veranstaltungen. Sie hält Rezepte und Zukaufware für alle Veranstaltungen, mit Kalkulation aus Einkaufspreisen je Gebinde, Einkaufspreis je Stück und Verpackung: Wareneinsatz, Netto, Kartengebühr, Deckungsbeitrag, Wareneinsatzquote und Preisvorschlag. Unter „Drinks & Kategorien“ übernimmt **Aus der Planung hinzufügen** Rezepte als Kopie mit fertigem Wareneinsatz; die Veranstaltung rechnet nie selbst mit Zutatenpreisen. Preis, Pfand, Verkäufer und Bestand gehören immer der Veranstaltung. Abschaltbar unter „Passwörter & Netzwerk“. Details in der Hilfe („Planung: Rezepte und Kalkulation“) und in docs/ANNAHMEN.md.
 
 ## Cocktailmaschine (vorbereitet)
 
@@ -121,7 +121,7 @@ node test/e2e.abholung.browser.js     # QR-Code „Bestellung am Handy verfolgen
 node test/e2e.maschine.browser.js     # Cocktailmaschine (nachgebaut): Auswahl, Warteschlange, Flaschenwechsel, Rangliste
 node test/e2e.warenkorb.browser.js    # Warenkorb: Drink und Snack in einer Bestellung
 node test/e2e.sumup.browser.js       # SumUp-Terminal (nachgebaute SumUp-API): koppeln und kassieren
-node test/e2e.katalog.browser.js     # Produktkatalog: Kalkulation, Übernahme, Abgleich mit der Vorlage
+node test/e2e.planung.browser.js     # Planung: Kalkulation, Übernahme, Abgleich mit der Veranstaltung
 ```
 
 Der Browser-Durchlauf deckt Einrichten, Sponsor-Vorschau, Öffnen, iPad-Bestellung, Bar, Monitor, Ausgabe, Handybestellung mit Live-Status, Ausverkauft, Netzabbruch beim Absenden ohne Doppelbestellung, Annahmepause, Auswertung und Duplizieren ab.
