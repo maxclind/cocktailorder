@@ -13,7 +13,7 @@
     { id: 'perDrink', title: 'Sponsoren pro Drink festlegen', help: 'Jeder Drink bekommt eine oder mehrere Organisationen.' },
   ];
   // Leerer Drink (gleiche Felder wie emptyDrink im Server)
-  const newDrink = () => ({ id: `drk_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: '', categoryId: state.draft && state.draft.categories[0] ? state.draft.categories[0].id : null, shortDescription: '', ingredients: [], allergens: '', alcoholFree: false, alcoholNote: '', imageUrl: '', story: '', recipe: { amounts: '', steps: '', garnish: '', glass: '', items: [] }, status: 'hidden', soldOut: false, sponsorOrgIds: [], kind: 'drink', stationId: 'bar', stock: null, initialStock: null, priceCents: null, vatRate: null, sellerOrgId: null, maxPerOrder: null, allergenCodes: [], depositCents: null, barcode: '' });
+  const newDrink = () => ({ id: `drk_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: '', categoryId: state.draft && state.draft.categories[0] ? state.draft.categories[0].id : null, shortDescription: '', ingredients: [], allergens: '', alcoholFree: false, alcoholNote: '', imageUrl: '', story: '', recipe: { amounts: '', steps: '', garnish: '', glass: '', items: [] }, status: 'hidden', soldOut: false, sponsorOrgIds: [], kind: 'drink', stationId: 'bar', stock: null, initialStock: null, priceCents: null, vatRate: null, sellerOrgId: null, maxPerOrder: null, allergenCodes: [], depositCents: null, barcode: '', catalogId: null, catalogRev: null, costCents: null });
   const CBY = window.CB_COCKTAILBERRY;
   // Rezeptzeilen geändert → Mengentext für die Bar neu erzeugen
   const syncRecipeText = (dr) => { if (dr.recipe && (dr.recipe.items || []).length) dr.recipe.amounts = CBY.amountsText(dr.recipe.items); };
@@ -70,6 +70,7 @@
     memberQr: null,
     memberEventId: null,
     memberImport: null, // { csv, fileName, preview }
+    planPaket: null, // { paket, vorschau } beim Import eines Veranstaltungspakets aus der Planung
   };
 
   const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -500,6 +501,7 @@
         <div class="row">${d.categories.map((c) => html`<span class="org-chip"><input type="text" data-bind="categories.#${c.id}.name" value="${c.name}" style="border:0;width:9rem;font-weight:600"><button class="btn btn-sm btn-ghost" data-catremove="${c.id}" aria-label="Kategorie entfernen">✕</button></span>`)}
         <button class="btn btn-sm" data-act="add-cat">+ Kategorie</button></div></section>
       <section style="margin-top:1rem">
+      ${planBar(d)}
       ${d.drinks.map((dr, i) => {
         const open = state.openDrink === dr.id;
         const eff = effectiveSponsorIds(d, dr).map(orgName);
@@ -507,6 +509,7 @@
           <div class="list-head">${dr.imageUrl ? html`<img class="thumb" src="${dr.imageUrl}" alt="">` : ''}<h3>${dr.name || ((dr.kind || 'drink') === 'drink' ? '(neuer Drink)' : '(neuer Artikel)')}</h3>
             <span class="pill ${dr.status === 'published' ? '' : 'pill-muted'}">${dr.status === 'published' ? 'veröffentlicht' : 'ausgeblendet'}</span>
             ${dr.soldOut ? html`<span class="pill pill-danger">ausverkauft</span>` : ''}
+            ${dr.catalogId ? html`<span class="pill pill-muted" title="Aus einem Veranstaltungspaket der Planung">📦</span>` : ''}
             <span class="small muted">${!eff.length && fe.paid && dr.priceCents > 0 ? html`Preis ${euro(dr.priceCents)} €` : html`Sponsor: ${eff.length ? eff.join(', ') : html`<span style="color:var(--danger)">fehlt</span>`}`}</span>
             <span class="spacer"></span>
             <button class="btn btn-sm" data-drinkmove="${dr.id}" data-dir="-1" ${i === 0 ? 'disabled' : ''}>↑</button>
@@ -543,6 +546,7 @@
             ${f('Höchstens pro Bestellung', num(`drinks.#${dr.id}.maxPerOrder`, 'min="1" placeholder="ohne Grenze"'))}
             ${f('Startbestand für neue Veranstaltungen', num(`drinks.#${dr.id}.initialStock`, 'min="0" placeholder="unbegrenzt"'), 'Wird beim Duplizieren als Bestand gesetzt.')}
             ${dr.kind === 'merch' ? '' : html`<div class="f wide"><span>Allergene (LMIV, zusätzlich zum Freitext)${['snack', 'food'].includes(dr.kind) ? ' · Pflicht bei Speisen' : ''}</span><div class="row" style="flex-wrap:wrap;gap:.2rem .9rem">${ALLERGENS.map((a) => html`<label class="check"><input type="checkbox" data-allergen="${dr.id}" value="${a.id}" ${(dr.allergenCodes || []).includes(a.id) ? 'checked' : ''}> ${a.name}</label>`)}</div></div>`}
+            ${drinkCalcBlock(dr, fe)}
             <div class="f wide"><div class="row"><span class="muted small">Ausverkauft und Bestand steuert die Bar live unter „Verfügbarkeit“.</span><span class="spacer"></span><button class="btn btn-sm btn-ghost" data-drinkremove="${dr.id}">${(dr.kind || 'drink') === 'drink' ? 'Drink' : 'Artikel'} löschen</button></div></div>
           </div>` : ''}
         </div>`;
@@ -771,6 +775,121 @@
         </div></div>`;
       })}
       <p class="row" style="margin-top:1rem"><button class="btn" data-act="add-window">+ Exklusives Zeitfenster</button></p>`;
+  }
+
+  // -------------------------------------------------------------------------
+  // Planung: eigenes Programm (planung/). Die Veranstaltung kennt nur die Datei „Veranstaltungspaket“
+  // (vertrag/paket.js, server/uebernahme.js). Import nur, solange die Veranstaltung ein Entwurf ist.
+  // Der Wareneinsatz steht fertig am Artikel (costCents).
+
+  const eur = (cents) => (cents == null ? '–' : new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(cents / 100));
+  const euroIn = (cents) => (cents == null || cents === '' ? '' : (Number(cents) / 100).toFixed(2).replace('.', ','));
+  // „3,50“ → 350; leer → null; ungültig → undefined
+  const parseEuro = (v) => {
+    const t = String(v == null ? '' : v).trim().replace(/\s|€/g, '').replace(',', '.');
+    if (t === '') return null;
+    const n = Number(t);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : undefined;
+  };
+  function calcOf({ priceCents, vatRate, costCents, feePercent }) {
+    const out = { netCents: null, vatCents: null, feeCents: null, marginCents: null, costPercent: null };
+    const vat = vatRate == null || vatRate === '' ? null : Number(vatRate);
+    if (!priceCents || vat == null) return out;
+    out.netCents = Math.round((priceCents * 100) / (100 + vat));
+    out.vatCents = priceCents - out.netCents;
+    out.feeCents = Math.round((priceCents * (Number(feePercent) || 0)) / 100);
+    if (costCents != null) {
+      out.marginCents = out.netCents - costCents - out.feeCents;
+      out.costPercent = out.netCents > 0 ? Math.round((costCents / out.netCents) * 1000) / 10 : null;
+    }
+    return out;
+  }
+  const pct = (v) => (v == null ? '–' : `${String(v).replace('.', ',')} %`);
+  function calcPanel(cost, k, { priceCents, vatRate, feePercent }) {
+    const rows = [
+      ['Wareneinsatz je Stück', cost.costCents == null ? 'noch nicht bekannt' : `${eur(cost.costCents)}${cost.source === 'planung' ? ' (aus der Planung)' : ''}`],
+    ];
+    if (priceCents) {
+      rows.push(['Preis brutto', eur(priceCents)]);
+      if (vatRate == null || vatRate === '') rows.push(['Netto', 'Steuersatz fehlt']);
+      else {
+        rows.push([`Netto (ohne ${vatRate} % USt)`, eur(k.netCents)]);
+        rows.push([`Kartengebühr ${String(feePercent).replace('.', ',')} %`, eur(k.feeCents)]);
+        if (k.marginCents != null) rows.push(['Deckungsbeitrag je Stück', eur(k.marginCents)], ['Wareneinsatzquote (vom Netto)', pct(k.costPercent)]);
+      }
+    } else rows.push(['Preis', 'kostenlos bzw. gesponsert']);
+    return html`<table class="t calc-table"><tbody>${rows.map(([a, b]) => html`<tr><td>${a}</td><td><strong>${b}</strong></td></tr>`)}</tbody></table>`;
+  }
+  // Kartengebühr aus dem letzten importierten Paket, sonst SumUp-Standard
+  const feePercentOf = (ev) => { const imp = ((ev && ev.planImports) || []).slice(-1)[0]; return imp && Number.isFinite(imp.kartengebuehrProzent) ? imp.kartengebuehrProzent : 1.39; };
+
+  // Kalkulation im Artikel einer Veranstaltung
+  function drinkCalc(dr) {
+    const paid = feat().paid;
+    const cost = { costCents: Number.isInteger(dr.costCents) ? dr.costCents : null, source: dr.catalogId ? 'planung' : 'hand' };
+    const args = { priceCents: paid ? dr.priceCents : null, vatRate: dr.vatRate, feePercent: feePercentOf(state.draft) };
+    return calcPanel(cost, calcOf({ ...args, costCents: cost.costCents }), args);
+  }
+  function drinkCalcBlock(dr) {
+    return html`<div class="f wide"><span>Kalkulation (intern, nie für Gäste sichtbar)</span><small>${dr.catalogId ? 'Der Wareneinsatz kommt fest aus dem Veranstaltungspaket der Planung. Rezept, Zutaten, Allergene, Steuersatz und Wareneinsatz ändern sich nur durch ein neues Paket, solange die Veranstaltung ein Entwurf ist.' : 'Wareneinsatz von Hand, oder das Rezept in der Planung rechnen lassen und als Veranstaltungspaket importieren.'}</small></div>
+      ${dr.catalogId ? '' : f('Wareneinsatz je Stück in €', html`<input type="text" inputmode="decimal" data-centsbind="drinks.#${dr.id}.costCents" value="${euroIn(dr.costCents)}" placeholder="z. B. 1,20">`, 'Einkauf plus Becher, Strohhalm, Garnitur.')}
+      <div class="f wide" data-drinkcalc="${dr.id}">${drinkCalc(dr)}</div>`;
+  }
+  function refreshDrinkCalc(id) {
+    const box = main.querySelector(`[data-drinkcalc="${id}"]`);
+    const dr = state.draft && state.draft.drinks.find((x) => x.id === id);
+    if (box && dr) box.innerHTML = String(drinkCalc(dr));
+  }
+
+  // Leiste über der Artikelliste: Veranstaltungspaket aus der Planung importieren
+  function planBar(d) {
+    const draftOnly = state.saved && state.saved.status === 'draft';
+    const imports = d.planImports || [];
+    const last = imports[imports.length - 1];
+    const pp = state.planPaket && state.planPaket.eventId === d.id ? state.planPaket : null;
+    const v = pp && pp.vorschau;
+    return html`<section class="card stack" style="margin-bottom:1rem"><div class="row"><h3 style="margin:0">📦 Aus der Planung</h3><span class="spacer"></span>
+      ${draftOnly ? html`<label class="btn btn-sm ${pp ? '' : 'btn-primary'}">Veranstaltungspaket importieren <input type="file" id="planPaketFile" accept=".json,application/json" hidden></label>` : ''}</div>
+      <p class="small muted" style="margin:0">${draftOnly
+        ? 'Die Planung ist ein eigenes Programm. Dort Rezepte auswählen, „Paket herunterladen“ und die Datei hier importieren. Vor dem Übernehmen kommt eine Vorschau.'
+        : 'Pakete aus der Planung lassen sich nur importieren, solange die Veranstaltung ein Entwurf ist. Rezepte, Allergene, Steuersätze und Wareneinsatz stehen ab der Eröffnung fest.'}
+        ${last ? ` Zuletzt importiert: ${new Date(last.at).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })} (${last.neu} neu, ${last.geaendert} geändert).` : ''}</p>
+      ${v ? html`<div class="stack" style="border-top:1px solid var(--line);padding-top:.6rem">
+        <strong>Vorschau${v.fuer ? ` · Paket für „${v.fuer}“` : ''}</strong>
+        ${v.schonImportiert ? html`<p class="small muted" style="margin:0">Dieses Paket wurde schon importiert. Nichts zu tun.</p>` : ''}
+        ${v.neu.length ? html`<div><span class="small">Neu (kommen ausgeblendet dazu; Preis, Pfand, Verkäufer und Bestand sind Vorschläge):</span><ul class="small" style="margin:.2rem 0">${v.neu.map((x) => html`<li>${x.name}</li>`)}</ul></div>` : ''}
+        ${v.aenderungen.length ? html`<div><span class="small">Geändert (nur Felder der Planung; Preis, Pfand, Sponsoren, Station, Sichtbarkeit und Bestand bleiben):</span><ul class="small" style="margin:.2rem 0">${v.aenderungen.map((x) => html`<li><strong>${x.name}</strong>: ${x.felder.join(', ')}${x.allergene ? html` <span class="pill pill-warn">Allergene ändern sich</span>` : ''}</li>`)}</ul></div>` : ''}
+        ${v.gleich ? html`<p class="small muted" style="margin:0">${v.gleich} Artikel unverändert.</p>` : ''}
+        ${v.warnungen.length ? html`<div class="banner banner-info small">${v.warnungen.map((w) => html`<div>${w}</div>`)}</div>` : ''}
+        ${v.gesperrt ? html`<div class="banner banner-danger small">${v.gesperrt}</div>` : ''}
+        <div class="row">${!v.gesperrt && !v.schonImportiert && (v.neu.length || v.aenderungen.length) ? html`<button class="btn btn-primary btn-sm" data-act="plan-paket-apply">Übernehmen und speichern</button>` : ''}<button class="btn btn-sm btn-ghost" data-act="plan-paket-cancel">Schließen</button></div>
+      </div>` : ''}
+    </section>`;
+  }
+  async function planPaketFile(file) {
+    const d = state.draft;
+    let paket;
+    try { paket = JSON.parse(await file.text()); } catch { CB.toast('Die Datei ist kein gültiges JSON.', 'error'); return; }
+    try {
+      const r = await api(`/api/admin/events/${d.id}/plan-paket/vorschau`, { method: 'POST', body: { paket } });
+      state.planPaket = { eventId: d.id, paket, vorschau: r.vorschau };
+      render();
+    } catch (err) { CB.toast(err.message, 'error', 8000); }
+  }
+  // Gibt true zurück, wenn der Klick behandelt wurde.
+  async function planClick(b) {
+    const ds = b.dataset;
+    if (ds.act === 'plan-paket-cancel') { state.planPaket = null; render(); return true; }
+    if (ds.act === 'plan-paket-apply') {
+      if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return true; }
+      const pp = state.planPaket;
+      const r = await api(`/api/admin/events/${state.saved.id}/plan-paket`, { method: 'POST', body: { paket: pp.paket, rev: state.saved.rev } });
+      state.saved = r.event; state.draft = clone(r.event); state.planPaket = null;
+      await loadEvents(); render();
+      CB.toast(`Übernommen: ${r.vorschau.neu.length} neu, ${r.vorschau.aenderungen.length} geändert. Neue Artikel sind ausgeblendet.`, 'ok', 7000);
+      return true;
+    }
+    return false;
   }
 
   // -------------------------------------------------------------------------
@@ -1194,6 +1313,8 @@ Bis bald am Stand!`;
         ${(st.byPriorityGroup || []).map((g) => html`<div class="card kpi"><div class="v">${g.orders}</div><div class="l">★ ${g.name} (${g.drinks} Drinks)</div></div>`)}
         ${Object.keys(st.byKind || {}).filter((k) => k !== 'drink').map((k) => html`<div class="card kpi"><div class="v">${st.byKind[k]}</div><div class="l">${({ snack: 'Snacks', food: 'Speisen', merch: 'Fanartikel' })[k] || k}</div></div>`)}
         ${(feat(d).paid ? st.revenueBySeller || [] : []).map((r) => html`<div class="card kpi"><div class="v">${new Intl.NumberFormat('de-DE', { style: 'currency', currency: (d.settings && d.settings.currency) || 'EUR' }).format(r.paidCents / 100)}</div><div class="l">Einnahmen ${r.name || 'ohne Verkäufer'}${r.openCents ? ` · offen ${new Intl.NumberFormat('de-DE', { style: 'currency', currency: (d.settings && d.settings.currency) || 'EUR' }).format(r.openCents / 100)}` : ''}</div></div>`)}
+        ${st.costs ? html`<div class="card kpi"><div class="v">${eur(st.costs.costCents)}</div><div class="l">Wareneinsatz laut Kalkulation${st.costs.freeCostCents ? `, davon kostenlos/gesponsert ${eur(st.costs.freeCostCents)}` : ''}</div></div>` : ''}
+        ${st.costs && st.costs.soldNetCents ? html`<div class="card kpi"><div class="v">${eur(st.costs.grossProfitCents)}</div><div class="l">Rohertrag verkaufte Artikel (Netto ${eur(st.costs.soldNetCents)} minus Wareneinsatz, ohne Kartengebühren)</div></div>` : ''}
         ${st.memberOrders ? html`<div class="card kpi"><div class="v">${fmtDur(st.medianSecondsToReadyMembers)}</div><div class="l">★ Median persönliche Codes → abholbereit</div></div>` : ''}
       </div>
       <section class="card stack"><h3 style="margin:0">Drinks je Sponsor</h3><p class="small muted">Gemeinsam gesponserte Drinks zählen bei jeder beteiligten Organisation.</p>
@@ -1267,6 +1388,11 @@ Bis bald am Stand!`;
   // Eingaben in gebundene Felder
   main.addEventListener('input', (e) => {
     const el = e.target;
+    if (el.dataset.centsbind) {
+      const cents = parseEuro(el.value);
+      if (cents !== undefined) { setPath(state.draft, el.dataset.centsbind, cents); changed(); refreshDrinkCalc(el.dataset.centsbind.split('.')[1].slice(1)); }
+      return;
+    }
     if (el.dataset.depositeuro) {
       const dr = state.draft.drinks.find((x) => x.id === el.dataset.depositeuro);
       const v = el.value.trim().replace(/\s|€/g, '').replace(',', '.');
@@ -1276,7 +1402,7 @@ Bis bald am Stand!`;
     if (el.dataset.priceeuro) {
       const dr = state.draft.drinks.find((x) => x.id === el.dataset.priceeuro);
       const v = el.value.trim().replace(/\s|€/g, '').replace(',', '.');
-      if (dr) { dr.priceCents = v === '' ? null : Number.isFinite(Number(v)) ? Math.round(Number(v) * 100) : dr.priceCents; changed(); }
+      if (dr) { dr.priceCents = v === '' ? null : Number.isFinite(Number(v)) ? Math.round(Number(v) * 100) : dr.priceCents; changed(); refreshDrinkCalc(dr.id); }
       return;
     }
     if (el.id === 'memberFilter') {
@@ -1313,6 +1439,7 @@ Bis bald am Stand!`;
 
   main.addEventListener('change', async (e) => {
     const el = e.target;
+    if (el.id === 'planPaketFile' && el.files && el.files[0]) { await planPaketFile(el.files[0]); return; }
     if (el.dataset.stock) {
       const name = el.dataset.stock; const field = el.dataset.field;
       const value = el.type === 'checkbox' ? el.checked : field === 'unit' ? el.value : Math.max(0, Number(el.value) || 0);
@@ -1523,6 +1650,7 @@ Bis bald am Stand!`;
     const d = state.draft;
     const ds = b.dataset;
     try {
+      if (await planClick(b)) return;
       if (ds.issuego) { await goToIssue(ds.issuego); return; }
       if (ds.sectionGo) { if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return; } state.section = ds.sectionGo; if (ds.sectionGo === 'members') await loadMembers(); render(); window.scrollTo(0, 0); return; }
       if (ds.memberqr) { state.memberQr = ds.memberqr; render(); return; }

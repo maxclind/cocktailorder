@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.17.0',
+    version: '1.18.0',
     topics: [
       {
         id: 'start',
@@ -292,6 +292,47 @@ Gäste wählen am iPad und Handy Größe und Stärke, wenn mehr als ein Eintrag 
 ## Rangliste und Bezahlung
 - **Rangliste:** Der Abholmonitor zeigt, wessen gesponserte Drinks am häufigsten bestellt wurden (Zeitraum einstellbar, 0 = ganze Veranstaltung).
 - **Wer kassiert?** CocktailBerry kann selbst kassieren (NFC-Guthaben, SumUp). Damit niemand doppelt zahlt, darf nur eine Stelle kassieren. Die Prüfung vor dem Öffnen meldet, wenn beide eingeschaltet sind.`,
+      },
+      {
+        id: 'planung',
+        title: 'Planung: Rezepte und Kalkulation',
+        sections: ['planung'],
+        covers: [],
+        text: `Die **📦 Planung** ist ein **eigenes Programm** mit eigener Datenbank, getrennt vom Veranstaltungsserver. Sie sammelt Rezepte für Drinks und Zukaufware wie Snacks, Speisen und Fanartikel mit Zutatenpreisen und Kalkulation, für alle Veranstaltungen. Eine Veranstaltung bekommt Rezepte nur als **Datei** (Veranstaltungspaket) und hält danach eine eigene **Kopie** mit festem **Wareneinsatz**. Sie rechnet nie selbst mit Zutatenpreisen.
+
+## Starten
+- Zuerst den **Veranstaltungsserver beenden** (Fenster schließen). Planung und Veranstaltungsserver laufen nie gleichzeitig; das zweite Programm startet nicht und sagt, welches zuerst zu beenden ist.
+- Windows: **planung.bat** doppelklicken. macOS/Linux: \`./planung.sh\`. Dann im Browser **http://127.0.0.1:8090/** öffnen. Die Planung ist nur auf diesem Rechner erreichbar und braucht kein Passwort.
+- Daten: \`data/planung/planung.sqlite\`, Sicherungen in \`data/planung/backups/\`.
+
+## Rezept anlegen
+- **+ Neues Rezept**, Name, Art und Steuersatz wählen. Der **Steuersatz** wird nach Art vorgeschlagen (Getränke und Fanartikel 19 %, Snacks und Speisen 7 %) und ist je Rezept änderbar, z. B. 7 % für ein Milchmischgetränk zum Mitnehmen. Auch Wasser und Saft sind am Stand 19 %.
+- **Kategorie** und **Verkäufer** stehen als Name im Rezept. Beim Import in eine Veranstaltung ordnet die App die gleichnamige Kategorie bzw. Organisation (Kurzname oder Name) zu; eine fehlende Kategorie wird angelegt.
+- **Preis, Pfand, Startbestand, Höchstens pro Bestellung** sind nur Vorschläge für neue Artikel einer Veranstaltung.
+- Nicht mehr gebrauchte Rezepte **archivieren** oder löschen. Veranstaltungen, die ein Rezept schon importiert haben, behalten ihre Kopie.
+
+## Kalkulation
+- Unten auf der Seite **Einkaufspreise der Zutaten** eintragen: Gebinde in ml und Preis je Gebinde, z. B. Weißer Rum, 700 ml, 14,00 €. Die Zutaten werden über den Namen mit den Rezeptzeilen (Zutat und ml) verbunden. **Fehlende aus den Rezepten ergänzen** legt Zeilen für alle Rezeptzutaten ohne Preis an.
+- Für Zukaufware (Brezel, Shirt) statt Rezeptzeilen den **Einkaufspreis je Stück** eintragen. **Verpackung und Sonstiges** (Becher, Strohhalm, Garnitur) kommt immer dazu.
+- Die Planung rechnet **Wareneinsatz**, **Netto** (Preis ohne Umsatzsteuer), **Kartengebühr** (Standard 1,39 %, unter den Zutatenpreisen einstellbar), **Deckungsbeitrag** (Netto minus Wareneinsatz minus Gebühr) und die **Wareneinsatzquote** (Wareneinsatz geteilt durch Netto). Mit einer **Ziel-Wareneinsatzquote**, z. B. 25 %, schlägt sie einen Preis vor (auf 10 Cent aufgerundet).
+
+## Veranstaltungspaket: von der Planung in die Veranstaltung
+1. In der Planung die Rezepte links **ankreuzen**, optional den Namen der Veranstaltung eintragen, **Paket herunterladen**. Fehlen Zutatenpreise, steht ein Hinweis dabei; das Paket geht trotzdem.
+2. Planung beenden, Veranstaltungsserver starten.
+3. Administration → Veranstaltung → **Drinks & Kategorien** → **Veranstaltungspaket importieren**, Datei wählen. Die **Vorschau** zeigt neue Artikel, geänderte Felder, geänderte Allergene und Warnungen (z. B. gleicher Name schon als Artikel ohne Planung).
+4. **Übernehmen und speichern**. Neue Artikel kommen **ausgeblendet** dazu: Sponsor, Preis und Sichtbarkeit prüfen, dann veröffentlichen.
+
+Regeln:
+- Import nur, solange die Veranstaltung ein **Entwurf** ist. Ab der Eröffnung stehen Rezepte, Allergene, Steuersätze und Wareneinsatz fest. Für eine neue Runde die Veranstaltung **duplizieren**; die Kopie ist wieder ein Entwurf.
+- Ein späteres Paket aktualisiert nur die Felder der Planung (Name, Beschreibung, Zutaten, Allergene, Alkohol, Bild, Geschichte, Rezept, Maschine, Art, Menge, Steuersatz, Barcode, Wareneinsatz). Preis, Pfand, Verkäufer, Sponsoren, Station, Bestand und Sichtbarkeit gehören der Veranstaltung und bleiben.
+- Zuordnung über Kennungen, nie über den Namen. Dasselbe Paket ein zweites Mal ändert nichts.
+- Am Artikel steht die Kalkulation mit dem Preis der Veranstaltung und das Zeichen 📦. Artikel ohne Rezept in der Planung bekommen den **Wareneinsatz je Stück** von Hand. Gäste, Belege und Exporte zeigen die Kalkulation nie.
+
+## Aus einer Veranstaltung in die Planung
+Für Artikel, die bisher nur in einer Veranstaltung stehen: in der Administration unter „Auswertung & Export“ **Veranstaltung exportieren**, dann in der Planung unten **Exportdatei einlesen**. Die Planung legt Rezepte für Artikel ohne Rezept an (ein von Hand eingetragener Wareneinsatz wird Einkaufspreis je Stück) und merkt sich, aus welchem Artikel sie stammen. Ein Paket mit diesen Rezepten aktualisiert dann genau diese Artikel. Die Veranstaltung selbst ändert sich dabei nicht.
+
+## Auswertung
+Unter „Auswertung & Export“ stehen der **Wareneinsatz** (auch für gesponserte Artikel, z. B. für die Abrechnung mit Sponsoren) und der **Rohertrag** der verkauften Artikel (Netto minus Wareneinsatz, ohne Kartengebühren). Der Wareneinsatz wird beim Bestellen je Position festgehalten.`,
       },
       {
         id: 'auswertung',

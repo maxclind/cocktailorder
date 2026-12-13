@@ -11,6 +11,8 @@ const { createRepository } = require('./repository');
 const { createRateLimiter } = require('./ratelimit');
 const { loadConfig, peerIsTrustedProxy, normalizeIp } = require('./config');
 const D = require('./domain');
+const U = require('./uebernahme');
+const V = require('../vertrag/paket');
 const M = require('./machine');
 const { createMachineAdapter } = require('./machine-adapters');
 const { createSumUp, sumupAccountsFrom } = require('./sumup');
@@ -537,6 +539,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         depositCents: D.depositOf(drink, ev),
         depositVatRate: D.depositOf(drink, ev) ? D.depositVatRate(drink) : null,
         sellerOrgId: D.hasCharge(drink, ev) ? drink.sellerOrgId || null : null,
+        unitCostCents: U.costCentsOf(drink.costCents), // Wareneinsatz aus der Planung (Übernahme) oder von Hand
         choice: choices[i],
         choiceText: M.choiceText(choices[i]),
         // Auftrag an die Cocktailmaschine (Warteschlange, siehe pumpMachine)
@@ -638,6 +641,10 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         const dep = d.depositCents === '' || d.depositCents == null ? null : Math.round(Number(d.depositCents));
         d.depositCents = Number.isFinite(dep) && dep > 0 ? Math.min(dep, 10000) : null;
         d.barcode = String(d.barcode || '').replace(/\s/g, '').slice(0, 40);
+        d.costCents = U.costCentsOf(d.costCents);
+        d.catalogId = /^prd_[a-z0-9]{4,24}$/i.test(d.catalogId || '') ? d.catalogId : null;
+        d.catalogRev = d.catalogId && Number.isInteger(d.catalogRev) ? d.catalogRev : null;
+        delete d.catalogSave; delete d.purchaseCents; delete d.extraCostCents;
       }
     }
     if (input.settings) {
@@ -1139,6 +1146,15 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     send(res, 200, { order });
   });
 
+  // Artikel einer Bestellposition mit dem beim Bestellen eingefrorenen Rezept (line.recipe).
+  // Ein später geändertes Rezept des Artikels gilt nur für neue Bestellungen.
+  function lineDrink(ev, line) {
+    const current = ev.drinks.find((d) => d.id === line.itemId) || null;
+    const frozen = line.recipe && Array.isArray(line.recipe.items) && line.recipe.items.length ? line.recipe : null;
+    if (!current) return { name: line.name, recipe: line.recipe || {} };
+    return frozen ? { ...current, name: line.name, recipe: frozen } : current;
+  }
+
   // Bestand bei Storno zurückgeben bzw. bei Rücknahme der Stornierung wieder abziehen
   async function adjustStock(ev, order, dir) {
     let changed = false;
@@ -1149,7 +1165,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         changed = true;
       }
       if (l.stockUse && dir > 0) { M.restore(ev, l.stockUse); changed = true; }
-      if (l.stockUse && dir < 0 && d) { l.stockUse = M.consume(ev, d, l.choice, { machine: !!l.machine }); changed = true; }
+      if (l.stockUse && dir < 0 && d) { l.stockUse = M.consume(ev, lineDrink(ev, l), l.choice, { machine: !!l.machine }); changed = true; }
     }
     if (dir < 0 && order.lines.some((l) => l.stockUse)) await repo.updateOrder(order);
     if (changed) { await repo.saveEvent(ev); broadcast('event', ev.id); }
@@ -1216,7 +1232,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   }
 
   function jobFor(ev, order, line) {
-    const drink = ev.drinks.find((d) => d.id === line.itemId) || { name: line.name, recipe: line.recipe };
+    const drink = lineDrink(ev, line);
     const m = M.machineSettings(ev);
     const choice = line.choice || M.resolveChoice(ev, drink, {}) || { volumeMl: M.recipeVolume(drink), alcoholFactor: 1, virgin: false };
     return {
@@ -1405,7 +1421,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         idempotencyKey: `machine-${D.newId('k')}`, channel: 'machine', clientId: null, callName: '', status: 'picked_up', createdAt: now,
         startedAt: now, readyAt: now, pickedUpAt: now, cancelledAt: null, cancelReason: '', claimedBy: 'Maschine', history: [{ status: 'picked_up', at: now, by: 'Maschine' }],
         payment: { status: 'free', amountCents: 0, currency: fresh.settings.currency || 'EUR', method: null, clientTransactionId: null, transactionCode: null, readerId: null, paidAt: null, paidBy: '', attempts: [] },
-        lines: [{ lineId: D.newId('lin'), itemId: drink ? drink.id : null, kind: 'drink', stationId: 'bar', status: 'picked_up', name: drink ? drink.name : name, quantity: 1, categoryId: drink ? drink.categoryId : null, alcoholFree: drink ? !!drink.alcoholFree : false, recipe: drink ? { ...drink.recipe } : {}, ingredients: drink ? [...drink.ingredients] : [], sponsors: drink ? D.sponsorSnapshot(fresh, drink) : [], sponsorText: '', unitPriceCents: 0, vatRate: null, sellerOrgId: null, choice, choiceText: '', machine: { state: 'done', jobId: D.newId('job'), progress: 100, error: '', updatedAt: now } }],
+        lines: [{ lineId: D.newId('lin'), itemId: drink ? drink.id : null, kind: 'drink', stationId: 'bar', status: 'picked_up', name: drink ? drink.name : name, quantity: 1, categoryId: drink ? drink.categoryId : null, alcoholFree: drink ? !!drink.alcoholFree : false, recipe: drink ? { ...drink.recipe } : {}, ingredients: drink ? [...drink.ingredients] : [], sponsors: drink ? D.sponsorSnapshot(fresh, drink) : [], sponsorText: '', unitPriceCents: 0, unitCostCents: drink ? U.costCentsOf(drink.costCents) : null, vatRate: null, sellerOrgId: null, choice, choiceText: '', machine: { state: 'done', jobId: D.newId('job'), progress: 100, error: '', updatedAt: now } }],
       };
       if (drink && (fresh.ingredientStock || []).length) { o.lines[0].stockUse = M.consume(fresh, drink, choice, { machine: true }); await repo.saveEvent(fresh); }
       await repo.insertOrder(o);
@@ -2570,6 +2586,35 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const orgPart = org ? `-${D.slugify(org)}` : '';
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="mitglieder${orgPart}${only === 'confirmed' ? '-zusagen' : ''}${ev ? `-${ev.slug}` : ''}.csv"` });
     res.end(csv);
+  });
+
+  // -------------------------------------------------------------------------
+  // Veranstaltungspaket aus der Planung (Datei, vertrag/paket.js). Die Planung ist ein eigenes Programm;
+  // hier wird nur die Datei geprüft und, solange die Veranstaltung ein Entwurf ist, importiert.
+
+  function paketOder400(body) {
+    const g = V.pruefePaket(body && body.paket);
+    if (!g.ok) throw new HttpError(400, g.fehler.join(' '), { code: 'invalid_package', fehler: g.fehler });
+    return g;
+  }
+
+  route('POST', '/api/admin/events/:id/plan-paket/vorschau', async (req, res, { params }) => {
+    requireStaff(req, 'admin');
+    const ev = await getEventOr404(params.id);
+    const body = await readJson(req, 4 * 1024 * 1024);
+    send(res, 200, { vorschau: U.vorschau(ev, paketOder400(body)) });
+  });
+
+  route('POST', '/api/admin/events/:id/plan-paket', async (req, res, { params }) => {
+    requireStaff(req, 'admin');
+    const ev = await getEventOr404(params.id);
+    const body = await readJson(req, 4 * 1024 * 1024);
+    const g = paketOder400(body);
+    if (body.rev != null && body.rev !== ev.rev) throw new HttpError(409, 'Die Veranstaltung wurde inzwischen geändert. Bitte neu laden und die Vorschau erneut ansehen.', { code: 'rev_conflict' });
+    const v = U.importieren(ev, g);
+    if (v.gesperrt) throw new HttpError(409, v.gesperrt, { code: 'import_blocked' });
+    if (!v.schonImportiert) { touch(ev); await repo.saveEvent(ev); broadcast('event', ev.id); }
+    send(res, 200, { vorschau: v, event: await adminEventView(ev) });
   });
 
   route('GET', '/api/admin/network', async (req, res) => {
