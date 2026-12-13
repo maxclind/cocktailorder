@@ -243,6 +243,26 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     assert.deepEqual([qd.payment.depositRequest, qd.payment.depositNoted.units], [undefined, 1]); // ohne SumUp: vermerkt, später erstatten
     step('Bar: Schlange zeigt die Anmeldung, ein Tipp bestätigt, Schlange ist wieder leer');
 
+    // Administration: Pfand-Übersicht und Warnung beim Beenden, solange eine Erstattung offen ist
+    const admin = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+    watch(admin, 'admin');
+    await admin.goto(`${base}/login?next=/admin`);
+    await admin.fill('input[type=password]', 'messe-admin-2026');
+    await admin.press('input[type=password]', 'Enter');
+    await admin.waitForSelector(`#depositOverview >> text=1 Becher zurück, Erstattung noch offen`);
+    await admin.waitForSelector(`#depositOverview li:has-text("${numQ}")`);
+    await admin.locator('#depositOverview').scrollIntoViewIfNeeded();
+    await shot(admin, '124-admin-pfand-abschluss');
+    await admin.click('[data-act="close"]');
+    await admin.click('[data-act="close"]');
+    await admin.waitForSelector('.toast >> text=noch nicht erstattet');
+    await admin.waitForSelector('[data-act="close"] >> text=Trotzdem beenden');
+    assert.equal((await app.repo.getEvent(ev.id)).status, 'open');
+    await admin.click('[data-act="close"]');
+    await admin.waitForSelector('[data-act="reopen-draft"]');
+    assert.equal((await app.repo.getEvent(ev.id)).status, 'closed');
+    step('Administration: Pfand-Übersicht, Beenden warnt bei offener Erstattung und geht erst beim zweiten Mal');
+
     assert.deepEqual(errors, []);
     console.log('Alle Schritte bestanden.');
   } finally {
