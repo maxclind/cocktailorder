@@ -3,7 +3,7 @@
 const http = require('node:http');
 
 function fakeSumUp() {
-  const st = { readers: [], checkouts: [], tx: new Map(), offline: false, calls: [], terminated: 0, refunds: [], refundFail: false };
+  const st = { readers: [], checkouts: [], tx: new Map(), offline: false, calls: [], terminated: 0, refunds: [], refundFail: false, refundDrop: false };
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
@@ -29,6 +29,8 @@ function fakeSumUp() {
         return send(201, { data: { client_transaction_id: id } });
       }
       if (req.method === 'POST' && (m = u.pathname.match(/^\/v0\.1\/me\/refund\/([\w-]+)$/))) {
+        // Verbindung bricht ab, nachdem SumUp die Erstattung angenommen hat (unklarer Ausgang)
+        if (st.refundDrop) { st.refunds.push({ transactionId: m[1], amount: JSON.parse(body || '{}').amount, dropped: true }); req.socket.destroy(); return undefined; }
         if (st.refundFail) return send(403, { error_code: 'FORBIDDEN', message: 'refund not allowed' });
         st.refunds.push({ transactionId: m[1], amount: JSON.parse(body || '{}').amount });
         return send(204);

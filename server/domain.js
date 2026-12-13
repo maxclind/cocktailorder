@@ -95,7 +95,8 @@ const PAYMENT_DONE = [...PAYMENT_SETTLED, 'refunded'];
 // sumup_cloud = Karte am gekoppelten SumUp-Terminal, card_external = Karte an einem anderen Gerät,
 // von Hand bestätigt. manual = Altbestand vor 1.15.0 (Zahlungsart unbekannt).
 const PAYMENT_METHOD_LABELS = { sumup_cloud: 'Karte (SumUp-Terminal)', card_external: 'Karte (anderes Gerät)', manual: 'von Hand bestätigt' };
-const DEFAULT_PAYMENT = { mode: 'none', timing: 'at_pickup', readers: [] };
+// depositDonation: Gäste dürfen ihr Pfand dem Stand überlassen („Pfand spenden“) statt es zurückzubekommen
+const DEFAULT_PAYMENT = { mode: 'none', timing: 'at_pickup', readers: [], depositDonation: false };
 const DEFAULT_STATIONS = [{ id: 'bar', name: 'Bar' }];
 // DATEV-Export (Buchungsstapel). Leere Konten = Standardkonten des Kontenrahmens.
 const DATEV_CHARTS = {
@@ -193,6 +194,7 @@ function paymentSettings(event, { raw = false } = {}) {
   if (!raw && !features(event).paid) p.mode = 'none';
   if (!PAYMENT_TIMINGS.includes(p.timing)) p.timing = 'at_pickup';
   p.readers = Array.isArray(p.readers) ? p.readers : [];
+  p.depositDonation = !!p.depositDonation;
   return p;
 }
 
@@ -1124,6 +1126,7 @@ function publicEventView(event) {
     acceptingOrders: event.status !== 'closed' && s.acceptingOrders,
     mobileOrdering: s.mobileOrdering,
     trackOnPhone: s.trackOnPhone !== false,
+    depositDonation: paymentSettings(event).mode !== 'none' && paymentSettings(event).depositDonation,
     phoneUrl: (s.guestAccess && (s.guestAccess.publicUrl || s.guestAccess.localUrl)) || '',
     priority: (() => {
       const groups = priorityGroups(event).filter((g) => groupOn(event, g));
@@ -1343,18 +1346,23 @@ function splitVat(grossCents, rate) {
 
 // Pfand einer Bestellung: je Position Stückzahl, Betrag und schon zurückgegebene Stück.
 // payment.depositReturns = [{ at, units, cents, method, by, lines: [{ lineId, units, cents, vatRate }] }]
+// payment.depositDonations hat dieselbe Form: Pfand, das der Gast dem Stand überlassen hat („gespendet“).
+// Es wird nicht erstattet, bleibt Umsatz und ist danach nicht mehr offen.
 function depositSummary(order) {
   const returned = new Map();
+  const donated = new Map();
   for (const r of (order.payment && order.payment.depositReturns) || []) for (const x of r.lines || []) returned.set(x.lineId, (returned.get(x.lineId) || 0) + x.units);
+  for (const r of (order.payment && order.payment.depositDonations) || []) for (const x of r.lines || []) donated.set(x.lineId, (donated.get(x.lineId) || 0) + x.units);
   const lines = [];
   for (const l of order.lines || []) {
     if (!(l.depositCents > 0)) continue;
     const units = l.quantity || 1;
     const back = Math.min(units, returned.get(l.lineId) || 0);
-    lines.push({ lineId: l.lineId, name: l.name, unitCents: l.depositCents, vatRate: l.depositVatRate == null ? null : Number(l.depositVatRate), units, returnedUnits: back, openUnits: units - back });
+    const given = Math.min(units - back, donated.get(l.lineId) || 0);
+    lines.push({ lineId: l.lineId, name: l.name, unitCents: l.depositCents, vatRate: l.depositVatRate == null ? null : Number(l.depositVatRate), units, returnedUnits: back, donatedUnits: given, openUnits: units - back - given });
   }
   const sum = (f) => lines.reduce((n, x) => n + f(x), 0);
-  return { lines, units: sum((x) => x.units), cents: sum((x) => x.units * x.unitCents), returnedUnits: sum((x) => x.returnedUnits), returnedCents: sum((x) => x.returnedUnits * x.unitCents), openUnits: sum((x) => x.openUnits) };
+  return { lines, units: sum((x) => x.units), cents: sum((x) => x.units * x.unitCents), returnedUnits: sum((x) => x.returnedUnits), returnedCents: sum((x) => x.returnedUnits * x.unitCents), donatedUnits: sum((x) => x.donatedUnits), donatedCents: sum((x) => x.donatedUnits * x.unitCents), openUnits: sum((x) => x.openUnits) };
 }
 
 // Verteilt eine Pfandrückgabe von n Stück auf die Positionen (in Bestellreihenfolge).
@@ -1367,6 +1375,33 @@ function allocateDepositReturn(order, units) {
     if (n > 0) { out.push({ lineId: x.lineId, units: n, cents: n * x.unitCents, vatRate: x.vatRate }); left -= n; }
   }
   return left > 0 ? null : out;
+}
+
+// Becher-Tausch: Wer einen Becher zurückbringt und neu bestellt, zahlt für so viele Stück kein neues
+// Pfand. Das Pfand der früheren Bestellung bleibt offen und gilt für den neuen Becher. Setzt die
+// Zahl getauschter Becher einer noch unbezahlten Bestellung (0 = rückgängig) und passt den Betrag an.
+// line.depositSwapCents merkt sich das entfallene Pfand. Rückgabe null: so viel Pfand gibt es nicht.
+const depositSwapUnits = (order) => (order.lines || []).reduce((n, l) => n + (l.depositSwapCents > 0 ? l.quantity || 1 : 0), 0);
+function applyDepositSwap(order, units) {
+  const lines = order.lines || [];
+  const before = lines.map((l) => ({ depositCents: l.depositCents, depositSwapCents: l.depositSwapCents }));
+  for (const l of lines) if (l.depositSwapCents > 0) { l.depositCents = l.depositSwapCents; delete l.depositSwapCents; }
+  let left = units;
+  let cents = 0;
+  for (const l of lines) {
+    const q = l.quantity || 1;
+    if (left < q || !(l.depositCents > 0)) continue;
+    l.depositSwapCents = l.depositCents;
+    cents += q * l.depositCents;
+    l.depositCents = 0;
+    left -= q;
+  }
+  if (left > 0) { lines.forEach((l, i) => { l.depositCents = before[i].depositCents; if (before[i].depositSwapCents > 0) l.depositSwapCents = before[i].depositSwapCents; else delete l.depositSwapCents; }); return null; }
+  const p = order.payment;
+  p.amountCents = lines.reduce((n, l) => n + (l.quantity || 1) * ((l.unitPriceCents || 0) + (l.depositCents || 0)), 0);
+  if (!p.amountCents) p.status = 'free';
+  else if (p.status === 'free') p.status = 'open';
+  return { units, cents };
 }
 
 const RETURN_METHOD_LABELS = { sumup_refund: 'Erstattung SumUp', card_external: 'Erstattung anderes Gerät' };
@@ -1521,6 +1556,7 @@ function receiptView(event, order) {
     free,
     totalCents: p.amountCents,
     depositReturns: (p.depositReturns || []).map((r) => ({ at: r.at, units: r.units, cents: r.cents, method: RETURN_METHOD_LABELS[r.method] || '' })),
+    depositDonations: (p.depositDonations || []).map((r) => ({ at: r.at, units: r.units, cents: r.cents })),
     depositOpenUnits: dep.openUnits,
     refundedAt: p.status === 'refunded' ? p.refundedAt || null : null,
     refundReason: p.status === 'refunded' ? p.refundReason || '' : '',
@@ -1643,6 +1679,8 @@ module.exports = {
   salesRows,
   depositSummary,
   allocateDepositReturn,
+  depositSwapUnits,
+  applyDepositSwap,
   receiptView,
   allergenText,
   datevSettings,
