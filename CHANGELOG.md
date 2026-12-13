@@ -2,11 +2,21 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
-## 1.17.1 – 2026-12-13
+## 1.18.1 – 2026-12-13
 Pfand-Abschluss (Max 2026-12-13): Seit Rückgaben im Betrieb nur vermerkt werden können, darf am Ende keine Erstattung vergessen werden.
 - **Pfand-Übersicht in der Administration:** Unter „Übersicht & Öffnen“ steht bei Veranstaltungen mit Pfand ein Kasten **♻️ Pfand**: verkauft, erstattet, gespendet, noch draußen. Stehen Becher als zurückgegeben vermerkt, deren Erstattung noch aussteht, ist der Kasten gelb und listet die Bestellungen mit Nummer, Rufname, Becherzahl und Betrag (mit Hinweis, wenn die Erstattung bei SumUp ungeklärt ist).
 - **Warnung beim Beenden:** „Veranstaltung beenden“ weist auf offene Erstattungen hin und beendet erst nach einem weiteren Tipp auf „Trotzdem beenden“. Die Erstattungen lassen sich auch danach noch an der Bar unter „♻️ Pfand“ erledigen, solange die Veranstaltung auf den Geräten aktiv ist.
 - **Späte Rückgaben:** Bringt jemand den Becher erst nach dem Ende zurück, findet die Bar die Bestellung trotzdem: Die Suche unter „♻️ Pfand“ (Rufname oder Nummer) und das Scanfeld (Beleg-QR oder iPad-QR) suchen auch in beendeten Veranstaltungen. Solche Treffer tragen den Namen der Veranstaltung („beendet: …“). Erstattet wird wie sonst; nimmt SumUp die Erstattung nicht mehr an, wird die Rückgabe vermerkt. Gelöschte Rufnamen (Löschfrist) lassen sich nicht mehr suchen, Nummer und Beleg schon.
+
+## 1.18.0 – 2026-12-13
+Planung, Etappe 1, als **eigenes Programm** (Max 2026-12-13: möglichst stabile Software, keine Abhängigkeiten zwischen Planung und Veranstaltung, weder im Code noch in der Datenbank; Prüfung durch Codex, Variante B):
+- **Planung als eigenes Programm:** Start mit `planung.bat` (Windows) bzw. `./planung.sh`, Seite `http://127.0.0.1:8090/`, nur auf diesem Rechner erreichbar. Eigene Datenbank `data/planung/planung.sqlite` mit eigenen Sicherungen. Der Veranstaltungsserver enthält keine Planung mehr (keine Seite, keine Schnittstelle, kein Schalter, keine Tabelle).
+- **Nie gleichzeitig:** Planung und Veranstaltungsserver belegen beim Start dieselbe Sperre. Läuft das eine Programm, startet das andere nicht und sagt, welches zuerst zu beenden ist.
+- **Rezepte und Kalkulation:** Rezepte und Zukaufware mit Name, Art, Steuersatz (Vorschlag nach Art, je Rezept änderbar), Kategorie, Beschreibung, Zutaten, Allergenen, Menge, Barcode, Rezept mit ml sowie Vorschlägen für Preis, Pfand, Verkäufer, Startbestand und Höchstmenge. Einkaufspreise der Zutaten je Gebinde, Einkaufspreis je Stück für Zukaufware, Verpackung. Die Planung rechnet Wareneinsatz, Netto, Kartengebühr (Standard 1,39 %), Deckungsbeitrag, Wareneinsatzquote und einen Preisvorschlag aus einer Zielquote.
+- **Veranstaltungspaket (Datei):** In der Planung Rezepte ankreuzen und **Paket herunterladen**. In der Administration der Veranstaltung unter „Drinks & Kategorien“ **Veranstaltungspaket importieren**: Vorschau mit neuen und geänderten Artikeln, Allergen-Änderungen und Warnungen, dann **Übernehmen und speichern**. Nur solange die Veranstaltung ein **Entwurf** ist: Rezepte, Allergene, Steuersätze und Wareneinsatz stehen ab der Eröffnung fest. Dasselbe Paket zweimal ändert nichts; Zuordnung nur über Kennungen, nie über den Namen. Preis, Pfand, Sponsoren, Verkäufer, Station, Sichtbarkeit und Bestand der Veranstaltung bleiben unverändert; neue Artikel kommen ausgeblendet dazu.
+- **Aus einer Veranstaltung in die Planung:** Die Planung liest die Datei „Veranstaltung exportieren“ und legt Rezepte für Artikel an, die noch keins haben. Die Veranstaltung selbst bleibt unverändert; ein späteres Paket findet diese Artikel über ihre Kennung wieder.
+- **Wareneinsatz am Artikel:** fest aus dem Paket oder von Hand bei Artikeln ohne Rezept. Die Bestellung hält ihn je Position fest. **Auswertung:** Wareneinsatz (auch für gesponserte Artikel) und Rohertrag der verkauften Artikel. Nie für Gäste, nicht in Umsatz- oder DATEV-Export.
+- **Fehler behoben (Befund aus der Codex-Prüfung):** Aufträge an die Cocktailmaschine und die Rücknahme eines Stornos nutzen jetzt das Rezept, das beim Bestellen galt, nicht ein später geändertes. Direkt an der Maschine gewählte Drinks halten den Wareneinsatz fest.
 
 ## 1.17.0 – 2026-12-12
 Pfand-Rückgabe schneller und nachweisbar (Max 2026-12-12: „Handy-QR plus Becher-Tausch“):
