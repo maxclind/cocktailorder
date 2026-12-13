@@ -1,6 +1,6 @@
 # Betrieb auf dem Raspberry Pi
 
-Statt des Laptops kann ein Raspberry Pi die App am Stand betreiben. Er startet sie beim Einschalten selbst, startet sie nach einem Absturz oder Hänger neu (über den Wächter `server/waechter.js`) und braucht keinen Bildschirm. iPads, Bar und Monitor öffnen die Seiten wie gewohnt im Browser.
+Statt des Laptops kann ein Raspberry Pi die App am Stand betreiben. Er startet sie beim Einschalten selbst, startet sie nach einem Absturz oder Hänger neu (über den Wächter `server/waechter.js`) und braucht keinen Bildschirm. iPads, Bar und Monitor öffnen die Seiten wie gewohnt im Browser. Mit zwei Pis und einem Schiedsrichter übernimmt bei einem Ausfall der zweite Pi von selbst: [FAILOVER.md](FAILOVER.md).
 
 ## Was ihr braucht
 

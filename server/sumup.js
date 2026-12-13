@@ -122,6 +122,14 @@ function createSumUp({ apiUrl = 'https://api.sumup.com', apiKey = '', merchantCo
         .filter((e) => String(e.type || '').toUpperCase() === 'REFUND' && !['FAILED', 'CANCELLED'].includes(String(e.status || '').toUpperCase()))
         .reduce((n, e) => n + Math.round(Math.abs(Number(e.amount) || 0) * 100), 0);
     },
+    // Erfolgreiche Zahlungen seit einem Zeitpunkt (für den Abgleich nach einem Ausfall mitten im Terminal-Aufruf)
+    async recentTransactions(acc, sinceIso) {
+      const d = await call(acc, 'GET', `/v0.1/me/transactions/history?oldest_time=${encodeURIComponent(sinceIso)}&statuses[]=SUCCESSFUL&limit=100&order=ascending`);
+      return ((d && d.items) || []).map((t) => ({
+        transactionId: t.id || '', transactionCode: t.transaction_code || '', status: String(t.status || '').toUpperCase(),
+        amountCents: Math.round((Number(t.amount) || 0) * 100), timestamp: t.timestamp || '', type: String(t.type || 'PAYMENT').toUpperCase(),
+      })).filter((t) => t.type === 'PAYMENT');
+    },
     async terminate(acc, readerId) {
       await call(acc, 'POST', `${m(acc)}/readers/${encodeURIComponent(readerId)}/terminate`);
     },

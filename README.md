@@ -16,7 +16,7 @@ Voraussetzung: [Node.js](https://nodejs.org) 20 oder neuer (LTS). Weitere Pakete
 node server/index.js --seed
 ```
 
-`start.bat` und `start.sh` starten den Server über einen **Wächter** (`server/waechter.js`), der ihn nach einem Absturz oder Hänger selbst neu startet; Protokoll in `data/logs/`. Eine zweite Sicherungskopie, z. B. auf einem USB-Stick, gibt es mit `BACKUP_DIR2`, siehe [docs/BETRIEB.md](docs/BETRIEB.md#ausfallsicherung).
+`start.bat` und `start.sh` starten den Server über einen **Wächter** (`server/waechter.js`), der ihn nach einem Absturz oder Hänger selbst neu startet; Protokoll in `data/logs/`. Eine zweite Sicherungskopie, z. B. auf einem USB-Stick, gibt es mit `BACKUP_DIR2`, siehe [docs/BETRIEB.md](docs/BETRIEB.md#ausfallsicherung). Mit zwei Servern und einem Schiedsrichter übernimmt bei einem Ausfall der zweite Server von selbst (`FAILOVER=an`, Standard aus): [docs/FAILOVER.md](docs/FAILOVER.md).
 
 `--seed` legt beim allerersten Start die Beispielveranstaltung mit drei Drinks an (Gartenfizz von verdigado eG, Netzwerk-Mule von netzbegrünung e.V., Grüne Brause von beiden). Ist schon eine Veranstaltung vorhanden, passiert nichts.
 

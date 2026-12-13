@@ -43,6 +43,7 @@
       const data = await api('/api/bar/state');
       state.event = data.event;
       state.depositRequests = data.depositRequests || 0;
+      state.failover = data.failover || null;
       { const q = data.depositQueue || []; const known = new Set((state.depositQueue || []).map((x) => x.id)); if (state.depositQueue && state.sound && q.some((x) => !known.has(x.id))) beep(); state.depositQueue = q; }
       { const db = document.getElementById('depositsBtn'); if (db) { state.depositChecks = data.depositChecks || 0; db.textContent = `♻️ Pfand${state.depositRequests ? ` · ${state.depositRequests} angemeldet` : ''}${state.depositChecks ? ` · ${state.depositChecks} später prüfen` : ''}`; db.classList.toggle('btn-primary', !!state.depositRequests); } }
       const ids = new Set(data.orders.map((o) => o.id));
@@ -82,6 +83,13 @@
     else if (e.status === 'draft') out = html`<div class="banner banner-warn" style="margin:1rem">Testbetrieb: Die Veranstaltung ist noch nicht geöffnet. Testbestellungen haben T-Nummern.</div>`;
     else if (e.status === 'closed') out = html`<div class="banner banner-warn" style="margin:1rem">Die Veranstaltung ist beendet.</div>`;
     else if (!e.acceptingOrders) out = html`<div class="banner banner-warn" style="margin:1rem">Annahmepause: Gäste können gerade nicht bestellen.</div>`;
+    // Ausfallsicherung: Wechsel auf den Ersatzserver und fehlende Bereitschaft anzeigen
+    const f = state.online && state.failover;
+    if (f && f.an && f.uebernommenUm && Date.now() - Date.parse(f.uebernommenUm) < 60 * 60 * 1000) {
+      out = html`<div class="banner banner-warn" style="margin:1rem">Auf Ersatzserver ${f.name.toUpperCase()} gewechselt um ${new Date(f.uebernommenUm).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}. Alle Bestellungen sind da. Bitte nach dem ausgefallenen Gerät schauen.</div>${out}`;
+    } else if (f && f.an && f.rolle === 'aktiv' && f.ersatzAktuell === false) {
+      out = html`<div class="banner banner-warn" style="margin:1rem">Ersatzserver nicht bereit: Fällt dieser Server aus, gibt es gerade keine automatische Übernahme.</div>${out}`;
+    }
     banner.innerHTML = String(out);
   }
 

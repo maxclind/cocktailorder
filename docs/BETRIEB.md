@@ -64,6 +64,7 @@ Ohne diese Variablen läuft alles wie bisher lokal. Sie werden beim Start gesetz
 | `MAX_SSE_TOTAL` | Gleichzeitige Live-Verbindungen insgesamt (Standard 1000). |
 | `RATE_LIMIT_FACTOR` | Faktor auf alle Ratenbegrenzungen (Bestellungen, Login, Codes), z. B. `0.5` strenger, `2` großzügiger. Standard 1. |
 | `SUMUP_API_KEY`, `SUMUP_MERCHANT_CODE`, `SUMUP_ACCOUNTS`, `SUMUP_ACCOUNTS_FILE` | Kartenzahlung mit SumUp-Terminals, siehe docs/SUMUP.md. |
+| `FAILOVER`, `FAILOVER_NAME`, `FAILOVER_PARTNER`, `FAILOVER_SCHIEDSRICHTER`, `FAILOVER_SCHLUESSEL`, `FAILOVER_ADRESSE_AN`, `FAILOVER_ADRESSE_AUS`, `FAILOVER_FRIST_MS` | Automatische Übernahme auf einen Ersatzserver, siehe [FAILOVER.md](FAILOVER.md). Standard: aus. |
 | `MACHINE_TOKEN`, `MACHINE_SIM_MS`, `COCKTAILBERRY_PASSWORD`, `COCKTAILBERRY_AUTH_HEADER` | Cocktailmaschine, siehe docs/MASCHINE.md. |
 
 Die **Stand-iPads bleiben immer der lokale Bestellweg**, auch wenn Internet oder Tunnel ausfallen.
@@ -114,7 +115,7 @@ Die **Stand-iPads bleiben immer der lokale Bestellweg**, auch wenn Internet oder
 * **Windows-Fenster:** Ein Klick ins Konsolenfenster schaltet sonst „Markieren“ ein, und der Server bleibt stehen, sobald er etwas ausgeben will. `start.bat` schaltet das mit `deploy/windows/markieren-aus.ps1` nur für sein Fenster ab (keine Windows-Einstellung).
 * **Zweite Sicherungskopie:** In `start.bat` vor dem Start z. B. `set BACKUP_DIR2=E:\cocktail-sicherung` eintragen (auf dem Pi in `/etc/cocktailbestellung.env`, der Dienst darf dafür nur in `ReadWritePaths` schreiben, also diesen Pfad dort ergänzen). Die Kopie entsteht alle 5 Minuten, sobald sich etwas geändert hat.
 * **Laptop fällt aus, Ersatzgerät übernimmt von Hand:** Auf dem Ersatzgerät dieselbe Programmversion. Die neueste `db-….sqlite` vom Stick als `data/db.sqlite` einsetzen, Ordner `media/` vom alten Rechner falls möglich, `start.bat` starten. Damit die Geräte den Server finden: dem Ersatzgerät im Router die Adresse des alten geben (alten Rechner vorher vom Netz) oder auf jedem Gerät die neue Adresse öffnen (Bar meldet sich dann neu an). Danach unter ♻️ Pfand und in den Zahlungen der letzten Minuten mit dem SumUp-Konto abgleichen; die Pfand-Erstattung prüft selbst bei SumUp, ob schon erstattet wurde.
-* **Automatische Übernahme** auf ein zweites Gerät ist geplant (Stufe 2), siehe CHANGELOG.
+* **Automatische Übernahme** auf ein zweites Gerät (Schalter `FAILOVER`, Standard aus): Aufbau, Einrichtung und Verhalten im Ernstfall in [FAILOVER.md](FAILOVER.md).
 
 ## Medien
 

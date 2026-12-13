@@ -121,8 +121,41 @@ class SqliteRepository {
   }
 
   #tx(fn) {
+    // Ausfallsicherung (server/failover/): Jede Schreibtransaktion bekommt eine laufende Nummer in meta
+    // und wird als Änderungssatz (SQLite-Session) an das Ersatzgerät gegeben. Ohne Failover: nichts davon.
+    const repl = this.replikation;
+    const session = repl ? this.db.createSession() : null;
     this.db.exec('BEGIN IMMEDIATE');
-    try { const r = fn(); this.db.exec('COMMIT'); this.#afterWrite(); return r; } catch (err) { this.db.exec('ROLLBACK'); throw err; }
+    let r;
+    let seq = 0;
+    try {
+      r = fn();
+      if (repl) {
+        seq = (Number(this.#meta('replSeq')) || 0) + 1;
+        this.#s('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('replSeq', String(seq));
+      }
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      if (session) session.close();
+      throw err;
+    }
+    if (session) {
+      const cs = session.changeset();
+      session.close();
+      repl.weitergeben(seq, cs);
+    }
+    this.#afterWrite();
+    return r;
+  }
+  // Stand für die Ausfallsicherung: laufende Nummer der letzten Schreibtransaktion und Amtszeit
+  replStand() { return { seq: Number(this.#meta('replSeq')) || 0, epoch: Number(this.#meta('replEpoch')) || 0 }; }
+  setReplEpoch(epoch) { this.#tx(() => this.#s('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('replEpoch', String(epoch))); }
+  // Vollständige, konsistente Kopie für das Ersatzgerät; liefert den Stand, der darin steckt
+  abzug(target) {
+    const stand = this.replStand();
+    this.db.prepare('VACUUM INTO ?').run(target);
+    return stand;
   }
 
   // Neue Datenbank: vorhandene db.json übernehmen (mit allen Umstellungen des JSON-Formats).

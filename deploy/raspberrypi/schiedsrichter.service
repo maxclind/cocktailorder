@@ -1,0 +1,30 @@
+# Schiedsrichter der Ausfallsicherung als Dienst (z. B. auf einem dritten kleinen Raspberry Pi).
+# Einrichten (docs/FAILOVER.md):
+#   sudo install -m 0644 deploy/raspberrypi/schiedsrichter.service /etc/systemd/system/
+#   in /etc/cocktailbestellung-schiedsrichter.env: FAILOVER_SCHLUESSEL=… (gleich wie auf den Servern)
+#   sudo systemctl daemon-reload && sudo systemctl enable --now schiedsrichter
+[Unit]
+Description=Cocktailbestellung: Schiedsrichter der Ausfallsicherung
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cocktail
+Group=cocktail
+WorkingDirectory=/opt/cocktailbestellung
+Environment=SCHIEDSRICHTER_PORT=8090
+Environment=SCHIEDSRICHTER_DATEN=/var/lib/cocktailbestellung-schiedsrichter
+EnvironmentFile=/etc/cocktailbestellung-schiedsrichter.env
+ExecStart=/usr/bin/node server/failover/schiedsrichter.js
+Restart=always
+RestartSec=1
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/cocktailbestellung-schiedsrichter
+StateDirectory=cocktailbestellung-schiedsrichter
+
+[Install]
+WantedBy=multi-user.target

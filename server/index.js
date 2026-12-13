@@ -12,6 +12,13 @@ const { loadConfig } = require('./config');
   let app;
   try {
     config = loadConfig();
+    // Ausfallsicherung: Dieser Server läuft im Verbund mit Ersatz und Schiedsrichter (docs/FAILOVER.md)
+    if (config.failover.an && !process.argv.includes('--nur-passwoerter')) {
+      const { starteKnoten } = require('./failover/knoten');
+      const knoten = starteKnoten(config);
+      for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', ...(process.platform === 'win32' ? ['SIGBREAK'] : [])]) process.on(sig, knoten.beenden);
+      return;
+    }
     app = await createApp({ config });
   } catch (err) {
     console.error(`Start abgebrochen: ${err.message}`);

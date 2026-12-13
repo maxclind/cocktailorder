@@ -3,7 +3,16 @@
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
 ## 1.19.0 – 2026-12-13
-Ausfallsicherung, Stufe 1 (Max 2026-12-13: „Failover, falls Hardware oder Software ausfällt“; Konzept im Projekt):
+Ausfallsicherung (Max 2026-12-13: „Failover, falls Hardware oder Software ausfällt“; „bei einer Veranstaltung ungern am Rechner nachsteuern“).
+
+Stufe 2, automatische Übernahme auf einen Ersatzserver (Schalter `FAILOVER`, Standard aus; Anleitung `docs/FAILOVER.md`):
+- **Zwei Server und ein Schiedsrichter.** Der Schiedsrichter (`server/failover/schiedsrichter.js`, `schiedsrichter.bat`) vergibt das Buchungsrecht an genau einen Server. Fällt der aktive Server aus, übernimmt der Ersatz nach etwa 10 Sekunden von selbst, mit allen Bestellungen, Zahlungen, Pfandständen und Bar-Anmeldungen. Am Stand ist nichts zu tun; die Bar zeigt eine Stunde lang „Auf Ersatzserver … gewechselt“.
+- **Jede Buchung zuerst auf beiden Servern:** Die Speicherschicht schickt jede Änderung an den Ersatz und bestätigt dem Gerät erst danach. Antwortet der Ersatz nicht, meldet der aktive Server das dem Schiedsrichter und bucht allein weiter (Bar: „Ersatzserver nicht bereit“). Kann er weder Ersatz noch Schiedsrichter erreichen, hört er auf, statt womöglich parallel zum Ersatz zu buchen. Zurückkehrende Server holen sich automatisch den aktuellen Stand.
+- **Gemeinsame Adresse:** Auf dem Raspberry Pi zieht die Geräteadresse mit dem Buchungsrecht um (`deploy/raspberrypi/adresse.sh`, `failover.conf`). Für reine Windows-Aufbauten kann der Schiedsrichter stattdessen alle Anfragen an den aktiven Server weiterleiten.
+- **SumUp-Abgleich statt Wiederholung:** Terminal-Starts werden vor dem Aufruf gespeichert. Ist unklar, ob ein Terminal-Start oder eine Pfanderstattung bei SumUp angekommen ist (Ausfall mitten im Aufruf, Übernahme, verlorene Antwort), sieht der Server bei SumUp nach und bucht die gefundene Zahlung bzw. Erstattung selbst; tippt das Team erneut aufs Terminal, wird vorher nachgesehen. Gilt auch ohne Failover.
+- **Anzeige:** Administration → Passwörter & Netzwerk → „Ausfallsicherung“ (Rolle, Ersatz, Schiedsrichter, zweite Kopie). `/api/health` meldet den Zustand.
+
+Stufe 1:
 - **Wächter** (`server/waechter.js`): start.bat, start.sh und der Raspberry-Pi-Dienst starten den Server über den Wächter. Er fragt alle 5 Sekunden `/api/health` und startet den Server nach einem Absturz oder nach 15 Sekunden ohne Antwort (Hänger) neu. Startfehler (z. B. falsche Einstellung) führen nicht zu Endlos-Neustarts; nach mehr als 5 Ausfällen in 2 Minuten gibt er deutlich sichtbar auf. Ohne Fachlogik, fasst keine Daten an.
 - **`/api/health` liest einmal aus der Datenbank**, damit auch eine hängende Datenbank auffällt, und meldet den Zustand der zweiten Sicherungskopie (`zweitkopie`: aus, ok, fehler).
 - **Protokoll:** Die Ausgabe des Servers steht zusätzlich in `data/logs/server-<Datum>.log`.
