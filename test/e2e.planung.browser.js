@@ -96,6 +96,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await ing2.locator('[name=q_gebinde]').fill('200');
     await ing2.locator('[name=q_preis]').fill('12,00');
     await ing2.locator('[data-quellen] input[type=radio]').check();
+    await ing2.locator('[name=ing_zusatz][value=farbstoff]').check();
     await ing2.locator('[data-quellen]').scrollIntoViewIfNeeded();
     await shot(plan, '141-planung-zutat-portion-quelle');
     await ing2.locator('button:has-text("Zutat speichern")').click();
@@ -114,6 +115,20 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await plan.waitForSelector('.list-item:has(h3:text-is("Becher 0,3 l")) .pill:has-text("Material")');
     step('Material „Becher 0,3 l“ angelegt (0,10 € je Stück, fasst 300 ml)');
 
+    // Eis als Material in g mit Portion „Schaufel“ (2 kg für 3,00 €)
+    await plan.click('[data-act="material-new"]');
+    const eis = plan.locator('form[data-ingform="new-material"]');
+    await eis.locator('[name=name]').fill('Crushed Ice');
+    await eis.locator('[name=einheit]').selectOption('g');
+    await eis.locator('[data-act="portion-add"]').click();
+    await eis.locator('[name=p_name]').fill('Schaufel');
+    await eis.locator('[name=p_menge]').fill('180');
+    await eis.locator('[name=handGebinde]').fill('2000');
+    await eis.locator('[name=handPreis]').fill('3,00');
+    await eis.locator('button:has-text("Zutat speichern")').click();
+    await plan.waitForSelector('.list-item:has(h3:text-is("Crushed Ice")) :text("Schaufel = 180 g")');
+    step('Eis als Material „Crushed Ice“ in g, Schaufel = 180 g');
+
     await plan.click('[data-act="catalog-new"]');
     const form = plan.locator('form[data-productform="new"]');
     await form.locator('[name=name]').fill('Mojito');
@@ -130,21 +145,32 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await form.locator('[name=ri_menge]').last().fill('2');
     await form.locator('[name=ri_einheit]').last().fill('Sprühstoß');
     await form.locator('[name=gefaess]').selectOption('Becher 0,3 l');
+    await form.locator('[name=zubereitung]').selectOption('bauen');
+    await form.locator('[name=werkzeug]').fill('Stößel, Barlöffel');
+    await form.locator('[name=eisGlas_name]').fill('Crushed Ice');
+    await form.locator('[name=eisGlas_menge]').fill('1');
+    await form.locator('[name=eisGlas_einheit]').fill('Schaufel');
     await form.locator('[name=extraCostCents]').fill('0,90');
     await form.locator('[name=priceCents]').fill('6,00');
     await form.locator('[name=targetCostPercent]').fill('25');
     await form.locator('[data-calcbox]:has-text("Preisvorschlag aus Zielquote")').waitFor();
+    // 4 cl Rum 0,80 € + 2 Sprühstöße Angostura 0,01 € + Eis 180 g 0,27 € + Becher 0,10 € + Verpackung 0,90 € = 2,08 €
+    await form.locator('[data-calcbox]:has-text("2,08")').waitFor();
     const calcText = await form.locator('[data-calcbox]').innerText();
-    // 4 cl Rum 0,80 € + 2 Sprühstöße Angostura 0,01 € + Becher 0,10 € + Verpackung 0,90 € = 1,81 €
-    assert.match(calcText, /Wareneinsatz je Stück\s+1,81\s€ \(Rezept \+ 0,10\s€ Gefäß \+ 0,90\s€ Verpackung\)/);
-    assert.match(calcText, /Deckungsbeitrag je Stück\s+3,15\s€/);
-    assert.match(calcText, /Preisvorschlag aus Zielquote\s+8,70\s€/);
+    assert.match(calcText, /Wareneinsatz je Stück\s+2,08\s€ \(Rezept \+ 0,10\s€ Gefäß \+ 0,90\s€ Verpackung; darin 0,27\s€ Eis\)/);
+    assert.match(calcText, /Deckungsbeitrag je Stück\s+2,88\s€/);
+    assert.match(calcText, /Preisvorschlag aus Zielquote\s+9,90\s€/);
+    assert.match(calcText, /Hinweise\s+mit Farbstoff/, 'Hinweis der Zutat Angostura');
+    assert.doesNotMatch(calcText.split('Für Gäste')[1], /Crushed Ice/, 'Eis nie für Gäste');
+    await plan.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+    await form.locator('[name=eisGlas_name]').scrollIntoViewIfNeeded();
+    await shot(plan, '142-planung-rezept-eis');
     await form.locator('[data-calcbox]').scrollIntoViewIfNeeded();
     await shot(plan, '130-planung-kalkulation');
     await form.locator('button:has-text("Rezept speichern")').click();
     await plan.waitForSelector('.list-item h3:has-text("Mojito")');
-    assert.match(await plan.locator('.list-item:has(h3:text-is("Mojito"))').innerText(), /Wareneinsatz 1,81/);
-    step('Rezept mit cl, Sprühstoß und Becher: Wareneinsatz 1,81 €, DB 3,15 €, Vorschlag 8,70 €');
+    assert.match(await plan.locator('.list-item:has(h3:text-is("Mojito"))').innerText(), /Wareneinsatz 2,08/);
+    step('Rezept mit cl, Sprühstoß, Eis im Glas und Becher: Wareneinsatz 2,08 €, DB 2,88 €, Vorschlag 9,90 €, Hinweis Farbstoff für Gäste');
 
     // Exportdatei der Veranstaltung einlesen: Rezepte für die vorhandenen Artikel
     await plan.setInputFiles('#eventFile', { name: 'veranstaltung.json', mimeType: 'application/json', buffer: Buffer.from(exportFile) });
@@ -189,16 +215,19 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await admin.waitForSelector('.toast:has-text("Übernommen: 1 neu, 1 geändert")');
     let saved = await app.repo.getEvent(ev.id);
     const mojito = saved.drinks.find((d) => d.name === 'Mojito');
-    assert.deepEqual([mojito.status, mojito.costCents, mojito.priceCents, mojito.recipe.glass], ['hidden', 181, 600, 'Becher 0,3 l']);
+    assert.deepEqual([mojito.status, mojito.costCents, mojito.priceCents, mojito.recipe.glass, mojito.additiveCodes], ['hidden', 208, 600, 'Becher 0,3 l', ['farbstoff']]);
+    assert.match(mojito.recipe.amounts, /Eis im Glas: 1 Schaufel Crushed Ice \(ca\. 180 g\)/);
+    assert.match(mojito.recipe.steps, /^Im Glas bauen · Werkzeug: Stößel, Barlöffel\./);
     const seedItem = saved.drinks.find((d) => d.name === firstSeed);
     const before = JSON.parse(exportFile).event.drinks[0];
     assert.deepEqual([seedItem.shortDescription, seedItem.costCents, seedItem.priceCents, seedItem.status], ['Neue Beschreibung aus der Planung', 110, before.priceCents, before.status]);
     assert.match(seedItem.catalogId, /^prd_/);
     await admin.click('.list-item:has(h3:has-text("Mojito")) [data-drinkopen]');
+    assert.equal(await admin.locator('.list-item:has(h3:has-text("Mojito")) [data-additive][value=farbstoff]').isChecked(), true, 'Hinweis im Artikel der Veranstaltung angekreuzt');
     await admin.locator('[data-drinkcalc]').first().scrollIntoViewIfNeeded();
-    assert.match(await admin.locator('.list-item:has(h3:has-text("Mojito")) [data-drinkcalc]').innerText(), /Wareneinsatz je Stück\s+1,81\s€ \(aus der Planung\)/);
+    assert.match(await admin.locator('.list-item:has(h3:has-text("Mojito")) [data-drinkcalc]').innerText(), /Wareneinsatz je Stück\s+2,08\s€ \(aus der Planung\)/);
     await shot(admin, '133-artikel-aus-paket');
-    step('Import im Entwurf: Mojito neu (ausgeblendet, 1,81 €), vorhandener Artikel über seine Kennung aktualisiert, Preis und Sichtbarkeit unverändert');
+    step('Import im Entwurf: Mojito neu (ausgeblendet, 2,08 €, Hinweis Farbstoff), vorhandener Artikel über seine Kennung aktualisiert, Preis und Sichtbarkeit unverändert');
 
     // Dasselbe Paket noch einmal: nichts zu tun
     await admin.setInputFiles('#planPaketFile', paketPath);

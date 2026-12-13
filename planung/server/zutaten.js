@@ -9,9 +9,13 @@
 //   portionen   [{ name, menge }]      eigene Einheiten, z. B. { name: 'Sprühstoß', menge: 0.1 } (menge in Grundeinheit)
 //   quellen     [{ id, haendler, gebinde, preisCents, link, datum, notiz }]   gebinde in Grundeinheit
 //   kalkulation { quelleId, gebinde, preisCents }   quelleId gesetzt = Preis aus dieser Quelle, sonst von Hand
+//   allergene   ['sulphites', …]        14 Hauptallergene (vertrag/paket.js), das Rezept sammelt sie für Gäste
+//   zusatzstoffe ['chinin', …]           Zusatzstoff-Hinweise (vertrag/paket.js ZUSATZSTOFFE), ebenso
+//   alkoholVol  Zahl oder null          % vol, daraus schätzt das Rezept den Alkoholgehalt
 // Ältere Zutaten (packSizeMl, packPriceCents) werden beim Lesen in diese Form gebracht.
 
 const crypto = require('node:crypto');
+const V = require('../../vertrag/paket');
 
 const newId = (prefix) => `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
 const str = (v, max) => String(v == null ? '' : v).slice(0, max);
@@ -65,6 +69,9 @@ function datum(v) {
 }
 const linkOk = (v) => { const t = str(v, 500).trim(); return /^https?:\/\//i.test(t) ? t : ''; };
 
+const liste = (v, erlaubt) => [...new Set((Array.isArray(v) ? v : []).filter((c) => erlaubt.includes(c)))];
+const prozent = (v) => { const n = zahl(v); return n != null && n >= 0 ? Math.min(Math.round(n * 10) / 10, 100) : null; };
+
 function normalizeQuelle(q) {
   const x = q && typeof q === 'object' ? q : {};
   return {
@@ -104,6 +111,9 @@ function normalizeIngredient(raw, prev) {
     portionen,
     quellen,
     kalkulation: { quelleId, gebinde: positiv(k.gebinde), preisCents: cents(k.preisCents) },
+    allergene: liste('allergene' in x ? x.allergene : base.allergene, V.ALLERGEN_IDS),
+    zusatzstoffe: liste('zusatzstoffe' in x ? x.zusatzstoffe : base.zusatzstoffe, V.ZUSATZSTOFF_IDS),
+    alkoholVol: prozent('alkoholVol' in x ? x.alkoholVol : base.alkoholVol),
   };
 }
 

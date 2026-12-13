@@ -12,6 +12,11 @@
   const KINDS = [{ id: 'drink', label: 'Getränk', vatRate: 19 }, { id: 'snack', label: 'Snack', vatRate: 7 }, { id: 'food', label: 'Speise', vatRate: 7 }, { id: 'merch', label: 'Fanartikel', vatRate: 19 }];
   const ALLERGENS = [['gluten', 'Gluten'], ['crustaceans', 'Krebstiere'], ['eggs', 'Eier'], ['fish', 'Fisch'], ['peanuts', 'Erdnüsse'], ['soy', 'Soja'], ['milk', 'Milch'], ['nuts', 'Schalenfrüchte'], ['celery', 'Sellerie'], ['mustard', 'Senf'], ['sesame', 'Sesam'], ['sulphites', 'Sulfite'], ['lupin', 'Lupinen'], ['molluscs', 'Weichtiere']].map(([id, name]) => ({ id, name }));
 
+  // Zusatzstoff-Hinweise (gleiche Kennungen wie vertrag/paket.js ZUSATZSTOFFE) und Zubereitungsarten (katalog.js)
+  const ZUSATZSTOFFE = [['farbstoff', 'Farbstoff'], ['azofarbstoff', 'Azofarbstoff'], ['konservierung', 'Konservierungsstoff'], ['antioxidation', 'Antioxidationsmittel'], ['suessungsmittel', 'Süßungsmittel'], ['phenylalanin', 'Aspartam'], ['chinin', 'Chinin'], ['koffein', 'Koffein'], ['koffeinHoch', 'Koffein über 150 mg/l']].map(([id, name]) => ({ id, name }));
+  const ZUBEREITUNGEN = [['', '– nicht angegeben –'], ['bauen', 'Im Glas bauen'], ['shaken', 'Shaken'], ['ruehren', 'Rühren'], ['blenden', 'Blenden'], ['maschine', 'Cocktailmaschine']];
+  const checks = (name, list, chosen) => html`<div class="row" style="flex-wrap:wrap;gap:.2rem .9rem">${list.map((a) => html`<label class="check"><input type="checkbox" name="${name}" value="${a.id}" ${(chosen || []).includes(a.id) ? 'checked' : ''}> ${a.name}</label>`)}</div>`;
+
   const state = {
     picked: new Set(), // Rezepte für das nächste Veranstaltungspaket
     eventName: '',
@@ -42,7 +47,7 @@
   function calcPanel(cost, k, { priceCents, vatRate, feePercent }) {
     const src = { purchase: 'Einkaufspreis', recipe: 'Rezept', none: '' }[cost.source];
     const rows = [
-      ['Wareneinsatz je Stück', cost.costCents == null ? 'noch nicht bekannt' : `${eur(cost.costCents)}${src || cost.gefaessCents ? ` (${[src, cost.gefaessCents ? `${eur(cost.gefaessCents)} Gefäß` : '', cost.extraCents ? `${eur(cost.extraCents)} Verpackung` : ''].filter(Boolean).join(' + ')})` : ''}`],
+      ['Wareneinsatz je Stück', cost.costCents == null ? 'noch nicht bekannt' : `${eur(cost.costCents)}${src || cost.gefaessCents ? ` (${[src, cost.gefaessCents ? `${eur(cost.gefaessCents)} Gefäß` : '', cost.extraCents ? `${eur(cost.extraCents)} Verpackung` : ''].filter(Boolean).join(' + ')}${cost.eisCents ? `; darin ${eur(cost.eisCents)} Eis` : ''})` : ''}`],
     ];
     if (priceCents) {
       rows.push(['Preis brutto', eur(priceCents)]);
@@ -127,20 +132,29 @@
         ${f('Menge für die Preisangabe', inp('volume', v.volume, 'maxlength="20" placeholder="z. B. 0,3 l"'))}
         <div class="f"><span>Alkohol</span><label class="check"><input type="checkbox" name="alcoholFree" ${v.alcoholFree ? 'checked' : ''}> Alkoholfrei</label>${inp('alcoholNote', v.alcoholNote, 'placeholder="Hinweis, z. B. „Garantiert ohne Alkohol“"')}</div>
         ${f('Barcode', inp('barcode', v.barcode, 'maxlength="40" inputmode="numeric"'))}
-        <div class="f wide"><span>Allergene (LMIV)</span><div class="row" style="flex-wrap:wrap;gap:.2rem .9rem">${ALLERGENS.map((a) => html`<label class="check"><input type="checkbox" name="allergenCodes" value="${a.id}" ${(v.allergenCodes || []).includes(a.id) ? 'checked' : ''}> ${a.name}</label>`)}</div></div>
+        <div class="f wide"><span>Allergene (LMIV) von Hand</span>${checks('allergenCodes', ALLERGENS, v.allergenCodes)}<small>Die Allergene der Rezeptzutaten kommen beim Paket automatisch dazu (siehe „Für Gäste“ unten).</small></div>
+        <div class="f wide"><span>Zusatzstoff-Hinweise von Hand</span>${checks('additiveCodes', ZUSATZSTOFFE, v.additiveCodes)}<small>Für Gäste z. B. „chininhaltig“ oder „mit Farbstoff“. Die Hinweise der Zutaten kommen automatisch dazu.</small></div>
         ${f('Bild (Adresse)', inp('imageUrl', v.imageUrl, 'placeholder="/media/… oder https://…"'))}
         ${f('Geschichte (optional)', ta('story', v.story), '', true)}
         <div class="f wide"><span>Für das Barteam</span></div>
         ${f('Glas oder Becher', html`<select name="gefaess"><option value="">– aus dem Material wählen –</option>${state.catalog.ingredients.filter((i) => i.art === 'material' || i.name === r.gefaess).map((i) => html`<option value="${i.name}" ${i.name === r.gefaess ? 'selected' : ''}>${i.name}${i.fuellmengeMl ? ` (${zahlText(i.fuellmengeMl)} ml)` : ''}${i.mehrweg ? ' · Mehrweg' : ''}</option>`)}</select>`, 'Zählt mit 1 Stück in den Wareneinsatz (Mehrweg nicht). Neue Gläser und Becher unter „Zutaten und Material“ als Material anlegen.')}
         ${f('Glas als Text (falls nicht in der Liste)', inp('glass', r.glass))}
         ${f('Garnitur', inp('garnish', r.garnish))}
+        ${f('Zubereitung', sel('zubereitung', ZUBEREITUNGEN.map(([value, label]) => ({ value, label })), r.zubereitung), 'Shaken, Rühren und Blenden verdünnen durch Schmelzwasser; das geht in den geschätzten Alkoholgehalt ein.')}
+        ${f('Werkzeug', inp('werkzeug', r.werkzeug, 'maxlength="200" placeholder="z. B. Shaker, Barlöffel, Stampfer"'))}
+        ${f('Zubereitungszeit in Sekunden', html`<input type="number" name="zeitSekunden" min="1" max="3600" value="${r.zeitSekunden || ''}" placeholder="z. B. 60">`, 'Für die Planung von Durchsatz und Personal.')}
+        <div class="f wide"><span>Eis (nur Bar und Planung, nie für Gäste)</span>
+          <table class="t"><thead><tr><th></th><th>Eis (aus Zutaten und Material)</th><th>Menge</th><th>Einheit</th></tr></thead><tbody>
+            ${[['eisGlas', 'Im Glas'], ['eisMixen', 'Zum Shaken oder Rühren']].map(([k, label]) => html`<tr><td>${label}</td><td><input type="text" name="${k}_name" value="${(r[k] && r[k].name) || ''}" list="zutatNamen" maxlength="80" placeholder="z. B. Crushed Ice"></td><td><input type="text" inputmode="decimal" name="${k}_menge" value="${mengeIn(r[k] && r[k].menge)}" style="width:5rem" placeholder="180"></td><td><input type="text" name="${k}_einheit" value="${(r[k] && r[k].einheit) || 'g'}" list="einheiten" maxlength="30" style="width:7rem"></td></tr>`)}
+          </tbody></table>
+          <small>Eis als Material mit Grundeinheit g anlegen, mit Einkaufspreis (z. B. Sack 2 kg). Einmal wiegen, wie viel in Glas oder Shaker passt; als Portion („Schaufel“, „Glas voll“) eintragen. Eis im Glas zählt bei der Füllmenge des Bechers mit.</small></div>
         ${f('Rezeptmengen (Text)', ta('amounts', r.amounts), 'Wird beim Speichern aus den Rezeptzeilen erzeugt, wenn welche da sind.', true)}
         ${f('Arbeitsschritte', ta('steps', r.steps, 3), '', true)}
         <div class="f wide"><span>Rezept mit Mengen (Grundlage der Kalkulation und der Cocktailmaschine)</span>
           <datalist id="zutatNamen">${state.catalog.ingredients.map((i) => html`<option value="${i.name}"></option>`)}</datalist>
           <datalist id="einheiten">${einheitenListe().map((x) => html`<option value="${x}"></option>`)}</datalist>
-          <table class="t"><thead><tr><th>Zutat</th><th>Menge</th><th>Einheit</th><th>Alkohol %</th><th></th></tr></thead><tbody data-ritems>${(r.items || []).map((it) => ritemRow(it))}</tbody></table>
-          <small>Einheit: ml, cl, l, g, kg, Stück oder eine Portion der Zutat (z. B. Sprühstoß), siehe „Zutaten und Einkaufspreise“.</small>
+          <table class="t"><thead><tr><th>Zutat</th><th>Menge</th><th>Einheit</th><th>Alkohol %</th><th>Gästen zeigen</th><th></th></tr></thead><tbody data-ritems>${(r.items || []).map((it) => ritemRow(it))}</tbody></table>
+          <small>Einheit: ml, cl, l, g, kg, Stück oder eine Portion der Zutat (z. B. Sprühstoß), siehe „Zutaten und Einkaufspreise“. Alkohol %: leer lassen, wenn bei der Zutat eingetragen. „Gästen zeigen“: nein z. B. für Zuckersirup, der nicht in der Zutatenliste für Gäste stehen soll.</small>
           <div><button type="button" class="btn btn-sm" data-act="catalog-add-ritem">+ Zutat</button></div></div>
         <div class="f wide"><span>Kalkulation (intern)</span></div>
         ${f('Einkaufspreis je Stück in € (Zukaufware)', money('purchaseCents', v.purchaseCents, 'z. B. 0,80'), 'Ersetzt die Rezeptkosten.')}
@@ -161,11 +175,31 @@
   }
   const einheitenListe = () => [...new Set(['ml', 'cl', 'l', 'g', 'kg', 'Stück', ...state.catalog.ingredients.flatMap((i) => (i.portionen || []).map((p) => p.name))])];
   const mengeIn = (v) => (v == null || v === '' || v === 0 ? '' : String(v).replace('.', ','));
-  const ritemRow = (it = {}) => html`<tr><td><input type="text" name="ri_name" value="${it.name || ''}" maxlength="80" placeholder="z. B. Weißer Rum" list="zutatNamen"></td><td><input type="text" inputmode="decimal" name="ri_menge" value="${mengeIn(it.menge)}" style="width:5rem" placeholder="4"></td><td><input type="text" name="ri_einheit" value="${it.einheit === 'stueck' ? 'Stück' : it.einheit || 'cl'}" list="einheiten" maxlength="30" style="width:7rem"></td><td><input type="number" name="ri_alc" min="0" max="100" value="${it.alcohol || ''}" style="width:5rem"><input type="hidden" name="ri_hand" value="${it.hand ? '1' : ''}"></td><td><button type="button" class="btn btn-sm btn-ghost" data-act="catalog-del-ritem" aria-label="Zeile entfernen">✕</button></td></tr>`;
+  const ritemRow = (it = {}) => html`<tr><td><input type="text" name="ri_name" value="${it.name || ''}" maxlength="80" placeholder="z. B. Weißer Rum" list="zutatNamen"></td><td><input type="text" inputmode="decimal" name="ri_menge" value="${mengeIn(it.menge)}" style="width:5rem" placeholder="4"></td><td><input type="text" name="ri_einheit" value="${it.einheit === 'stueck' ? 'Stück' : it.einheit || 'cl'}" list="einheiten" maxlength="30" style="width:7rem"></td><td><input type="number" name="ri_alc" min="0" max="100" value="${it.alcohol || ''}" style="width:5rem"><input type="hidden" name="ri_hand" value="${it.hand ? '1' : ''}"></td><td><select name="ri_gast"><option value="1">ja</option><option value="0" ${it.gast === false ? 'selected' : ''}>nein</option></select></td><td><button type="button" class="btn btn-sm btn-ghost" data-act="catalog-del-ritem" aria-label="Zeile entfernen">✕</button></td></tr>`;
   // Kalkulation kommt vom Planungsprogramm (eine Rechnung, katalog.js); view = { cost, calc, priceCents, vatRate }
   function productCalc(view) {
     if (!view || !view.cost) return html`<p class="small muted">Die Kalkulation erscheint beim Ausfüllen.</p>`;
-    return calcPanel(view.cost, view.calc, { priceCents: view.priceCents, vatRate: view.vatRate, feePercent: state.catalog.feePercent });
+    return html`${calcPanel(view.cost, view.calc, { priceCents: view.priceCents, vatRate: view.vatRate, feePercent: state.catalog.feePercent })}${gastPanel(view)}`;
+  }
+  // Was Gäste aus dem Rezept erfahren (berechnet aus den Zutaten, katalog.js gastInfo)
+  function gastPanel(view) {
+    const g = view.gast;
+    if (!g) return '';
+    const allergene = [...new Set([...(view.allergenCodes || []), ...g.allergenCodes])].map((c) => (ALLERGENS.find((a) => a.id === c) || {}).name).filter(Boolean);
+    const hinweise = g.additiveTexts;
+    const zutaten = (view.ingredients || []).length ? view.ingredients : g.zutatenVorschlag;
+    return html`<div class="stack" style="border-top:1px solid var(--line);margin-top:.6rem;padding-top:.5rem" data-gastbox>
+      <strong>Für Gäste (geht so ins Paket)</strong>
+      <table class="t calc-table"><tbody>
+        <tr><td>Zutaten</td><td>${zutaten.join(', ') || '–'}${(view.ingredients || []).length ? ' (von Hand)' : g.zutatenVorschlag.length ? ' (Vorschlag aus dem Rezept)' : ''}</td></tr>
+        <tr><td>Allergene</td><td>${allergene.join(', ') || 'keine angegeben'}</td></tr>
+        <tr><td>Hinweise</td><td>${hinweise.join(', ') || 'keine'}</td></tr>
+        <tr><td>Alkohol</td><td>${view.alcoholFree ? 'alkoholfrei' : g.alkoholVol > 0 ? `ca. ${String(g.alkoholVol).replace('.', ',')} % vol (geschätzt, mit Schmelzwasser)${String(view.alcoholNote || '').trim() ? ' · Hinweis von Hand hat Vorrang' : ''}` : '–'}</td></tr>
+      </tbody></table>
+      ${g.ohneAlkoholAngabe.length ? html`<p class="small muted" style="margin:0">Ohne Alkoholangabe: ${g.ohneAlkoholAngabe.join(', ')}. Bei der Zutat „% vol“ eintragen (0 für alkoholfrei).</p>` : ''}
+      ${g.warnungen.length ? html`<p class="small" style="color:var(--danger);margin:0">${g.warnungen.join(' ')}</p>` : ''}
+      ${!(view.ingredients || []).length && g.zutatenVorschlag.length ? html`<div><button type="button" class="btn btn-sm" data-act="gast-zutaten" data-names="${g.zutatenVorschlag.join('\n')}">Vorschlag in „Zutaten für Gäste“ übernehmen</button></div>` : ''}
+    </div>`;
   }
   let calcTimer = null;
   function refreshCalc(form) {
@@ -182,15 +216,20 @@
   function readProductForm(form) {
     const fd = new FormData(form);
     const get = (k) => String(fd.get(k) || '');
-    const names = fd.getAll('ri_name'); const mengen = fd.getAll('ri_menge'); const einheiten = fd.getAll('ri_einheit'); const alcs = fd.getAll('ri_alc'); const hands = fd.getAll('ri_hand');
-    const items = names.map((n, i) => ({ name: String(n).trim(), menge: Number(String(mengen[i]).replace(',', '.')) || 0, einheit: String(einheiten[i] || 'ml').trim() || 'ml', alcohol: Math.max(0, Number(alcs[i]) || 0), hand: !!hands[i] })).filter((x) => x.name);
+    const names = fd.getAll('ri_name'); const mengen = fd.getAll('ri_menge'); const einheiten = fd.getAll('ri_einheit'); const alcs = fd.getAll('ri_alc'); const hands = fd.getAll('ri_hand'); const gaeste = fd.getAll('ri_gast');
+    const items = names.map((n, i) => ({ name: String(n).trim(), menge: Number(String(mengen[i]).replace(',', '.')) || 0, einheit: String(einheiten[i] || 'ml').trim() || 'ml', alcohol: Math.max(0, Number(alcs[i]) || 0), hand: !!hands[i], gast: gaeste[i] !== '0' })).filter((x) => x.name);
     const num = (k) => (get(k) === '' ? null : Number(get(k)));
+    const eis = (k) => (get(`${k}_name`).trim() ? { name: get(`${k}_name`).trim(), menge: Number(get(`${k}_menge`).replace(',', '.')) || 0, einheit: get(`${k}_einheit`).trim() || 'g' } : null);
     const p = {
       name: get('name').trim(), kind: get('kind'), vatRate: get('vatRate') === '' ? null : Number(get('vatRate')), categoryName: get('categoryName'),
       shortDescription: get('shortDescription'), ingredients: get('ingredients').split(/\n|,/).map((x) => x.trim()).filter(Boolean), allergens: get('allergens'),
-      volume: get('volume'), alcoholFree: fd.get('alcoholFree') === 'on', alcoholNote: get('alcoholNote'), barcode: get('barcode'), allergenCodes: fd.getAll('allergenCodes'),
+      volume: get('volume'), alcoholFree: fd.get('alcoholFree') === 'on', alcoholNote: get('alcoholNote'), barcode: get('barcode'), allergenCodes: fd.getAll('allergenCodes'), additiveCodes: fd.getAll('additiveCodes'),
       imageUrl: get('imageUrl'), story: get('story'),
-      recipe: { gefaess: get('gefaess'), glass: get('glass'), garnish: get('garnish'), amounts: get('amounts'), steps: get('steps'), items },
+      recipe: {
+        gefaess: get('gefaess'), glass: get('glass'), garnish: get('garnish'), amounts: get('amounts'), steps: get('steps'), items,
+        zubereitung: get('zubereitung'), werkzeug: get('werkzeug'), zeitSekunden: num('zeitSekunden'),
+        eisGlas: eis('eisGlas'), eisMixen: eis('eisMixen'),
+      },
       purchaseCents: parseEuro(get('purchaseCents')), extraCostCents: parseEuro(get('extraCostCents')), targetCostPercent: num('targetCostPercent'), note: get('note'),
       priceCents: parseEuro(get('priceCents')), depositCents: parseEuro(get('depositCents')), sellerName: get('sellerName'), initialStock: num('initialStock'), maxPerOrder: num('maxPerOrder'),
     };
@@ -212,7 +251,7 @@
     const zutaten = c.ingredients.filter((i) => i.art !== 'material');
     const material = c.ingredients.filter((i) => i.art === 'material');
     const ingItem = (i) => html`<div class="list-item">
-        <div class="list-head"><h3>${i.name}</h3>${i.art === 'material' ? html`<span class="pill pill-muted">Material${i.mehrweg ? ' · Mehrweg' : ''}</span>` : ''}<span class="small muted">${EINHEIT_NAME[i.einheit]}${i.fuellmengeMl ? ` · fasst ${zahlText(i.fuellmengeMl)} ml` : ''}${(i.portionen || []).length ? ` · ${i.portionen.map((p) => `${p.name} = ${zahlText(p.menge)} ${EINHEIT_NAME[i.einheit]}`).join(', ')}` : ''} · ${(i.quellen || []).length} Quelle${(i.quellen || []).length === 1 ? '' : 'n'} · ${preisText(i)}</span>
+        <div class="list-head"><h3>${i.name}</h3>${i.art === 'material' ? html`<span class="pill pill-muted">Material${i.mehrweg ? ' · Mehrweg' : ''}</span>` : ''}<span class="small muted">${EINHEIT_NAME[i.einheit]}${i.fuellmengeMl ? ` · fasst ${zahlText(i.fuellmengeMl)} ml` : ''}${(i.portionen || []).length ? ` · ${i.portionen.map((p) => `${p.name} = ${zahlText(p.menge)} ${EINHEIT_NAME[i.einheit]}`).join(', ')}` : ''} · ${i.alkoholVol != null ? `${zahlText(i.alkoholVol)} % vol · ` : ''}${(i.zusatzstoffe || []).length ? `${i.zusatzstoffe.map((z) => (ZUSATZSTOFFE.find((a) => a.id === z) || {}).name).join(', ')} · ` : ''}${(i.quellen || []).length} Quelle${(i.quellen || []).length === 1 ? '' : 'n'} · ${preisText(i)}</span>
           <span class="spacer"></span><button class="btn btn-sm" data-ingedit="${i.id}">${state.ingOpen === i.id ? 'Zuklappen' : 'Bearbeiten'}</button></div>
         ${state.ingOpen === i.id ? ingredientForm(i) : ''}</div>`;
     return html`<section class="card stack"><div class="row"><h3 style="margin:0">Zutaten und Material (${c.ingredients.length})</h3><span class="spacer"></span>
@@ -237,8 +276,11 @@
         ${f('Art', html`<select name="art"><option value="zutat" ${v.art !== 'material' ? 'selected' : ''}>Zutat</option><option value="material" ${v.art === 'material' ? 'selected' : ''}>Material (Glas, Becher, Strohhalm …)</option></select>`)}
         ${f('Füllmenge in ml (nur Gefäße)', html`<input type="text" inputmode="decimal" name="fuellmengeMl" value="${zahlText(v.fuellmengeMl)}" placeholder="z. B. 300">`, 'Die Kalkulation warnt, wenn ein Rezept mehr enthält.')}
         <div class="f"><span>Mehrweg</span><label class="check"><input type="checkbox" name="mehrweg" ${v.mehrweg ? 'checked' : ''}> Mehrweg (Glas, Pfandbecher): zählt nicht in den Wareneinsatz</label></div>
+        ${f('Alkohol in % vol', html`<input type="text" inputmode="decimal" name="alkoholVol" value="${zahlText(v.alkoholVol)}" placeholder="z. B. 40, alkoholfrei 0">`, 'Daraus schätzt das Rezept den Alkoholgehalt für Gäste.')}
         ${f('Grundeinheit', html`<select name="einheit">${['ml', 'g', 'stueck'].map((x) => html`<option value="${x}" ${v.einheit === x ? 'selected' : ''}>${EINHEIT_NAME[x]}</option>`)}</select>`, 'Gebinde, Portionen und Rezeptzeilen werden darin gerechnet. cl und l passen zu ml, kg zu g.')}
       </div>
+      ${v.art === 'material' ? '' : html`<div class="f wide"><span>Allergene der Zutat</span>${checks('ing_allergene', ALLERGENS, v.allergene)}</div>
+      <div class="f wide"><span>Zusatzstoff-Hinweise der Zutat</span>${checks('ing_zusatz', ZUSATZSTOFFE, v.zusatzstoffe)}<small>Vom Etikett übernehmen, z. B. Tonic: Chinin; Blue Curaçao: Farbstoff. Rezepte mit dieser Zutat zeigen den Hinweis den Gästen.</small></div>`}
       <div class="f wide"><span>Eigene Portionen</span>
         <table class="t"><thead><tr><th>Name</th><th>entspricht (${eh})</th><th></th></tr></thead><tbody data-portionen>${(v.portionen || []).map((p) => portionRow(p))}</tbody></table>
         <div><button type="button" class="btn btn-sm" data-act="portion-add">+ Portion</button></div>
@@ -281,6 +323,7 @@
       kalkKey: kalk,
       zutat: {
         name: String(fd.get('name') || '').trim(), einheit: fd.get('einheit'), art: fd.get('art'), fuellmengeMl: num(fd.get('fuellmengeMl')), mehrweg: fd.get('mehrweg') === 'on',
+        alkoholVol: num(fd.get('alkoholVol')), allergene: fd.getAll('ing_allergene'), zusatzstoffe: fd.getAll('ing_zusatz'),
         portionen: pn.map((name, x) => ({ name, menge: num(pm[x]) })).filter((p) => String(p.name).trim()),
         quellen,
         kalkulation: { quelleId: null, gebinde: num(fd.get('handGebinde')), preisCents: parseEuro(fd.get('handPreis')) },
@@ -334,6 +377,7 @@
       if (ds.act === 'catalog-new') { state.catalogOpen = 'new'; render(); return; }
       if (ds.act === 'catalog-cancel') { state.catalogOpen = null; render(); return; }
       if (ds.catalogedit) { state.catalogOpen = state.catalogOpen === ds.catalogedit ? null : ds.catalogedit; render(); return; }
+      if (ds.act === 'gast-zutaten') { const form = b.closest('form'); form.querySelector('[name=ingredients]').value = ds.names; form.dispatchEvent(new Event('input', { bubbles: true })); return; }
       if (ds.act === 'catalog-add-ritem') { b.closest('form').querySelector('[data-ritems]').insertAdjacentHTML('beforeend', String(ritemRow())); return; }
       if (ds.act === 'catalog-del-ritem') { const form = b.closest('form'); b.closest('tr').remove(); form.dispatchEvent(new Event('input', { bubbles: true })); return; }
       if (ds.act === 'ingredient-new') { state.ingOpen = 'new'; render(); return; }

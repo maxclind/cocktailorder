@@ -148,6 +148,15 @@ Max: Einheiten ml, g und Stück mit Umrechnung; mehrere Einkaufsquellen je Zutat
 * Kalkulation im Rezeptformular über `POST /api/kalkulation` (speichert nichts), damit Seite und Paket dieselbe Rechnung nutzen.
 * CSV: Kopfzeile Pflicht (Zutat, Gebinde, Preis), Trenner aus der Kopfzeile erkannt, Anführungszeichen erlaubt, höchstens 1000 Zeilen. Zuordnung der Zutat über den Namen (innerhalb der Planung), Quelle gleich = gleicher Händler und gleiches Gebinde. Neue Zutat: erste Quelle wird Kalkulationspreis; vorhandene Zutat ohne Preis mit erster Quelle ebenso. Vorschau und Import rechnen dasselbe; der Import speichert nur geänderte Zutaten.
 
+## Planung, Etappe 2b: Eis, Zubereitung, Hinweise für Gäste (Version 1.20.0, Max 2026-12-13)
+Max: Eis (Menge und Art) gehört ins Rezept, aber nicht in die Beschreibung für Gäste; Plan-Doc „Rezept: was Gäste sehen, was Planung und Bar brauchen“, gewählt „Zwei Eiszeilen, jetzt als 2b“.
+* Rezept: `zubereitung` (bauen/shaken/ruehren/blenden/maschine), `eisGlas` und `eisMixen` je `{name, menge, einheit}` (Eis aus den Zutaten, meist Material in g), `werkzeug`, `zeitSekunden`; Rezeptzeile `gast` (Standard true). Eis steht nie in `items`, damit Maschine und Zutatenliste es nicht sehen.
+* Eis im Glas belegt bei der Füllmengen-Prüfung 1,1 ml je g (Annahme; Eis ist leichter als Wasser, Hohlräume bleiben unberücksichtigt). Eis in Stück (Eiskugel) zählt dort nicht.
+* Geschätzter Alkoholgehalt = Σ(ml × % vol) / (ml × (1 + Verdünnung)); Verdünnung Richtwerte Shaken 25 %, Rühren 20 %, Blenden 30 %, sonst 0. Auf 0,5 gerundet. Nur ein Hinweis („ca.“), keine Pflichtangabe; ein Alkoholhinweis von Hand hat Vorrang.
+* Zutat: `allergene[]`, `zusatzstoffe[]`, `alkoholVol`. Liste der Zusatzstoff-Hinweise im Vertrag (`vertrag/paket.js` ZUSATZSTOFFE) nach § 5 LMZDV und Merkblättern der Lebensmittelüberwachung (Chinin, Koffein, Azofarbstoff-Warnhinweis). Keine Rechtsberatung.
+* Paket: `allergenCodes`/`additiveCodes` = Vereinigung von Hand und aus den Zutaten (eine Zutat kann nichts wegnehmen); `ingredients` nur aus dem Vorschlag, wenn von Hand leer. Eis, Zubereitung und Werkzeug kommen als Text in `recipe.amounts` bzw. `recipe.steps`, damit der Veranstaltungsserver dafür keine neuen Felder braucht. Neues Paketfeld `additiveCodes` bleibt Format 1 (fehlt es, gilt []).
+* Veranstaltung: Artikel `additiveCodes`, Gäste sehen die Texte (`additiveTexts` in der öffentlichen Ansicht). Kein Pflicht-Check wie bei Allergenen der Speisen.
+
 ## Pfand, Beleg, DATEV, Barcode-Scanner (Version 1.16.0, Max 2026-12-12)
 - Max hat aus der SumUp-Vergleichsliste Pfand, DATEV-Export, digitalen Beleg und Barcode-Scanner gewählt, Bezahlen am Gästehandy (2,5 %) bewusst nicht.
 - **Pfand nur auf die Karte zurück, nie bar.** Sonst nähme die App Bargeld an und wäre eine Kasse mit TSE-Pflicht. Deshalb gibt es Pfand nur gegen Beleg oder Bestellnummer zurück (auf die Karte der Bestellung); Becher ohne Beleg: kein Geld. Teil-Erstattung über SumUp (`/v0.1/me/refund`), sonst am Kartengerät mit Bestätigung in der App.

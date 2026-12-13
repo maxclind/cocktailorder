@@ -13,7 +13,7 @@
     { id: 'perDrink', title: 'Sponsoren pro Drink festlegen', help: 'Jeder Drink bekommt eine oder mehrere Organisationen.' },
   ];
   // Leerer Drink (gleiche Felder wie emptyDrink im Server)
-  const newDrink = () => ({ id: `drk_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: '', categoryId: state.draft && state.draft.categories[0] ? state.draft.categories[0].id : null, shortDescription: '', ingredients: [], allergens: '', alcoholFree: false, alcoholNote: '', imageUrl: '', story: '', recipe: { amounts: '', steps: '', garnish: '', glass: '', items: [] }, status: 'hidden', soldOut: false, sponsorOrgIds: [], kind: 'drink', stationId: 'bar', stock: null, initialStock: null, priceCents: null, vatRate: null, sellerOrgId: null, maxPerOrder: null, allergenCodes: [], depositCents: null, barcode: '', catalogId: null, catalogRev: null, costCents: null });
+  const newDrink = () => ({ id: `drk_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: '', categoryId: state.draft && state.draft.categories[0] ? state.draft.categories[0].id : null, shortDescription: '', ingredients: [], allergens: '', alcoholFree: false, alcoholNote: '', imageUrl: '', story: '', recipe: { amounts: '', steps: '', garnish: '', glass: '', items: [] }, status: 'hidden', soldOut: false, sponsorOrgIds: [], kind: 'drink', stationId: 'bar', stock: null, initialStock: null, priceCents: null, vatRate: null, sellerOrgId: null, maxPerOrder: null, allergenCodes: [], additiveCodes: [], depositCents: null, barcode: '', catalogId: null, catalogRev: null, costCents: null });
   const CBY = window.CB_COCKTAILBERRY;
   // Rezeptzeilen geändert → Mengentext für die Bar neu erzeugen
   const syncRecipeText = (dr) => { if (dr.recipe && (dr.recipe.items || []).length) dr.recipe.amounts = CBY.amountsText(dr.recipe.items); };
@@ -21,6 +21,8 @@
   // 14 Hauptallergene nach LMIV (gleiche Liste wie server/domain.js)
   const KINDS = [{ id: 'drink', label: 'Getränk', vatRate: 19 }, { id: 'snack', label: 'Snack', vatRate: 7 }, { id: 'food', label: 'Speise', vatRate: 7 }, { id: 'merch', label: 'Fanartikel', vatRate: 19 }];
   const ALLERGENS = [['gluten', 'Gluten'], ['crustaceans', 'Krebstiere'], ['eggs', 'Eier'], ['fish', 'Fisch'], ['peanuts', 'Erdnüsse'], ['soy', 'Soja'], ['milk', 'Milch'], ['nuts', 'Schalenfrüchte'], ['celery', 'Sellerie'], ['mustard', 'Senf'], ['sesame', 'Sesam'], ['sulphites', 'Sulfite'], ['lupin', 'Lupinen'], ['molluscs', 'Weichtiere']].map(([id, name]) => ({ id, name }));
+  // Zusatzstoff-Hinweise für Gäste (gleiche Kennungen wie vertrag/paket.js ZUSATZSTOFFE)
+  const ZUSATZSTOFFE = [['farbstoff', 'Farbstoff'], ['azofarbstoff', 'Azofarbstoff'], ['konservierung', 'Konservierungsstoff'], ['antioxidation', 'Antioxidationsmittel'], ['suessungsmittel', 'Süßungsmittel'], ['phenylalanin', 'Aspartam'], ['chinin', 'Chinin'], ['koffein', 'Koffein'], ['koffeinHoch', 'Koffein über 150 mg/l']].map(([id, name]) => ({ id, name }));
   // Grundentscheidungen der Veranstaltung (Grunddaten, ganz oben). Spende nutzt settings.donation.enabled.
   const feat = (d = state.draft) => {
     const f0 = (d && d.settings && d.settings.features) || {};
@@ -563,6 +565,7 @@
             ${f('Höchstens pro Bestellung', num(`drinks.#${dr.id}.maxPerOrder`, 'min="1" placeholder="ohne Grenze"'))}
             ${f('Startbestand für neue Veranstaltungen', num(`drinks.#${dr.id}.initialStock`, 'min="0" placeholder="unbegrenzt"'), 'Wird beim Duplizieren als Bestand gesetzt.')}
             ${dr.kind === 'merch' ? '' : html`<div class="f wide"><span>Allergene (LMIV, zusätzlich zum Freitext)${['snack', 'food'].includes(dr.kind) ? ' · Pflicht bei Speisen' : ''}</span><div class="row" style="flex-wrap:wrap;gap:.2rem .9rem">${ALLERGENS.map((a) => html`<label class="check"><input type="checkbox" data-allergen="${dr.id}" value="${a.id}" ${(dr.allergenCodes || []).includes(a.id) ? 'checked' : ''}> ${a.name}</label>`)}</div></div>`}
+            ${dr.kind === 'merch' ? '' : html`<div class="f wide"><span>Zusatzstoff-Hinweise für Gäste (z. B. Tonic: Chinin)</span><div class="row" style="flex-wrap:wrap;gap:.2rem .9rem">${ZUSATZSTOFFE.map((a) => html`<label class="check"><input type="checkbox" data-additive="${dr.id}" value="${a.id}" ${(dr.additiveCodes || []).includes(a.id) ? 'checked' : ''}> ${a.name}</label>`)}</div></div>`}
             ${drinkCalcBlock(dr, fe)}
             <div class="f wide"><div class="row"><span class="muted small">Ausverkauft und Bestand steuert die Bar live unter „Verfügbarkeit“.</span><span class="spacer"></span><button class="btn btn-sm btn-ghost" data-drinkremove="${dr.id}">${(dr.kind || 'drink') === 'drink' ? 'Drink' : 'Artikel'} löschen</button></div></div>
           </div>` : ''}
@@ -1496,6 +1499,16 @@ Bis bald am Stand!`;
         CB.toast(`CocktailBerry: ${r.updated.length} Drinks ergänzt, ${r.added.length} neu (ausgeblendet). Bitte prüfen und speichern.`, 'ok', 7000);
       } catch (err) { CB.toast(`Import nicht möglich: ${err.message}`, 'error', 7000); }
       el.value = '';
+      return;
+    }
+    if (el.dataset.additive) {
+      const dr = state.draft.drinks.find((x) => x.id === el.dataset.additive);
+      if (dr) {
+        const set = new Set(dr.additiveCodes || []);
+        if (el.checked) set.add(el.value); else set.delete(el.value);
+        dr.additiveCodes = [...set];
+        changed();
+      }
       return;
     }
     if (el.dataset.allergen) {

@@ -205,6 +205,7 @@ Preise, Verkäufer und Bezahlung erscheinen erst, wenn unter „Grunddaten“ **
 ## Felder pro Artikel (unter „Drinks & Kategorien“)
 - **Art:** Getränk, Snack, Speise oder Fanartikel. Beim Wählen setzt die App den üblichen Steuersatz, wenn noch keiner gewählt ist: Getränke und Fanartikel 19 %, Snacks und Speisen 7 % (Stand 2026, mit der Steuerberatung abstimmen). Fanartikel haben statt Zutaten optionale Details (z. B. Material, Größen) und keine Allergene.
 - **Allergene:** Bei Snacks und Speisen Pflicht (LMIV). Die angekreuzten Allergene sehen Gäste mit Namen auf der Karte und im Artikel. Ohne Allergene bei „Hinweise zu Allergenen“ „keine“ eintragen, sonst warnt die Prüfung.
+- **Zusatzstoff-Hinweise:** z. B. Chinin bei Tonic, Farbstoff bei Blue Curaçao, Koffein bei Cola. Gäste sehen „chininhaltig“, „mit Farbstoff“ usw. unter den Allergenen. Kommen mit dem Veranstaltungspaket aus der Planung oder werden hier angekreuzt.
 - Gäste sehen bei Artikeln ohne Drink keine Drink-Wörter: Der Knopf heißt „Auswählen“ und „Jetzt bestellen“, am Handy steht „Deine Bestellung ist abholbereit“. Nur reine Drink-Bestellungen heißen „Drink bestellen“ und „Dein Drink“.
 - Für Fanartikel und Speisen am besten eigene Kategorien anlegen (z. B. „Essen“, „Fanartikel“), damit Gäste sie oben als Reiter finden. Sponsortexte für alles außer Getränken stehen unter „Texte“.
 - **Preis** in Euro, leer = kostenlos. Kostenpflichtige Artikel brauchen einen **Verkäufer** (die Organisation, die einnimmt) und werden nicht gesponsert, außer bei der Sponsorregel „pro Drink“.
@@ -319,7 +320,20 @@ Gäste wählen am iPad und Handy Größe und Stärke, wenn mehr als ein Eintrag 
 - **Einkaufsquellen**: beliebig viele je Zutat, mit Händler, Gebinde, Preis, Link, Stand und Notiz.
 - **Kalkulationspreis**: entweder eine Quelle wählen („Kalk.“), dann rechnet die Kalkulation mit deren Preis und folgt späteren Preisänderungen dieser Quelle, oder **Preis von Hand** (Gebinde und Preis) einmal festlegen.
 - Rezeptzutaten ohne Eintrag in der Liste zeigt die Seite oben an; **anlegen** legt sie leer an.
+- **Allergene, Zusatzstoff-Hinweise und Alkohol in % vol** einmal an der Zutat eintragen, vom Etikett: z. B. Tonic → Chinin, Blue Curaçao → Farbstoff, Sahnelikör → Milch, Gin 40 % vol, Saft 0 % vol. Jedes Rezept mit dieser Zutat zeigt es dann den Gästen.
 - **Material** (Gläser, Becher, Strohhalme, Servietten) pflegst du wie Zutaten, mit Quellen und Preis: **+ Neues Material** (Grundeinheit Stück). Gefäße haben zusätzlich **Füllmenge** und **Mehrweg**. Im Rezept unter „Glas oder Becher“ das Gefäß wählen: Es zählt mit 1 Stück in den Wareneinsatz, Mehrweg zählt nicht. Enthält das Rezept mehr, als das Gefäß fasst, zeigt die Kalkulation einen Hinweis. Strohhalm und Co. kannst du als Rezeptzeile mit „1 Stück“ eintragen.
+
+## Eis, Zubereitung und Werkzeug
+- **Eis** als Material mit Grundeinheit **g** anlegen (z. B. „Crushed Ice“, „Eiswürfel“), mit Einkaufspreis je Sack. Einmal wiegen, wie viel in Glas oder Shaker passt, und als Portion eintragen, z. B. „Schaufel = 180 g“ oder „Glas voll = 150 g“.
+- Im Rezept unter **Eis** zwei Zeilen: **Im Glas** (bleibt im Getränk) und **Zum Shaken oder Rühren** (wird danach weggeworfen). Beide zählen in den Wareneinsatz und später in den Einkauf. Eis im Glas zählt bei der Füllmenge des Bechers mit (etwa 1,1 ml je g); passt nicht alles hinein, zeigt die Kalkulation einen Hinweis.
+- Eis erscheint nie bei den Gästen, nur an der Bar: Im Paket steht es hinter den Mengen, z. B. „Eis im Glas: 1 Schaufel Crushed Ice (ca. 180 g)“.
+- **Zubereitung** (Im Glas bauen, Shaken, Rühren, Blenden, Cocktailmaschine) und **Werkzeug** stehen an der Bar vor den Arbeitsschritten. Shaken, Rühren und Blenden verdünnen durch Schmelzwasser (Richtwerte 25 %, 20 %, 30 %); das geht in den geschätzten Alkoholgehalt ein. Die **Zubereitungszeit** ist für die spätere Planung von Durchsatz und Personal.
+
+## Was Gäste sehen
+Unter der Kalkulation steht **Für Gäste (geht so ins Paket)**:
+- **Zutaten:** die Liste von Hand, sonst ein Vorschlag aus den Rezeptzeilen. Je Zeile „Gästen zeigen“ ja/nein, z. B. nein für Zuckersirup. Eis, Gefäß und Material stehen nie darin. **Vorschlag übernehmen** füllt „Zutaten für Gäste“ zum Weiterbearbeiten.
+- **Allergene** und **Hinweise** (z. B. „chininhaltig“, „mit Farbstoff“): die der Zutaten plus die von Hand angekreuzten. Offen ausgeschenkte Getränke brauchen diese Hinweise vor dem Kauf; im Zweifel mit der Lebensmittelüberwachung abstimmen.
+- **Alkohol:** geschätzt aus % vol der Zutaten und Schmelzwasser. Ist kein Alkoholhinweis von Hand eingetragen, kommt „ca. 7,5 % vol“ als Hinweis ins Paket. Ist das Rezept als alkoholfrei markiert, enthält aber Alkohol, steht eine Warnung da.
 
 ## Preise aus CSV importieren
 Für recherchierte Preise, z. B. eine Liste, die Claude im Projekt zusammenstellt. Kopfzeile \`Zutat;Händler;Gebinde;Einheit;Preis;Link;Datum;Notiz\` (Pflicht: Zutat, Gebinde, Preis; optional Art = Zutat oder Material; Trenner Semikolon, Komma oder Tab), eine Zeile je Angebot, z. B. \`Weißer Rum;Metro;0,7;l;14,99;https://…;13.12.2026;\`.

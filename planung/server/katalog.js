@@ -39,11 +39,12 @@ function emptyProduct() {
     ingredients: [],
     allergens: '',
     allergenCodes: [],
+    additiveCodes: [], // Zusatzstoff-Hinweise von Hand; die der Zutaten kommen beim Paket dazu
     alcoholFree: false,
     alcoholNote: '',
     imageUrl: '',
     story: '',
-    recipe: { amounts: '', steps: '', garnish: '', glass: '', gefaess: '', items: [] },
+    recipe: { amounts: '', steps: '', garnish: '', glass: '', gefaess: '', items: [], zubereitung: '', eisGlas: null, eisMixen: null, werkzeug: '', zeitSekunden: null },
     viaMachine: true,
     kind: 'drink',
     volume: '',
@@ -63,16 +64,43 @@ function emptyProduct() {
   };
 }
 
+// Zubereitungsart: Name für die Bar und geschätzte Verdünnung durch Schmelzwasser (Anteil der
+// Flüssigkeit), daraus der Alkoholgehalt im Glas. Richtwerte, Bauen und Maschine ohne Verdünnung.
+const ZUBEREITUNGEN = {
+  bauen: { name: 'Im Glas bauen', verduennung: 0 },
+  shaken: { name: 'Shaken', verduennung: 0.25 },
+  ruehren: { name: 'Rühren', verduennung: 0.2 },
+  blenden: { name: 'Blenden', verduennung: 0.3 },
+  maschine: { name: 'Cocktailmaschine', verduennung: 0 },
+};
+const EIS_ML_JE_G = 1.1; // Eis im Glas verdrängt etwa 1,1 ml je g (Füllmengen-Prüfung)
+
+// Eiszeile: Eis aus den Zutaten (meist Material in g), Menge mit Einheit oder Portion („Schaufel“)
+function normalizeEis(e) {
+  if (!e || typeof e !== 'object') return null;
+  const name = str(e.name, 80).trim();
+  const menge = Z.zahl(e.menge);
+  if (!name || !(menge > 0)) return null;
+  return { name, menge: Math.min(Math.round(menge * 1000) / 1000, 100000), einheit: str(e.einheit || 'g', 30).trim() || 'g' };
+}
+
 // Rezeptzeilen der Planung: Menge mit Einheit (ml, cl, l, g, kg, Stück oder eine Portion der Zutat,
-// z. B. „Sprühstoß“). Ältere Zeilen mit amountMl werden zu Menge in ml.
+// z. B. „Sprühstoß“). Ältere Zeilen mit amountMl werden zu Menge in ml. gast = Zeile erscheint im
+// Vorschlag „Zutaten für Gäste“ (Standard ja). Eis steht nie in den Zeilen, sondern in eisGlas/eisMixen.
 function normalizeRecipe(r) {
   const x = r && typeof r === 'object' ? r : {};
+  const zeit = Math.floor(Number(x.zeitSekunden));
   return {
     amounts: str(x.amounts, 2000),
     steps: str(x.steps, 4000),
     garnish: str(x.garnish, 200),
     glass: str(x.glass, 100),
     gefaess: str(x.gefaess, 80).trim(), // Glas oder Becher aus dem Material (Name), zählt mit 1 Stück in den Wareneinsatz
+    zubereitung: ZUBEREITUNGEN[x.zubereitung] ? x.zubereitung : '',
+    eisGlas: normalizeEis(x.eisGlas), // bleibt im Getränk: Kosten, Einkauf, Füllmenge
+    eisMixen: normalizeEis(x.eisMixen), // zum Shaken oder Rühren, danach weg: Kosten und Einkauf
+    werkzeug: str(x.werkzeug, 200).trim(),
+    zeitSekunden: x.zeitSekunden !== '' && x.zeitSekunden != null && zeit > 0 ? Math.min(zeit, 3600) : null,
     items: (Array.isArray(x.items) ? x.items : []).slice(0, 30).map((i) => {
       const legacy = i && i.menge == null && i.amountMl != null;
       const menge = Z.zahl(legacy ? i.amountMl : i && i.menge);
@@ -82,6 +110,7 @@ function normalizeRecipe(r) {
         einheit: str(legacy ? 'ml' : (i && i.einheit) || 'ml', 30).trim() || 'ml',
         alcohol: Math.max(0, Math.min(100, Number(i && i.alcohol) || 0)),
         hand: !!(i && i.hand),
+        gast: !(i && i.gast === false),
       };
     }).filter((i) => i.name),
   };
@@ -98,6 +127,7 @@ function normalizeProduct(input, prev) {
   set('ingredients', (v) => (Array.isArray(v) ? v : String(v || '').split(/\n|,/)).map((s) => str(s, 80).trim()).filter(Boolean).slice(0, 40));
   set('allergens', (v) => str(v, 300));
   set('allergenCodes', (v) => [...new Set((Array.isArray(v) ? v : []).filter((c) => V.ALLERGEN_IDS.includes(c)))]);
+  set('additiveCodes', (v) => [...new Set((Array.isArray(v) ? v : []).filter((c) => V.ZUSATZSTOFF_IDS.includes(c)))]);
   set('alcoholFree', (v) => !!v);
   set('alcoholNote', (v) => str(v, 120));
   set('imageUrl', (v) => str(v, 500));
@@ -154,27 +184,31 @@ function normalizeIngredients(list) {
 function costOf(entity, ingredients = []) {
   const byName = new Map(ingredients.map((i) => [norm(i.name), Z.normalizeIngredient(i)]));
   const extra = Number.isInteger(entity.extraCostCents) ? entity.extraCostCents : null;
+  const rezept = normalizeRecipe(entity.recipe);
   const missing = [];
   const einheitFehler = [];
   const hinweise = [];
   let recipeCents = null;
+  let eisCents = null;
   let source = 'none';
   if (Number.isInteger(entity.purchaseCents)) {
     source = 'purchase';
   } else {
-    const items = normalizeRecipe(entity.recipe).items.filter((i) => i.menge > 0);
-    for (const it of items) {
+    const zeilen = [...rezept.items.filter((i) => i.menge > 0), ...[rezept.eisGlas, rezept.eisMixen].filter(Boolean).map((e) => ({ ...e, eis: true }))];
+    for (const it of zeilen) {
       const ing = byName.get(norm(it.name));
       const preis = ing && Z.kalkPreis(ing);
       if (!preis) { missing.push(it.name); continue; }
       const m = Z.inGrundeinheit(it.menge, it.einheit, ing);
       if (m.fehler) { einheitFehler.push(`${it.name}: ${m.fehler}`); missing.push(it.name); continue; }
-      recipeCents = (recipeCents || 0) + (m.menge * preis.preisCents) / preis.gebinde;
+      const c = (m.menge * preis.preisCents) / preis.gebinde;
+      recipeCents = (recipeCents || 0) + c;
+      if (it.eis) eisCents = (eisCents || 0) + c;
     }
     if (recipeCents != null) { recipeCents = Math.round(recipeCents); source = 'recipe'; }
+    if (eisCents != null) eisCents = Math.round(eisCents);
   }
   // Gefäß: 1 Stück aus dem Material, Mehrweg zählt nicht
-  const rezept = normalizeRecipe(entity.recipe);
   let gefaessCents = null;
   if (rezept.gefaess) {
     const g = byName.get(norm(rezept.gefaess));
@@ -183,17 +217,81 @@ function costOf(entity, ingredients = []) {
     else if (!preis) missing.push(rezept.gefaess);
     else if (g.einheit !== 'stueck') einheitFehler.push(`${g.name}: Gefäß braucht die Grundeinheit Stück`);
     else gefaessCents = Math.round(preis.preisCents / preis.gebinde);
-    const ml = rezept.items.reduce((sum, it) => {
-      const m = Z.inGrundeinheit(it.menge, it.einheit, byName.get(norm(it.name)));
-      const istMl = !m.fehler && (byName.get(norm(it.name)) ? byName.get(norm(it.name)).einheit === 'ml' : m.basis === 'ml');
-      return sum + (istMl ? m.menge : 0);
-    }, 0);
-    if (g && g.fuellmengeMl && ml > g.fuellmengeMl) hinweise.push(`Rezept hat ${Math.round(ml)} ml, ${g.name} fasst ${g.fuellmengeMl} ml.`);
+    const ml = fluessigMl(rezept, byName);
+    const eisG = eisGramm(rezept.eisGlas, byName);
+    const belegt = ml + eisG * EIS_ML_JE_G;
+    if (g && g.fuellmengeMl && belegt > g.fuellmengeMl) {
+      hinweise.push(eisG
+        ? `Rezept hat ${Math.round(ml)} ml und ${Math.round(eisG)} g Eis (zusammen etwa ${Math.round(belegt)} ml), ${g.name} fasst ${g.fuellmengeMl} ml.`
+        : `Rezept hat ${Math.round(ml)} ml, ${g.name} fasst ${g.fuellmengeMl} ml.`);
+    }
   }
   const baseCents = source === 'purchase' ? entity.purchaseCents : recipeCents;
   const parts = [baseCents, extra, gefaessCents];
   const costCents = parts.every((x) => x == null) ? null : parts.reduce((a, x) => a + (x || 0), 0);
-  return { costCents, baseCents, extraCents: extra, gefaessCents, recipeCents, source, missing, einheitFehler, hinweise };
+  return { costCents, baseCents, extraCents: extra, gefaessCents, eisCents, recipeCents, source, missing, einheitFehler, hinweise };
+}
+
+// Flüssigkeit eines Rezepts in ml (Zeilen, deren Zutat in ml gemessen wird)
+function fluessigMl(rezept, byName) {
+  return rezept.items.reduce((sum, it) => {
+    const ing = byName.get(norm(it.name));
+    const m = Z.inGrundeinheit(it.menge, it.einheit, ing);
+    const istMl = !m.fehler && (ing ? ing.einheit === 'ml' : m.basis === 'ml');
+    return sum + (istMl ? m.menge : 0);
+  }, 0);
+}
+// Eis einer Eiszeile in g (0, wenn die Eiszutat nicht in g gemessen wird, z. B. Eiskugel in Stück)
+function eisGramm(eis, byName) {
+  if (!eis) return 0;
+  const ing = byName.get(norm(eis.name));
+  const m = Z.inGrundeinheit(eis.menge, eis.einheit, ing);
+  const istG = !m.fehler && (ing ? ing.einheit === 'g' : m.basis === 'g');
+  return istG ? m.menge : 0;
+}
+
+// Was Gäste aus dem Rezept erfahren, berechnet aus den Zutaten: Allergene, Zusatzstoff-Hinweise,
+// geschätzter Alkoholgehalt und ein Vorschlag für „Zutaten für Gäste“. Eis, Gefäß und Material
+// erscheinen dort nie. Nur Vorschläge: Beim Paket werden Allergene und Hinweise mit denen von Hand
+// vereint, die Zutatenliste nur genommen, wenn keine von Hand eingetragen ist.
+function gastInfo(entity, ingredients = []) {
+  const byName = new Map(ingredients.map((i) => [norm(i.name), Z.normalizeIngredient(i)]));
+  const rezept = normalizeRecipe(entity.recipe);
+  const allergene = new Set();
+  const zusatzstoffe = new Set();
+  const zutaten = [];
+  const ohneAlkoholAngabe = [];
+  let ml = 0;
+  let alkMl = 0;
+  for (const it of rezept.items) {
+    const ing = byName.get(norm(it.name));
+    if (ing) {
+      ing.allergene.forEach((a) => allergene.add(a));
+      ing.zusatzstoffe.forEach((z) => zusatzstoffe.add(z));
+    }
+    if (it.gast && !(ing && ing.art === 'material') && !zutaten.some((n) => norm(n) === norm(it.name))) zutaten.push(it.name);
+    const m = Z.inGrundeinheit(it.menge, it.einheit, ing);
+    const istMl = !m.fehler && (ing ? ing.einheit === 'ml' : m.basis === 'ml');
+    if (!istMl || !(m.menge > 0)) continue;
+    ml += m.menge;
+    const vol = ing && ing.alkoholVol != null ? ing.alkoholVol : it.alcohol;
+    if ((!ing || ing.alkoholVol == null) && !it.alcohol) ohneAlkoholAngabe.push(it.name);
+    alkMl += (m.menge * (vol || 0)) / 100;
+  }
+  const verduennung = (ZUBEREITUNGEN[rezept.zubereitung] || { verduennung: 0 }).verduennung;
+  const alkoholVol = ml > 0 ? Math.round(((alkMl / (ml * (1 + verduennung))) * 100) * 2) / 2 : null;
+  const warnungen = [];
+  if (entity.alcoholFree && alkMl > 0) warnungen.push('Als alkoholfrei markiert, aber Zutaten enthalten Alkohol.');
+  if (!entity.alcoholFree && ml > 0 && alkMl === 0 && !ohneAlkoholAngabe.length) warnungen.push('Keine Zutat enthält Alkohol. Als alkoholfrei markieren?');
+  return {
+    allergenCodes: V.ALLERGEN_IDS.filter((a) => allergene.has(a)),
+    additiveCodes: V.ZUSATZSTOFF_IDS.filter((z) => zusatzstoffe.has(z)),
+    additiveTexts: V.ZUSATZSTOFFE.filter((z) => zusatzstoffe.has(z.id) || (entity.additiveCodes || []).includes(z.id)).map((z) => z.text), // mit denen von Hand, so sehen es Gäste
+    alkoholVol: alkMl > 0 ? alkoholVol : ml > 0 ? 0 : null,
+    ohneAlkoholAngabe,
+    zutatenVorschlag: zutaten,
+    warnungen,
+  };
 }
 
 // Kalkulation für einen Brutto-Preis. Rundung auf Cent; Quote mit einer Nachkommastelle.
@@ -217,7 +315,7 @@ function calc({ priceCents, vatRate, costCents, feePercent = DEFAULT_FEE_PERCENT
 
 function productView(p, ingredients, feePercent) {
   const cost = costOf(p, ingredients);
-  return { ...p, cost, calc: calc({ priceCents: p.priceCents, vatRate: p.vatRate, costCents: cost.costCents, feePercent, targetCostPercent: p.targetCostPercent }) };
+  return { ...p, cost, gast: gastInfo(p, ingredients), calc: calc({ priceCents: p.priceCents, vatRate: p.vatRate, costCents: cost.costCents, feePercent, targetCostPercent: p.targetCostPercent }) };
 }
 
 const pick = (obj, keys) => Object.fromEntries(keys.map((k) => [k, structuredClone(obj[k] === undefined ? null : obj[k])]));
@@ -273,8 +371,17 @@ function mengenTextAus(items) {
   }).join(', ');
 }
 
+// Eiszeile als Text für die Bar: „Eis im Glas: 1 Schaufel Crushed Ice (ca. 180 g)“
+function eisText(label, eis, byName) {
+  if (!eis) return '';
+  const g = eisGramm(eis, byName);
+  const portion = !Z.einheitKey(eis.einheit);
+  return `${label}: ${Z.mengenText(eis.menge, eis.einheit)} ${eis.name}${portion && g ? ` (ca. ${Math.round(g)} g)` : ''}`;
+}
+
 // Rezept in der Form der Veranstaltung (vertrag/paket.js: Zeilen in ganzen ml für Kalkulation am
 // Stand und Cocktailmaschine). Zeilen in g, Stück oder unter 1 ml werden „von Hand“ mit 0 ml.
+// Eis, Zubereitungsart und Werkzeug kommen als Text dazu, damit die Bar sie ohne neue Felder sieht.
 function rezeptFuerVeranstaltung(recipe, ingredients) {
   const r = normalizeRecipe(recipe);
   const byName = new Map((ingredients || []).map((i) => [norm(i.name), Z.normalizeIngredient(i)]));
@@ -283,9 +390,13 @@ function rezeptFuerVeranstaltung(recipe, ingredients) {
     const m = Z.inGrundeinheit(it.menge, it.einheit, ing);
     const istMl = !m.fehler && (ing ? ing.einheit === 'ml' : m.basis === 'ml');
     const ml = istMl ? Math.round(m.menge) : 0;
-    return { name: it.name, amountMl: ml, alcohol: it.alcohol, hand: it.hand || ml < 1 };
+    const alcohol = ing && ing.alkoholVol != null ? ing.alkoholVol : it.alcohol;
+    return { name: it.name, amountMl: ml, alcohol, hand: it.hand || ml < 1 };
   });
-  return { amounts: r.amounts || mengenTextAus(r.items), steps: r.steps, garnish: r.garnish, glass: r.gefaess || r.glass, items };
+  const amounts = [r.items.length ? mengenTextAus(r.items) : r.amounts, eisText('Eis im Glas', r.eisGlas, byName), eisText('Eis zum Mixen', r.eisMixen, byName)].filter(Boolean).join(' · ');
+  const kopf = [r.zubereitung ? ZUBEREITUNGEN[r.zubereitung].name : '', r.werkzeug ? `Werkzeug: ${r.werkzeug}` : ''].filter(Boolean).join(' · ');
+  const steps = [kopf ? `${kopf}.` : '', r.steps].filter(Boolean).join(' ');
+  return { amounts, steps, garnish: r.garnish, glass: r.gefaess || r.glass, items };
 }
 
 function paketAus(products, ingredients, { feePercent, veranstaltung = '' } = {}) {
@@ -298,13 +409,19 @@ function paketAus(products, ingredients, { feePercent, veranstaltung = '' } = {}
     kalkulation: { kartengebuehrProzent: feePercent },
     artikel: products.map((p) => {
       const cost = costOf(p, ingredients);
+      const gast = gastInfo(p, ingredients);
+      const felder = pick(p, TEMPLATE_FIELDS);
+      felder.allergenCodes = V.ALLERGEN_IDS.filter((a) => (p.allergenCodes || []).includes(a) || gast.allergenCodes.includes(a));
+      felder.additiveCodes = V.ZUSATZSTOFF_IDS.filter((z) => (p.additiveCodes || []).includes(z) || gast.additiveCodes.includes(z));
+      if (!(p.ingredients || []).length && p.kind !== 'merch') felder.ingredients = gast.zutatenVorschlag;
+      if (!p.alcoholFree && !String(p.alcoholNote || '').trim() && gast.alkoholVol > 0) felder.alcoholNote = `ca. ${String(gast.alkoholVol).replace('.', ',')} % vol`;
       return {
         exportId: p.id,
         rezeptRev: p.rev,
         artikelIds: (p.herkunftArtikelIds || []).slice(-50),
         kostenStatus: cost.costCents == null ? 'unbekannt' : cost.missing.length ? 'teilweise' : 'vollstaendig',
         fehlendePreise: cost.missing,
-        felder: { ...pick(p, TEMPLATE_FIELDS), recipe: rezeptFuerVeranstaltung(p.recipe, ingredients), costCents: cost.costCents },
+        felder: { ...felder, recipe: rezeptFuerVeranstaltung(p.recipe, ingredients), costCents: cost.costCents },
         vorschlaege: pick(p, V.VORSCHLAG_FELDER),
       };
     }),
@@ -313,7 +430,7 @@ function paketAus(products, ingredients, { feePercent, veranstaltung = '' } = {}
 }
 
 module.exports = {
-  TEMPLATE_FIELDS, FIELD_LABELS, DEFAULT_FEE_PERCENT,
+  TEMPLATE_FIELDS, FIELD_LABELS, DEFAULT_FEE_PERCENT, ZUBEREITUNGEN,
   emptyProduct, normalizeProduct, validateProduct, normalizeIngredients, normalizeRecipe,
-  costOf, calc, productView, productFromItem, importEventExport, paketAus, rezeptFuerVeranstaltung, mengenTextAus,
+  costOf, gastInfo, calc, productView, productFromItem, importEventExport, paketAus, rezeptFuerVeranstaltung, mengenTextAus,
 };

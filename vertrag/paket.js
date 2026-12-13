@@ -14,8 +14,9 @@
 //     exportId: 'prd_…', rezeptRev: 3,           // Rezept in der Planung und sein Stand
 //     artikelIds: ['drk_…'],                     // optional: Artikel, aus denen das Rezept stammt (Verknüpfung, nie über Namen)
 //     kostenStatus: 'vollstaendig' | 'teilweise' | 'unbekannt', fehlendePreise: ['Limettensaft'],
-//     felder: { name, shortDescription, ingredients, allergens, allergenCodes, alcoholFree, alcoholNote, imageUrl,
+//     felder: { name, shortDescription, ingredients, allergens, allergenCodes, additiveCodes, alcoholFree, alcoholNote, imageUrl,
 //               story, recipe, viaMachine, kind, volume, vatRate, barcode, costCents },
+//     (additiveCodes seit 1.20.0, Zusatzstoff-Hinweise für Gäste; ältere Pakete ohne das Feld gelten als [])
 //     vorschlaege: { categoryName, sellerName, priceCents, depositCents, initialStock, maxPerOrder }  // nur für neue Artikel
 //   }],
 //   warenkorb: []                                // ab einer späteren Etappe: mitgenommene Ware je Zutat
@@ -27,6 +28,20 @@ const crypto = require('node:crypto');
 const TYP = 'veranstaltungspaket';
 const FORMAT_VERSION = 1;
 const ALLERGEN_IDS = ['gluten', 'crustaceans', 'eggs', 'fish', 'peanuts', 'soy', 'milk', 'nuts', 'celery', 'mustard', 'sesame', 'sulphites', 'lupin', 'molluscs'];
+// Hinweise für Gäste bei offen abgegebenen Getränken und Speisen (§ 5 LMZDV, Merkblätter der
+// Lebensmittelüberwachung): Kennung, Name im Formular, Text für Gäste.
+const ZUSATZSTOFFE = [
+  ['farbstoff', 'Farbstoff', 'mit Farbstoff'],
+  ['azofarbstoff', 'Azofarbstoff (E 102, E 104, E 110, E 122, E 124, E 129)', 'mit Farbstoff; kann Aktivität und Aufmerksamkeit bei Kindern beeinträchtigen'],
+  ['konservierung', 'Konservierungsstoff', 'mit Konservierungsstoff'],
+  ['antioxidation', 'Antioxidationsmittel', 'mit Antioxidationsmittel'],
+  ['suessungsmittel', 'Süßungsmittel', 'mit Süßungsmittel'],
+  ['phenylalanin', 'Aspartam (Phenylalaninquelle)', 'enthält eine Phenylalaninquelle'],
+  ['chinin', 'Chinin', 'chininhaltig'],
+  ['koffein', 'Koffein', 'koffeinhaltig'],
+  ['koffeinHoch', 'Koffein über 150 mg/l', 'erhöhter Koffeingehalt, für Kinder und schwangere oder stillende Frauen nicht empfohlen'],
+].map(([id, name, text]) => ({ id, name, text }));
+const ZUSATZSTOFF_IDS = ZUSATZSTOFFE.map((z) => z.id);
 const ITEM_KINDS = ['drink', 'snack', 'food', 'merch'];
 const VAT_RATES = [0, 7, 19];
 const KOSTEN_STATUS = ['vollstaendig', 'teilweise', 'unbekannt'];
@@ -34,9 +49,9 @@ const MAX_ARTIKEL = 200;
 
 // Felder, die die Planung am Artikel setzt. Alles andere (Preis, Pfand, Sponsoren, Verkäufer, Station,
 // Sichtbarkeit, Bestand) gehört der Veranstaltung.
-const PAKET_FELDER = ['name', 'shortDescription', 'ingredients', 'allergens', 'allergenCodes', 'alcoholFree', 'alcoholNote', 'imageUrl', 'story', 'recipe', 'viaMachine', 'kind', 'volume', 'vatRate', 'barcode', 'costCents'];
+const PAKET_FELDER = ['name', 'shortDescription', 'ingredients', 'allergens', 'allergenCodes', 'additiveCodes', 'alcoholFree', 'alcoholNote', 'imageUrl', 'story', 'recipe', 'viaMachine', 'kind', 'volume', 'vatRate', 'barcode', 'costCents'];
 const FELD_NAMEN = {
-  name: 'Name', shortDescription: 'Kurzbeschreibung', ingredients: 'Zutaten', allergens: 'Hinweise zu Allergenen', allergenCodes: 'Allergene',
+  name: 'Name', shortDescription: 'Kurzbeschreibung', ingredients: 'Zutaten', allergens: 'Hinweise zu Allergenen', allergenCodes: 'Allergene', additiveCodes: 'Zusatzstoff-Hinweise',
   alcoholFree: 'Alkoholfrei', alcoholNote: 'Alkoholhinweis', imageUrl: 'Bild', story: 'Geschichte', recipe: 'Rezept', viaMachine: 'Maschine',
   kind: 'Art', volume: 'Menge', vatRate: 'Steuersatz', barcode: 'Barcode', costCents: 'Wareneinsatz',
 };
@@ -70,6 +85,7 @@ function normalizeFelder(f, fehler, wo) {
     ingredients: (Array.isArray(f.ingredients) ? f.ingredients : []).map((s) => str(s, 80).trim()).filter(Boolean).slice(0, 40),
     allergens: str(f.allergens, 300),
     allergenCodes: [...new Set(Array.isArray(f.allergenCodes) ? f.allergenCodes : [])],
+    additiveCodes: [...new Set(Array.isArray(f.additiveCodes) ? f.additiveCodes : [])],
     alcoholFree: !!f.alcoholFree,
     alcoholNote: str(f.alcoholNote, 120),
     imageUrl: str(f.imageUrl, 500),
@@ -87,6 +103,8 @@ function normalizeFelder(f, fehler, wo) {
   if (out.vatRate != null && !VAT_RATES.includes(out.vatRate)) fehler.push(`${wo}: Steuersatz ${str(f.vatRate, 10)} ist nicht erlaubt (0, 7 oder 19).`);
   const badAllergen = out.allergenCodes.filter((c) => !ALLERGEN_IDS.includes(c));
   if (badAllergen.length) fehler.push(`${wo}: unbekannte Allergene ${badAllergen.join(', ')}.`);
+  const badZusatz = out.additiveCodes.filter((c) => !ZUSATZSTOFF_IDS.includes(c));
+  if (badZusatz.length) fehler.push(`${wo}: unbekannte Zusatzstoff-Hinweise ${badZusatz.join(', ')}.`);
   if (out.costCents === undefined) fehler.push(`${wo}: Wareneinsatz muss eine ganze Zahl in Cent sein.`);
   return out;
 }
@@ -161,4 +179,4 @@ function inhaltsHash(obj) {
   return crypto.createHash('sha256').update(JSON.stringify(obj)).digest('hex');
 }
 
-module.exports = { TYP, FORMAT_VERSION, ALLERGEN_IDS, ITEM_KINDS, VAT_RATES, KOSTEN_STATUS, PAKET_FELDER, FELD_NAMEN, VORSCHLAG_FELDER, normalizeRecipe, pruefePaket, inhaltsHash };
+module.exports = { TYP, FORMAT_VERSION, ALLERGEN_IDS, ZUSATZSTOFFE, ZUSATZSTOFF_IDS, ITEM_KINDS, VAT_RATES, KOSTEN_STATUS, PAKET_FELDER, FELD_NAMEN, VORSCHLAG_FELDER, normalizeRecipe, pruefePaket, inhaltsHash };
