@@ -110,7 +110,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   if (port !== undefined) config.port = port;
   if (barPassword !== undefined) config.barPassword = barPassword;
   if (adminPassword !== undefined) config.adminPassword = adminPassword;
-  const repo = createRepository({ storage: config.storage, dataDir: config.dataDir });
+  const repo = createRepository({ storage: config.storage, dataDir: config.dataDir, backupDir2: config.backupDir2, replikation: config.replikation || null });
   if (repo.importedFrom) log(`Daten aus ${repo.importedFrom} in die SQLite-Datenbank übernommen (Sicherung in data/backups/db-vor-sqlite-…json).`);
 
   // Passwörter: getrennt für Bar (Bar & Ausgabe) und Administration (alles). Gespeichert nur als scrypt-Hash.
@@ -347,6 +347,11 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     if (ev.id === await repo.getActiveEventId()) return true;
     if (ev.status === 'open') return true;
     return !!staffSession(req) && !isPublicHost(req);
+  }
+
+  // Ausfallsicherung (server/failover/): Zustand für Bar, Administration und /api/health
+  function failoverInfo() {
+    return config.failoverInfo ? config.failoverInfo() : { an: false };
   }
 
   function touch(ev) {
@@ -832,7 +837,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     for (const [name, list] of Object.entries(os.networkInterfaces())) {
       for (const a of list || []) if (a.family === 'IPv4' && !a.internal) addrs.push({ interface: name, address: a.address, url: `http://${a.address}:${port_}` });
     }
-    return { port: port_, addresses: addrs, hostname: os.hostname() };
+    return { port: port_, addresses: addrs, hostname: os.hostname(), failover: failoverInfo(), zweitkopie: repo.zweitkopie ? { aktiv: repo.zweitkopie.status.aktiv, ok: repo.zweitkopie.status.ok, at: repo.zweitkopie.status.at, fehler: repo.zweitkopie.status.fehler } : null };
   }
 
   function qrSvg(text, { margin = 2 } = {}) {
@@ -1107,7 +1112,10 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   });
 
   route('GET', '/api/health', async (req, res) => {
-    send(res, 200, { ok: true, time: D.nowIso(), storage: repo.kind });
+    // Liest einmal aus der Datenbank, damit der Wächter auch eine hängende Datenbank bemerkt
+    await repo.getActiveEventId();
+    const z = repo.zweitkopie && repo.zweitkopie.status;
+    send(res, 200, { ok: true, time: D.nowIso(), storage: repo.kind, zweitkopie: !z || !z.aktiv ? 'aus' : z.ok === false ? 'fehler' : 'ok', failover: failoverInfo() });
   });
 
   // --- Bar / Ausgabe
@@ -1121,6 +1129,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const orders = allOrders.filter((o) => D.ACTIVE_ORDER_STATUSES.includes(o.status) || Date.parse(o.pickedUpAt || o.cancelledAt || o.createdAt) > since);
     const noStock = M.unavailableDrinkIds(ev);
     send(res, 200, {
+      failover: failoverInfo(),
       depositRequests,
       // Schlange der am Handy angemeldeten Rückgaben, die neueste zuerst (der Gast steht meist noch da); nach 15 Minuten läuft eine Anmeldung ab
       depositQueue: allOrders.filter((o) => o.payment && o.payment.status === 'paid' && liveRequest(o.payment) && D.depositSummary(o).openUnits - heldUnits(o.payment) > 0)
@@ -1590,12 +1599,23 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const reader = body.readerId ? readers.find((r) => r.id === body.readerId) : readers[0];
     if (!reader) throw new HttpError(409, seller.mixed ? 'Für Bestellungen mehrerer Verkäufer braucht es ein Terminal ohne festen Verkäufer („alle Verkäufer“).' : 'Für diesen Verkäufer ist kein Terminal gekoppelt (Administration, „Drinks & Kategorien“, Bezahlung).', { code: 'no_reader' });
     const acc = seller.acc;
+    // Ein früherer Aufruf ist unklar ausgegangen (Ausfall mitten im Aufruf): erst bei SumUp nachsehen
+    if (p.terminalStart) {
+      const geklaert = await terminalKlaeren(ev, order, { sofort: true });
+      if (geklaert && D.PAYMENT_DONE.includes(geklaert.payment.status)) { broadcast('orders', order.eventId); return send(res, 200, { order: geklaert, abgeglichen: true }); }
+    }
     let clientTransactionId;
     terminalBusy.add(order.id); // solange darf der Becher-Tausch den Betrag nicht ändern
+    // Vorher festhalten: Fällt der Server mitten im Aufruf aus, sucht er die Zahlung später bei SumUp
+    await setPayment(order.id, (pp) => { pp.terminalStart = { at: D.nowIso(), readerId: reader.id, amountCents: p.amountCents }; });
     try {
       clientTransactionId = await sumup.checkout(acc, reader.id, { amountCents: p.amountCents, currency: p.currency || 'EUR', description: D.checkoutDescription(order) });
     } catch (err) {
-      await setPayment(order.id, (pp) => { pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'failed', method: 'sumup_cloud', readerId: reader.id, error: err.message }]; });
+      const unklar = err.code === 'NETWORK' || !(err.status > 0) || err.status >= 500;
+      await setPayment(order.id, (pp) => {
+        pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'failed', method: 'sumup_cloud', readerId: reader.id, error: err.message }];
+        if (unklar && pp.terminalStart) pp.terminalStart = { ...pp.terminalStart, unclear: true }; else delete pp.terminalStart;
+      });
       terminalBusy.delete(order.id);
       broadcast('orders', order.eventId);
       throw new HttpError(409, err.message, { code: err.code || 'sumup' });
@@ -1606,6 +1626,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       pp.readerId = reader.id;
       pp.clientTransactionId = clientTransactionId;
       pp.error = '';
+      delete pp.terminalStart;
       pp.paidBy = String(body.station || '').slice(0, 30);
       pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'pending', method: 'sumup_cloud', readerId: reader.id, clientTransactionId }];
     });
@@ -1856,6 +1877,114 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     return cents;
   }
 
+  // Prüfung vor jeder SumUp-Erstattung: Was SumUp für diese Zahlung schon als erstattet führt, darf nicht
+  // mehr sein als die hier gebuchten Kartenerstattungen. Liefert ein Fehlerobjekt (precheck: true) oder null.
+  async function refundPrecheck(acc, transactionId, pp) {
+    let seen;
+    try {
+      seen = await sumup.refundedCents(acc, transactionId);
+    } catch (err) {
+      return Object.assign(new Error(`SumUp konnte vor der Erstattung nicht geprüft werden: ${err.message}`), { precheck: true, code: err.code || 'PRECHECK' });
+    }
+    if (seen == null) return null; // SumUp liefert keine Ereignisse: wie bisher erstatten
+    const booked = ((pp && pp.depositReturns) || []).filter((r) => r.method === 'sumup_refund' || r.method === 'card_external').reduce((n, r) => n + (r.cents || 0), 0);
+    if (seen <= booked) return null;
+    const eur = (c) => `${(c / 100).toFixed(2).replace('.', ',')} €`;
+    log(`Pfand: SumUp führt für Transaktion ${transactionId} ${eur(seen)} Erstattung, gebucht sind ${eur(booked)}. Nicht erneut erstattet.`);
+    return Object.assign(new Error(`SumUp führt für diese Zahlung schon ${eur(seen)} als erstattet, hier gebucht sind ${eur(booked)}. Es wurde nichts erneut erstattet. Bitte im SumUp-Konto prüfen und dann „Am Kartengerät erstattet“ festhalten.`), { precheck: true, code: 'ALREADY_REFUNDED' });
+  }
+
+  // ------------------------------------------------------------------------- Abgleich mit SumUp
+  // Nach einem Ausfall (Absturz, Übernahme durch den Ersatzserver) oder einer verlorenen Antwort ist offen,
+  // ob ein Auftrag bei SumUp angekommen ist. Statt ihn zu wiederholen, sieht der Server bei SumUp nach.
+  const prozessStart = Date.now();
+  const sumAcc = (ev, o) => { const sel = orderSeller(ev, o); return sel.acc || sumup.accountFor(sel.org || null); };
+
+  // Terminal-Zahlung, deren Start unklar ist: passende erfolgreiche Zahlung bei SumUp suchen
+  async function terminalKlaeren(ev, order, { sofort = false } = {}) {
+    const ts = order.payment && order.payment.terminalStart;
+    if (!ts) return null;
+    const at = Date.parse(ts.at);
+    const jung = Date.now() - at < PAY_WAIT_MS; // der Gast kann noch zahlen
+    if (!sofort && jung) return null;
+    let liste;
+    try { liste = await sumup.recentTransactions(sumAcc(ev, order), new Date(at - 5000).toISOString()); } catch { return null; }
+    const benutzt = new Set((await repo.listOrders({ eventId: ev.id })).flatMap((o) => (o.payment ? [o.payment.transactionId, o.payment.transactionCode] : [])).filter(Boolean));
+    const passend = liste.filter((t) => t.status === 'SUCCESSFUL' && t.amountCents === ts.amountCents && Date.parse(t.timestamp) >= at - 5000 && Date.parse(t.timestamp) <= at + PAY_LATE_MS
+      && !benutzt.has(t.transactionId) && !benutzt.has(t.transactionCode));
+    return setPayment(order.id, (pp) => {
+      if (!pp.terminalStart || pp.terminalStart.at !== ts.at || D.PAYMENT_DONE.includes(pp.status)) return false;
+      if (passend.length === 1) {
+        const t = passend[0];
+        Object.assign(pp, { status: 'paid', method: 'sumup_cloud', paidAt: D.nowIso(), transactionCode: t.transactionCode, transactionId: t.transactionId, readerId: ts.readerId, error: '' });
+        delete pp.terminalStart;
+        pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'paid', method: 'sumup_abgleich', transactionCode: t.transactionCode }];
+        log(`SumUp-Abgleich: Zahlung ${t.transactionCode} der Bestellung ${order.number} zugeordnet.`);
+        return true;
+      }
+      if (passend.length > 1) {
+        delete pp.terminalStart;
+        pp.error = 'Mehrere passende Zahlungen bei SumUp. Bitte im SumUp-Konto prüfen, bevor erneut kassiert wird.';
+        pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'terminal_unclear', method: 'sumup_abgleich', error: pp.error }];
+        return true;
+      }
+      if (jung) return false;
+      delete pp.terminalStart;
+      pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'terminal_no_payment', method: 'sumup_abgleich' }];
+      return true;
+    });
+  }
+
+  // Pfanderstattung mit unklarem Ausgang: bei SumUp nachsehen, ob sie angekommen ist
+  async function erstattungKlaeren(ev, order) {
+    const pend = order.payment && order.payment.depositRefundPending;
+    if (!pend || !order.payment.transactionId || Date.now() - Date.parse(pend.at) < 60 * 1000) return null;
+    let seen;
+    try { seen = await sumup.refundedCents(sumAcc(ev, order), order.payment.transactionId); } catch { return null; }
+    if (seen == null) return null;
+    return setPayment(order.id, (pp, o) => {
+      const p2 = pp.depositRefundPending;
+      if (!p2 || p2.at !== pend.at || !refundUnclear(pp)) return false;
+      const booked = (pp.depositReturns || []).filter((r) => r.method === 'sumup_refund' || r.method === 'card_external').reduce((n, r) => n + (r.cents || 0), 0);
+      if (seen >= booked + p2.cents) {
+        delete pp.depositRefundPending;
+        bookDepositReturn(pp, o, Math.min(p2.units, D.depositSummary(o).openUnits), 'sumup_refund', 'SumUp-Abgleich');
+        pp.attempts = [...pp.attempts, { at: D.nowIso(), status: 'deposit_refund_confirmed', method: 'sumup_abgleich', cents: p2.cents, units: p2.units }];
+        return true;
+      }
+      if (seen <= booked) {
+        delete pp.depositRefundPending;
+        noteDeposit(pp, p2.units, 'SumUp-Abgleich', 'Erstattung ist nicht bei SumUp angekommen');
+        pp.attempts = [...pp.attempts, { at: D.nowIso(), status: 'deposit_refund_not_sent', method: 'sumup_abgleich', cents: p2.cents, units: p2.units }];
+        return true;
+      }
+      return false;
+    });
+  }
+
+  let abgleichLaeuft = false;
+  async function sumupAbgleich() {
+    if (abgleichLaeuft || !sumup.configured()) return;
+    abgleichLaeuft = true;
+    try {
+      const ev = await repo.getActiveEvent();
+      if (!ev || D.paymentSettings(ev).mode !== 'sumup_cloud') return;
+      let any = false;
+      for (const o of await repo.listOrders({ eventId: ev.id })) {
+        const pp = o.payment || {};
+        if (pp.terminalStart && (pp.terminalStart.unclear || Date.parse(pp.terminalStart.at) < prozessStart) && await terminalKlaeren(ev, o)) any = true;
+        if (pp.depositRefundPending && refundUnclear(pp) && await erstattungKlaeren(ev, o)) any = true;
+      }
+      if (any) broadcast('orders', ev.id);
+    } catch (err) {
+      log(`SumUp-Abgleich: ${err.message}`);
+    } finally {
+      abgleichLaeuft = false;
+    }
+  }
+  const abgleichTimer = setInterval(() => { sumupAbgleich().catch(() => {}); }, 20 * 1000);
+  abgleichTimer.unref();
+
   // Pfandrückgabe: Erstattung auf die Karte der Bestellung, nie bar (sonst wäre die App eine Kasse
   // mit TSE-Pflicht). Mit SumUp-Terminal bezahlt: Teil-Erstattung über die SumUp-Schnittstelle.
   // Sonst (oder wenn SumUp ablehnt) erstattet das Team am Kartengerät und bestätigt hier (external).
@@ -1939,14 +2068,20 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       return;
     }
     const seller = orderSeller(ev, order);
+    const acc = seller.acc || sumup.accountFor(seller.org);
     let failure = null;
-    try {
-      await sumup.refund(seller.acc || sumup.accountFor(seller.org), transactionId, cents);
-    } catch (err) {
-      failure = err;
+    // Vorher bei SumUp nachsehen: Ist auf diese Zahlung mehr erstattet, als hier gebucht ist (z. B. nach
+    // einem Ausfall fehlt die letzte Buchung), wird nichts erstattet, sondern nur vermerkt.
+    failure = await refundPrecheck(acc, transactionId, reserved.payment);
+    if (!failure) {
+      try {
+        await sumup.refund(acc, transactionId, cents);
+      } catch (err) {
+        failure = err;
+      }
     }
     // Keine Antwort oder Serverfehler: SumUp kann die Erstattung trotzdem ausgeführt haben.
-    const unclear = failure && (failure.code === 'NETWORK' || !(failure.status > 0) || failure.status >= 500) && failure.code !== 'NO_ACCOUNT' && failure.code !== 'NO_ID';
+    const unclear = failure && !failure.precheck && (failure.code === 'NETWORK' || !(failure.status > 0) || failure.status >= 500) && failure.code !== 'NO_ACCOUNT' && failure.code !== 'NO_ID';
     const updated = await setPayment(order.id, (pp, o) => {
       if (!pp.depositRefundPending) return false;
       if (unclear) {
@@ -2819,12 +2954,13 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     clearInterval(retentionTimer);
     clearInterval(machineTimer);
     clearInterval(sumupTimer);
+    clearInterval(abgleichTimer);
     if (machineRt.adapter) machineRt.adapter.close();
     limiter.close();
     for (const c of sseClients) c.end();
     if (repo.close) repo.close();
   });
-  return { server, repo, config, networkInfo, runRetention, closeStreams: () => { for (const c of sseClients) c.end(); sseClients.clear(); } };
+  return { server, repo, config, networkInfo, runRetention, sumupAbgleich, closeStreams: () => { for (const c of sseClients) c.end(); sseClients.clear(); } };
 }
 
 module.exports = { createApp };

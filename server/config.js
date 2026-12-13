@@ -5,6 +5,7 @@
 //   PORT / --port                 Standard 8080
 //   HOST / --host                 Standard 0.0.0.0
 //   DATA_DIR / --data             Standard ./data
+//   BACKUP_DIR2 / --backup-dir2   zweiter Ordner für Sicherungskopien, z. B. ein USB-Stick (Standard: aus)
 //   STORAGE / --storage           auto (Standard: SQLite ab Node 22.13, sonst JSON) | sqlite | json
 //   PUBLIC_HOSTS                  zusätzliche öffentliche Hostnamen (nur Gästeseiten), durch Komma getrennt
 //   PUBLIC_BASE_URL               öffentliche Basisadresse, z. B. https://drinks.example.org (Host zählt als öffentlich)
@@ -25,6 +26,14 @@
 //   SUMUP_API_KEY, SUMUP_MERCHANT_CODE  SumUp-Konto für Kartenterminals (alle Verkäufer)
 //   SUMUP_ACCOUNTS / SUMUP_ACCOUNTS_FILE eigene Konten je Verkäufer als JSON, siehe server/sumup.js
 //   SUMUP_API_URL, SUMUP_APP_ID, SUMUP_AFFILIATE_KEY  optional
+//   Ausfallsicherung (docs/FAILOVER.md), Standard aus:
+//   FAILOVER                      an | aus
+//   FAILOVER_NAME                 a | b (Name dieses Servers)
+//   FAILOVER_PARTNER              Adresse des anderen Servers, z. B. http://192.168.178.22:8080
+//   FAILOVER_SCHIEDSRICHTER       Adresse des Schiedsrichters, z. B. http://192.168.178.10:8070
+//   FAILOVER_SCHLUESSEL           gemeinsamer Schlüssel (mindestens 16 Zeichen), überall gleich
+//   FAILOVER_ADRESSE_AN / _AUS    Befehle, die die gemeinsame Adresse übernehmen bzw. abgeben (optional)
+//   FAILOVER_FRIST_MS             Frist des Buchungsrechts in ms, Standard 6000
 //   RATE_LIMIT_FACTOR             Faktor auf alle Ratenbegrenzungen (z. B. 0.5 = strenger), Standard 1
 
 const path = require('node:path');
@@ -89,6 +98,7 @@ function loadConfig({ argv = process.argv, env = process.env, overrides = {} } =
     host: pick('host', 'HOST', '0.0.0.0'),
     dataDir: path.resolve(pick('data', 'DATA_DIR', path.join(__dirname, '..', 'data'))),
     storage: String(pick('storage', 'STORAGE', 'auto')).toLowerCase(),
+    backupDir2: (() => { const d = String(pick('backup-dir2', 'BACKUP_DIR2', '') || '').trim(); return d ? path.resolve(d) : ''; })(),
     publicHosts: [...new Set(publicHosts)],
     publicBaseUrl,
     trustProxy: parseTrustProxy(pick('trust-proxy', 'TRUST_PROXY', '')),
@@ -109,6 +119,29 @@ function loadConfig({ argv = process.argv, env = process.env, overrides = {} } =
       appId: String(pick('sumup-app-id', 'SUMUP_APP_ID', '') || ''),
       affiliateKey: String(pick('sumup-affiliate-key', 'SUMUP_AFFILIATE_KEY', '') || ''),
     },
+    failover: (() => {
+      const an = ['an', 'ja', 'true', '1', 'on'].includes(String(pick('failover', 'FAILOVER', 'aus')).trim().toLowerCase());
+      const f = {
+        an,
+        name: String(pick('failover-name', 'FAILOVER_NAME', '') || '').trim().toLowerCase(),
+        partner: String(pick('failover-partner', 'FAILOVER_PARTNER', '') || '').trim().replace(/\/+$/, ''),
+        schiedsrichter: String(pick('failover-schiedsrichter', 'FAILOVER_SCHIEDSRICHTER', '') || '').trim().replace(/\/+$/, ''),
+        schluessel: String(pick('failover-schluessel', 'FAILOVER_SCHLUESSEL', '') || ''),
+        adresseAn: String(pick('failover-adresse-an', 'FAILOVER_ADRESSE_AN', '') || ''),
+        adresseAus: String(pick('failover-adresse-aus', 'FAILOVER_ADRESSE_AUS', '') || ''),
+        fristMs: Math.round(num('failover-frist-ms', 'FAILOVER_FRIST_MS', 6000, 1500, 60000)),
+      };
+      if (an) {
+        if (!['a', 'b'].includes(f.name)) throw new Error('FAILOVER_NAME muss a oder b sein.');
+        for (const [k, v] of [['FAILOVER_PARTNER', f.partner], ['FAILOVER_SCHIEDSRICHTER', f.schiedsrichter]]) {
+          let u;
+          try { u = new URL(v); } catch { throw new Error(`${k} fehlt oder ist keine Adresse (z. B. http://192.168.178.22:8080).`); }
+          if (u.protocol !== 'http:') throw new Error(`${k} muss mit http:// beginnen (lokales Netz).`);
+        }
+        if (f.schluessel.length < 16 || /^HIER-/.test(f.schluessel)) throw new Error('FAILOVER_SCHLUESSEL fehlt, ist noch der Platzhalter oder kürzer als 16 Zeichen.');
+      }
+      return f;
+    })(),
     adminPassword: pick('admin-password', 'ADMIN_PASSWORD', undefined),
     barPassword: pick('bar-password', 'BAR_PASSWORD', undefined),
   };

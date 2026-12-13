@@ -16,7 +16,9 @@ test('Veranstaltungsserver lädt nichts aus der Planung', () => {
   for (const file of jsFiles(path.join(ROOT, 'server'))) {
     for (const r of requires(file)) {
       assert.equal(/planung/i.test(r), false, `${path.relative(ROOT, file)} lädt ${r}`);
-      if (r.startsWith('../')) assert.match(r, /^\.\.\/(vertrag\/(paket|sperre)|public\/js\/)/, `${path.relative(ROOT, file)}: außerhalb von server/ nur der Vertrag`);
+      if (!r.startsWith('.')) continue;
+      const ziel = path.relative(ROOT, path.resolve(path.dirname(file), r)).split(path.sep).join('/');
+      assert.match(ziel, /^(server\/|vertrag\/(paket|sperre)$|public\/js\/)/, `${path.relative(ROOT, file)}: außerhalb von server/ nur der Vertrag`);
     }
   }
   assert.deepEqual(requires(path.join(ROOT, 'server', 'uebernahme.js')).sort(), ['../vertrag/paket', './domain']);

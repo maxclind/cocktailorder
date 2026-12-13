@@ -2,8 +2,27 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
-## 1.18.2 – 2026-12-13
-- **Neuer Name: Thekenwerk** (Max 2026-12-13), weil die Software nicht mehr nur Cocktails ausgibt. Geändert sind sichtbare Titel (Übersicht, Administration, Hilfe, Planung), die Meldung im Serverfenster, die Quelle im CocktailBerry-Export und die Doku. Repository, Ordner, Raspberry-Pi-Dienst, Datenpfade und gespeicherte Schlüssel bleiben unverändert; bestehende Installationen laufen ohne Umbau weiter.
+## 1.19.1 – 2026-12-13
+- **Neuer Name: Thekenwerk** (Max 2026-12-13), weil die Software nicht mehr nur Cocktails ausgibt. Geändert sind sichtbare Titel (Übersicht, Administration, Hilfe, Planung), die Meldung im Serverfenster, die Seite des Ersatzservers in Bereitschaft, die Quelle im CocktailBerry-Export und die Doku. Repository, Ordner, Raspberry-Pi-Dienst, Datenpfade und gespeicherte Schlüssel bleiben unverändert; bestehende Installationen laufen ohne Umbau weiter.
+
+## 1.19.0 – 2026-12-13
+Ausfallsicherung (Max 2026-12-13: „Failover, falls Hardware oder Software ausfällt“; „bei einer Veranstaltung ungern am Rechner nachsteuern“).
+
+Stufe 2, automatische Übernahme auf einen Ersatzserver (Schalter `FAILOVER`, Standard aus; Anleitung `docs/FAILOVER.md`):
+- **Zwei Server und ein Schiedsrichter.** Der Schiedsrichter (`server/failover/schiedsrichter.js`, `schiedsrichter.bat`) vergibt das Buchungsrecht an genau einen Server. Fällt der aktive Server aus, übernimmt der Ersatz nach etwa 10 Sekunden von selbst, mit allen Bestellungen, Zahlungen, Pfandständen und Bar-Anmeldungen. Am Stand ist nichts zu tun; die Bar zeigt eine Stunde lang „Auf Ersatzserver … gewechselt“.
+- **Jede Buchung zuerst auf beiden Servern:** Die Speicherschicht schickt jede Änderung an den Ersatz und bestätigt dem Gerät erst danach. Antwortet der Ersatz nicht, meldet der aktive Server das dem Schiedsrichter und bucht allein weiter (Bar: „Ersatzserver nicht bereit“). Kann er weder Ersatz noch Schiedsrichter erreichen, hört er auf, statt womöglich parallel zum Ersatz zu buchen. Zurückkehrende Server holen sich automatisch den aktuellen Stand.
+- **Gemeinsame Adresse:** Auf dem Raspberry Pi zieht die Geräteadresse mit dem Buchungsrecht um (`deploy/raspberrypi/adresse.sh`, `failover.conf`). Für reine Windows-Aufbauten kann der Schiedsrichter stattdessen alle Anfragen an den aktiven Server weiterleiten.
+- **SumUp-Abgleich statt Wiederholung:** Terminal-Starts werden vor dem Aufruf gespeichert. Ist unklar, ob ein Terminal-Start oder eine Pfanderstattung bei SumUp angekommen ist (Ausfall mitten im Aufruf, Übernahme, verlorene Antwort), sieht der Server bei SumUp nach und bucht die gefundene Zahlung bzw. Erstattung selbst; tippt das Team erneut aufs Terminal, wird vorher nachgesehen. Gilt auch ohne Failover.
+- **Anzeige:** Administration → Passwörter & Netzwerk → „Ausfallsicherung“ (Rolle, Ersatz, Schiedsrichter, zweite Kopie). `/api/health` meldet den Zustand.
+- Der Schiedsrichter nutzt Port 8070 (8090 gehört der Planung).
+
+Stufe 1:
+- **Wächter** (`server/waechter.js`): start.bat, start.sh und der Raspberry-Pi-Dienst starten den Server über den Wächter. Er fragt alle 5 Sekunden `/api/health` und startet den Server nach einem Absturz oder nach 15 Sekunden ohne Antwort (Hänger) neu. Startfehler (z. B. falsche Einstellung) führen nicht zu Endlos-Neustarts; nach mehr als 5 Ausfällen in 2 Minuten gibt er deutlich sichtbar auf. Ohne Fachlogik, fasst keine Daten an.
+- **`/api/health` liest einmal aus der Datenbank**, damit auch eine hängende Datenbank auffällt, und meldet den Zustand der zweiten Sicherungskopie (`zweitkopie`: aus, ok, fehler).
+- **Protokoll:** Die Ausgabe des Servers steht zusätzlich in `data/logs/server-<Datum>.log`.
+- **Windows: Klick ins Fenster hält den Server nicht mehr an.** start.bat schaltet für sein Fenster die Schnellbearbeitung („Markieren“) ab (`deploy/windows/markieren-aus.ps1`) und heißt „Fenster offen lassen, nicht hineinklicken“.
+- **Zweite Sicherungskopie** (`BACKUP_DIR2`, z. B. ein USB-Stick): Jede Sicherungskopie aus `data/backups/` geht zusätzlich dorthin (die letzten 60). Fehlt der Stick, läuft alles weiter, die Meldung steht einmal im Fenster.
+- **Keine doppelte Pfanderstattung nach einer Störung:** Vor jeder Erstattung über SumUp fragt der Server bei SumUp, wie viel auf diese Zahlung schon erstattet ist. Ist das mehr als die in der App gebuchten Kartenerstattungen, geht nichts an SumUp; die Rückgabe wird mit Hinweis vermerkt (♻️ Pfand, „später prüfen“). Ist SumUp für die Prüfung nicht erreichbar, wird ebenfalls nur vermerkt. Liefert SumUp keine Ereignisse zur Zahlung, wird wie bisher erstattet. Noch im SumUp-Sandbox-Konto zu bestätigen: dass die Ereignisse der Transaktion die Erstattungen zuverlässig enthalten.
 
 ## 1.18.1 – 2026-12-13
 Pfand-Abschluss (Max 2026-12-13): Seit Rückgaben im Betrieb nur vermerkt werden können, darf am Ende keine Erstattung vergessen werden.

@@ -1,3 +1,4 @@
 #!/usr/bin/env sh
 # Startet Thekenwerk (macOS/Linux). Beim ersten Start wird die Beispielveranstaltung angelegt.
-cd "$(dirname "$0")" && exec node server/index.js --seed "$@"
+# Der Wächter startet den Server neu, wenn er abstürzt oder hängt (server/waechter.js).
+cd "$(dirname "$0")" && exec node server/waechter.js --seed "$@"
