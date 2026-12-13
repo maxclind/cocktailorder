@@ -108,6 +108,28 @@ function createSumUp({ apiUrl = 'https://api.sumup.com', apiKey = '', merchantCo
       if (!transactionId) throw new SumUpError('Zu dieser Zahlung fehlt die SumUp-Transaktions-ID.', { code: 'NO_ID' });
       await call(acc, 'POST', `/v0.1/me/refund/${encodeURIComponent(transactionId)}`, { amount: Number((Math.round(amountCents) / 100).toFixed(2)) });
     },
+    // Wie viel ist auf diese Zahlung bei SumUp schon erstattet (Cent)? Aus den Ereignissen der Transaktion
+    // (Typ REFUND, nicht fehlgeschlagen). null: SumUp liefert keine Ereignisse, Prüfung nicht möglich.
+    async refundedCents(acc, transactionId) {
+      if (!transactionId) throw new SumUpError('Zu dieser Zahlung fehlt die SumUp-Transaktions-ID.', { code: 'NO_ID' });
+      const t = await call(acc, 'GET', `/v2.1/merchants/${encodeURIComponent(acc.merchantCode)}/transactions?id=${encodeURIComponent(transactionId)}`);
+      if (!t) return null;
+      const list = Array.isArray(t.events) ? t.events.map((e) => ({ type: e.type, status: e.status, amount: e.amount }))
+        : Array.isArray(t.transaction_events) ? t.transaction_events.map((e) => ({ type: e.event_type || e.type, status: e.status, amount: e.amount }))
+          : null;
+      if (!list) return null;
+      return list
+        .filter((e) => String(e.type || '').toUpperCase() === 'REFUND' && !['FAILED', 'CANCELLED'].includes(String(e.status || '').toUpperCase()))
+        .reduce((n, e) => n + Math.round(Math.abs(Number(e.amount) || 0) * 100), 0);
+    },
+    // Erfolgreiche Zahlungen seit einem Zeitpunkt (für den Abgleich nach einem Ausfall mitten im Terminal-Aufruf)
+    async recentTransactions(acc, sinceIso) {
+      const d = await call(acc, 'GET', `/v0.1/me/transactions/history?oldest_time=${encodeURIComponent(sinceIso)}&statuses[]=SUCCESSFUL&limit=100&order=ascending`);
+      return ((d && d.items) || []).map((t) => ({
+        transactionId: t.id || '', transactionCode: t.transaction_code || '', status: String(t.status || '').toUpperCase(),
+        amountCents: Math.round((Number(t.amount) || 0) * 100), timestamp: t.timestamp || '', type: String(t.type || 'PAYMENT').toUpperCase(),
+      })).filter((t) => t.type === 'PAYMENT');
+    },
     async terminate(acc, readerId) {
       await call(acc, 'POST', `${m(acc)}/readers/${encodeURIComponent(readerId)}/terminate`);
     },

@@ -16,6 +16,13 @@ const sperre = require('../vertrag/sperre');
     // --nur-passwoerter startet keinen Server (z. B. Einrichtung auf dem Raspberry Pi) und braucht die Sperre nicht.
     if (!process.argv.includes('--nur-passwoerter')) await sperre.belegen('Der Veranstaltungsserver');
     config = loadConfig();
+    // Ausfallsicherung: Dieser Server läuft im Verbund mit Ersatz und Schiedsrichter (docs/FAILOVER.md)
+    if (config.failover.an && !process.argv.includes('--nur-passwoerter')) {
+      const { starteKnoten } = require('./failover/knoten');
+      const knoten = starteKnoten(config);
+      for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', ...(process.platform === 'win32' ? ['SIGBREAK'] : [])]) process.on(sig, knoten.beenden);
+      return;
+    }
     app = await createApp({ config });
   } catch (err) {
     console.error(`Start abgebrochen: ${err.message}`);

@@ -134,3 +134,19 @@ test('SumUp: koppeln, kassieren, abgelehnt, Abbruch, offline', async (t) => {
   // Der Schlüssel taucht nirgends in der Veranstaltung auf
   assert.ok(!JSON.stringify(await app.repo.getEvent(ev.id)).includes('sup_sk_test'));
 });
+
+test('refundedCents zählt nur Erstattungen, die nicht fehlgeschlagen sind', async () => {
+  const antwort = (body) => async () => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
+  const acc = { apiKey: 'k', merchantCode: 'M1' };
+  let s = createSumUp({ apiKey: 'k', merchantCode: 'M1', fetchImpl: antwort({ id: 't', events: [
+    { type: 'PAYOUT', status: 'SUCCESSFUL', amount: 10 },
+    { type: 'REFUND', status: 'SUCCESSFUL', amount: 2 },
+    { type: 'REFUND', status: 'PENDING', amount: 1.5 },
+    { type: 'REFUND', status: 'FAILED', amount: 4 },
+  ] }) });
+  assert.equal(await s.refundedCents(acc, 't'), 350);
+  s = createSumUp({ apiKey: 'k', merchantCode: 'M1', fetchImpl: antwort({ id: 't', transaction_events: [{ event_type: 'REFUND', status: 'SUCCESSFUL', amount: -2 }] }) });
+  assert.equal(await s.refundedCents(acc, 't'), 200);
+  s = createSumUp({ apiKey: 'k', merchantCode: 'M1', fetchImpl: antwort({ id: 't', status: 'SUCCESSFUL' }) });
+  assert.equal(await s.refundedCents(acc, 't'), null);
+});

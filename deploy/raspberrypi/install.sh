@@ -82,6 +82,16 @@ if [ ! -f "$ENV_FILE" ]; then
 # PUBLIC_BASE_URL=https://drinks.example.org
 # TRUST_PROXY=10.77.0.1
 # PUBLIC_PEERS=10.77.0.1
+# Zweite Sicherungskopie auf einem USB-Stick (Pfad zusätzlich in ReadWritePaths erlauben, docs/BETRIEB.md):
+# BACKUP_DIR2=/media/stick/cocktail-sicherung
+# Ausfallsicherung mit Ersatzserver und Schiedsrichter (docs/FAILOVER.md):
+# FAILOVER=an
+# FAILOVER_NAME=a
+# FAILOVER_PARTNER=http://192.168.178.22:8080
+# FAILOVER_SCHIEDSRICHTER=http://192.168.178.10:8070
+# FAILOVER_SCHLUESSEL=mindestens-16-zeichen-ueberall-gleich
+# FAILOVER_ADRESSE_AN=/opt/cocktailbestellung/deploy/raspberrypi/adresse.sh an 192.168.178.50/24 eth0
+# FAILOVER_ADRESSE_AUS=/opt/cocktailbestellung/deploy/raspberrypi/adresse.sh aus 192.168.178.50/24 eth0
 ENV
   chmod 0644 "$ENV_FILE"
 fi

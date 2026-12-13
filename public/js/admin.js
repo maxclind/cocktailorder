@@ -1365,7 +1365,29 @@ Bis bald am Stand!`;
       </section>
       <section class="card stack"><h3 style="margin:0">Adressen dieses Rechners</h3>
         ${net ? html`<table class="t"><thead><tr><th>Netzwerk</th><th>Adresse</th></tr></thead><tbody>${net.addresses.map((a) => html`<tr><td>${a.interface}</td><td><code>${a.url}</code></td></tr>`)}</tbody></table>` : html`<p class="muted">Nicht verfügbar.</p>`}
-        <p class="small muted">Diese Adressen in die Gäste-iPads, die Bar-iPads und den Monitor-Browser eintragen.</p></section>`;
+        <p class="small muted">Diese Adressen in die Gäste-iPads, die Bar-iPads und den Monitor-Browser eintragen.</p></section>
+      ${renderAusfall(net)}`;
+  }
+
+  // Ausfallsicherung: Zustand anzeigen. Eingestellt wird sie beim Start (Startdatei), nicht hier,
+  // weil die Rolle zum Gerät gehört und nicht in die gemeinsame Datenbank.
+  function renderAusfall(net) {
+    if (!net) return '';
+    const f = net.failover || { an: false };
+    const z = net.zweitkopie || { aktiv: false };
+    const zText = !z.aktiv ? 'aus (BACKUP_DIR2 nicht gesetzt)' : z.ok === false ? `Fehler: ${z.fehler}` : z.at ? `zuletzt ${new Date(z.at).toLocaleString('de-DE')}` : 'eingerichtet, noch keine Kopie';
+    const rows = f.an ? [
+      ['Automatische Übernahme', 'an'],
+      ['Dieser Server', `${String(f.name).toUpperCase()} (${f.rolle === 'aktiv' ? 'aktiv' : f.rolle})`],
+      ['Ersatzserver', f.ersatzAktuell ? 'aktuell, übernimmt bei Ausfall' : f.ersatz === 'aufholen' ? 'holt gerade auf' : 'nicht bereit'],
+      ['Schiedsrichter', f.schiedsrichterOk ? 'erreichbar' : 'nicht erreichbar'],
+      ['Amtszeit', String(f.epoch)],
+      ...(f.uebernommenUm ? [['Übernommen', new Date(f.uebernommenUm).toLocaleString('de-DE')]] : []),
+    ] : [['Automatische Übernahme', 'aus (einschalten: siehe Hilfe „Ausfallsicherung“)']];
+    rows.push(['Zweite Sicherungskopie', zText]);
+    return html`<section class="card stack"><h3 style="margin:0">Ausfallsicherung</h3>
+      <table class="t"><tbody>${rows.map(([k, v]) => html`<tr><td>${k}</td><td>${v}</td></tr>`)}</tbody></table>
+      <p class="small muted">Der Wächter startet den Server nach einem Absturz oder Hänger selbst neu. Die automatische Übernahme auf ein Ersatzgerät wird in der Startdatei eingeschaltet (FAILOVER=an), weil sie zum Gerät gehört. Anleitung: Hilfe und docs/FAILOVER.md.</p></section>`;
   }
 
   // -------------------------------------------------------------------------

@@ -3,7 +3,7 @@
 const http = require('node:http');
 
 function fakeSumUp() {
-  const st = { readers: [], checkouts: [], tx: new Map(), offline: false, calls: [], terminated: 0, refunds: [], refundFail: false, refundDrop: false };
+  const st = { readers: [], checkouts: [], tx: new Map(), offline: false, calls: [], terminated: 0, refunds: [], refundFail: false, refundDrop: false, history: [], checkoutDrop: false };
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
@@ -26,6 +26,8 @@ function fakeSumUp() {
         if (st.offline) return send(422, { errors: { type: 'READER_OFFLINE', detail: 'offline' } });
         const id = `ctx_${st.checkouts.length + 1}`;
         st.checkouts.push({ id, reader: m[1], body: JSON.parse(body) });
+        // Terminal zeigt die Zahlung, aber die Antwort geht verloren (Ausfall mitten im Aufruf)
+        if (st.checkoutDrop) { req.socket.destroy(); return undefined; }
         return send(201, { data: { client_transaction_id: id } });
       }
       if (req.method === 'POST' && (m = u.pathname.match(/^\/v0\.1\/me\/refund\/([\w-]+)$/))) {
@@ -36,6 +38,19 @@ function fakeSumUp() {
         return send(204);
       }
       if (req.method === 'POST' && /\/readers\/[\w-]+\/terminate$/.test(u.pathname)) { st.terminated++; return send(202); }
+      if (req.method === 'GET' && u.pathname === '/v0.1/me/transactions/history') {
+        const seit = Date.parse(u.searchParams.get('oldest_time') || 0);
+        return send(200, { items: st.history.filter((t) => Date.parse(t.timestamp) >= seit) });
+      }
+      if (req.method === 'GET' && /^\/v2\.1\/merchants\/\w+\/transactions$/.test(u.pathname) && u.searchParams.get('id')) {
+        // Abfrage über die Transaktions-ID: mit Ereignissen, darunter die Erstattungen (auch abgebrochene Antworten)
+        const id = u.searchParams.get('id');
+        if (st.txLookupFail) return send(503, { error_code: 'SERVICE_UNAVAILABLE' });
+        const t = [...st.tx.values()].find((x) => x.id === id) || { id, status: 'SUCCESSFUL' };
+        const events = [...(st.extraRefunds || []), ...st.refunds].filter((r) => r.transactionId === id && !r.lost)
+          .map((r, i) => ({ id: i + 1, type: 'REFUND', status: 'SUCCESSFUL', amount: r.amount }));
+        return send(200, st.txNoEvents ? { ...t } : { ...t, events });
+      }
       if (req.method === 'GET' && /^\/v2\.1\/merchants\/\w+\/transactions$/.test(u.pathname)) {
         const t = st.tx.get(u.searchParams.get('client_transaction_id'));
         return t ? send(200, { ...t, client_transaction_id: u.searchParams.get('client_transaction_id') }) : send(404, { error_code: 'NOT_FOUND' });

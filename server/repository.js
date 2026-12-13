@@ -181,7 +181,31 @@ class JsonRepository {
 }
 
 // storage: 'auto' (Standard: SQLite, wenn Node es mitbringt, sonst JSON), 'sqlite' oder 'json'.
-function createRepository({ storage = 'json', dataDir, tenantId }) {
+function createRepository({ storage = 'json', dataDir, tenantId, backupDir2 = '', replikation = null }) {
+  const repo = createRepositoryKind({ storage, dataDir, tenantId });
+  // Zweite Sicherungskopie (BACKUP_DIR2), für SQLite und JSON gleich
+  const { createZweitkopie } = require('./zweitkopie');
+  repo.zweitkopie = createZweitkopie(backupDir2);
+  if (repo.store) repo.store.zweitkopie = repo.zweitkopie;
+  if (!replikation) return repo;
+  // Ausfallsicherung: Jede Änderung geht an das Ersatzgerät. Ein Aufruf ist erst fertig, wenn das
+  // Ersatzgerät sie bestätigt hat (oder die Ausfallsicherung entschieden hat, allein weiterzumachen).
+  if (repo.kind !== 'sqlite') throw new Error('Die Ausfallsicherung braucht SQLite (Node.js 22.13 oder neuer, STORAGE=auto oder sqlite).');
+  repo.replikation = replikation;
+  return new Proxy(repo, {
+    get(target, key) {
+      const v = target[key];
+      if (typeof v !== 'function') return v;
+      return (...args) => {
+        const r = v.apply(target, args);
+        if (r && typeof r.then === 'function') return r.then(async (x) => { await replikation.barriere(); return x; });
+        return r;
+      };
+    },
+  });
+}
+
+function createRepositoryKind({ storage, dataDir, tenantId }) {
   const fs = require('node:fs');
   const path = require('node:path');
   const { SqliteRepository, sqliteAvailable } = require('./sqlite-repository');
