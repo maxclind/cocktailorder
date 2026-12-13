@@ -37,7 +37,7 @@ Die ersten beiden Punkte haben einen festen Grund, die anderen sind Annahmen, di
 | Weg | Gast | Team | Tipps Team |
 | --- | --- | --- | --- |
 | **A. Am Handy anmelden** | tippt „🙋 Rückgabe anmelden“ (Stückzahl wählen), stellt die Becher an die Rückgabe | sieht oben „♻️ Pfand · 1 angemeldet“, zählt die Becher, tippt die Anmeldung an, dann **Auf die Karte erstatten (SumUp)** | 3 |
-| **B. Pfand-QR scannen** | hält den Pfand-QR (Handy, Screenshot oder Beleg) vor den Scanner | prüft die Becher, wählt die Stückzahl, **Auf die Karte erstatten (SumUp)** | 1 bis 2 |
+| **B. Pfand-QR scannen** | hält den Pfand-QR (Handy, Screenshot, Beleg oder Foto des iPad-QR) vor den Scanner | prüft die Becher, wählt die Stückzahl, **Auf die Karte erstatten (SumUp)** | 1 bis 2 |
 | **C. Ohne Handy** | nennt Rufname oder Bestellnummer | tippt **♻️ Pfand**, sucht, tippt die Bestellung an, erstattet | 4 |
 | **D. Pfand spenden** (wenn eingeschaltet) | tippt am Handy „💚 Pfand spenden“ und gibt den Becher ab oder wirft ihn in die Sammelbox | nichts; an der Bar geht auch „💚 Gast spendet das Pfand“ | 0 |
 
@@ -51,7 +51,8 @@ Nach A, B und C sieht der Gast am Handy sofort „✓ 1 Becher zurückgegeben, U
 - **Thekenbestellung ohne Handy:** An der Bar „🧾 Beleg-QR zeigen“, der Gast fotografiert ihn. Sonst Weg C.
 - **SumUp lehnt die Erstattung ab** (zum Beispiel kein Guthaben): Die Bar zeigt den Grund. In der SumUp-App erstatten und **Am Kartengerät erstattet** tippen. Geht auch das nicht: Rückgabe notieren (Bestellnummer, Stückzahl) und später im SumUp-Konto erstatten.
 - **Zwei Geräte tippen gleichzeitig:** Nur eines erstattet, das andere zeigt einen Hinweis.
-- **SumUp antwortet nicht (Netz weg, Zeitüberschreitung):** Es ist unklar, ob die Erstattung angekommen ist. Die Bestellung zeigt „⚠️ Erstattung klären“ und ist für weitere Rückgaben gesperrt. Becher annehmen, nicht noch einmal erstatten, im SumUp-Konto unter Transaktionen nachsehen und in der Bestellung „Steht bei SumUp: erstattet“ oder „Steht nicht dort“ wählen. Das Handy zeigt so lange „Becher angenommen, Erstattung wird geprüft“.
+- **SumUp antwortet nicht oder lehnt gerade ab:** Der Betrieb läuft weiter. Der Becher ist als zurückgegeben vermerkt, das Fenster schließt, oben steht „♻️ Pfand · 1 später prüfen“. Weitere Becher derselben Bestellung werden ebenfalls nur vermerkt. Später in „♻️ Pfand“ (🕓 oben) erstatten; hatte SumUp nicht geantwortet, vorher im SumUp-Konto nachsehen und „Steht bei SumUp: erstattet“ oder „Steht nicht dort“ festhalten. Das Handy zeigt „Becher zurückgegeben und vermerkt, die Erstattung folgt“.
+- **Andrang:** „Rückgabe vermerken, später erstatten“ nimmt den Becher an, ohne jetzt zu erstatten. Vor dem Schließen der Veranstaltung die Liste „später prüfen“ leeren.
 - **Tausch und Terminal:** „Becher getauscht“ lässt sich nicht ändern, während eine Zahlung am Terminal läuft oder eben abgebrochen wurde (kurz warten), und nicht mehr nach der Ausgabe.
 - **Becher ohne jede Bestellung:** annehmen, kein Geld.
 - **Gast kommt nach der Veranstaltung:** Der Anspruch bleibt. Kontakt nennen und im SumUp-Konto erstatten, danach in der App festhalten.
@@ -69,8 +70,10 @@ Nach A, B und C sieht der Gast am Handy sofort „✓ 1 Becher zurückgegeben, U
 4. Becher-Tausch: zweite Bestellung kostet kein Pfand, das Pfand der ersten bleibt offen.
 5. Pfand spenden am Handy: nichts wird erstattet, an der Bar ist nichts mehr offen.
 6. SumUp-Ablehnung: Hinweis erscheint, „Am Kartengerät erstattet“ hält die Rückgabe fest.
-7. WLAN während der Erstattung trennen: „⚠️ Erstattung klären“ erscheint, keine zweite Erstattung möglich, nach dem Blick ins SumUp-Konto festhalten.
+7. WLAN während der Erstattung trennen: Rückgabe wird vermerkt, Bar arbeitet weiter, „♻️ Pfand · 1 später prüfen“; später nach dem Blick ins SumUp-Konto festhalten.
 8. Zahlung am Terminal starten und abbrechen, sofort „Becher getauscht“ tippen: Hinweis, kurz warten, dann geht es.
+9. Bei Andrang „Rückgabe vermerken“ tippen, später über „♻️ Pfand“ erstatten: Handy zeigt erst „vermerkt“, dann die Erstattung.
+10. Foto vom iPad-QR ins Scanfeld scannen: Die Bestellung öffnet sich.
 
 Automatisch geprüft: `node --test test/pfand-tausch.test.js` und `node test/e2e.pfandtausch.browser.js`.
 
@@ -88,13 +91,10 @@ Hier sammeln, was bei Tests und am Stand auffällt. Der Ablauf oben wird danach 
 
 ### Aus der Prüfung durch Codex (2026-12-13)
 
-Behoben: unklare SumUp-Antwort (siehe Sonderfälle), Tausch während einer Zahlung und nach der Ausgabe, Anmeldung vor der Ausgabe, Teilrückgabe löschte die ganze Anmeldung.
+Umgesetzt: unklare SumUp-Antwort (Rückgabe vermerken, später prüfen), Tausch während einer Zahlung und nach der Ausgabe, Anmeldung vor der Ausgabe, Teilrückgabe löschte die ganze Anmeldung, Becher-Tausch mit einem Tipp, Rückgabe-Modus am Scanner (Fenster schließt, Scanfeld bereit, Stückzahl ausdrücklich), iPad-QR als Pfand-Nachweis.
 
 Noch offen, als Ideen:
 
-- **Becher-Tausch mit einem Tipp** statt vier (bei einem Becher direkt tauschen, Stückzahl nur bei mehreren).
-- **Rückgabe-Modus am Scanner:** Scanfeld bleibt nach jeder Erstattung aktiv, Fenster schließt von selbst; bei mehreren offenen Bechern die Stückzahl ausdrücklich wählen statt vorbelegen.
-- **Foto des iPad-QR als Pfand-Nachweis:** Der QR „Bestellung am Handy verfolgen“ wird an der Bar bisher nicht erkannt, nur der Beleg-QR.
 - **„Rückgabe am Handy anmelden“ (Weg A):** Die Becher an der Rückgabe sind keiner Bestellung zugeordnet. Zum Start eher ausgeschaltet lassen oder nur mit Aufsicht nutzen.
 - **Am Stand:** Bestätigte Becher sofort hinter die Bar stellen (sonst kommt derselbe Becher zweimal), ein einheitlicher Pfandbetrag für alle Artikel, Zettel mit Bestellnummer für Gäste ohne Handy.
 - **Späte Rückgaben:** Die Suche „♻️ Pfand“ kennt nur die laufende Veranstaltung.

@@ -43,7 +43,7 @@
       const data = await api('/api/bar/state');
       state.event = data.event;
       state.depositRequests = data.depositRequests || 0;
-      { const db = document.getElementById('depositsBtn'); if (db) { db.textContent = state.depositRequests ? `♻️ Pfand · ${state.depositRequests} angemeldet` : '♻️ Pfand'; db.classList.toggle('btn-primary', !!state.depositRequests); } }
+      { const db = document.getElementById('depositsBtn'); if (db) { state.depositChecks = data.depositChecks || 0; db.textContent = `♻️ Pfand${state.depositRequests ? ` · ${state.depositRequests} angemeldet` : ''}${state.depositChecks ? ` · ${state.depositChecks} später prüfen` : ''}`; db.classList.toggle('btn-primary', !!state.depositRequests); } }
       const ids = new Set(data.orders.map((o) => o.id));
       if (state.knownIds && state.sound) {
         const fresh = data.orders.filter((o) => !state.knownIds.has(o.id) && o.status === 'new');
@@ -144,7 +144,9 @@
     // Kein Bargeld: „Bezahlt“ heißt hier immer Karte an einem anderen Gerät (sonst wäre die App eine Kasse mit TSE-Pflicht).
     const cardBtn = manual ? html`<button class="btn btn-sm ${payMode() === 'sumup_cloud' ? '' : 'btn-primary'}" data-pay="${payMode() === 'sumup_cloud' ? 'paid-ask' : 'paid'}" data-id="${o.id}" title="Nur Kartenzahlung, kein Bargeld annehmen" ${dis}>${payMode() === 'sumup_cloud' ? 'Karte anderes Gerät' : '💳 Karte bezahlt'}</button><button class="btn btn-sm btn-ghost" data-pay="waived" data-id="${o.id}" ${dis}>Erlassen</button>` : '';
     const after = [];
-    if (manual && (swapped || o.lines.some((l) => l.depositCents > 0))) after.push(html`<button class="btn btn-sm" data-orderinfo="${o.id}" title="Gast bringt einen Becher zurück: kein neues Pfand" ${dis}>♻️ Becher getauscht${swapped ? ` (${swapped})` : ''}</button>`);
+    if (manual && (swapped || o.lines.some((l) => l.depositCents > 0))) after.push(swapMax(o) === 1 && !swapped
+      ? html`<button class="btn btn-sm" data-swapnow="${o.id}" title="Gast bringt einen Becher zurück: kein neues Pfand. Ein Tipp genügt." ${dis}>♻️ Becher getauscht</button>`
+      : html`<button class="btn btn-sm" data-orderinfo="${o.id}" title="Gast bringt Becher zurück: kein neues Pfand" ${dis}>♻️ Becher getauscht${swapped ? ` (${swapped})` : ''}</button>`);
     if (p.status === 'paid') {
       if (p.method !== 'sumup_cloud') after.push(html`<button class="btn btn-sm btn-ghost" data-pay="open" data-id="${o.id}" ${dis}>Zurück auf offen</button>`);
       if (state.confirmRefund !== o.id) after.push(html`<button class="btn btn-sm btn-ghost" data-do="refund-ask" data-id="${o.id}" ${dis}>Geld erstattet? Festhalten …</button>`);
@@ -153,8 +155,9 @@
     const refundForm = state.confirmRefund === o.id ? html`<div class="stack pay-refund"><div class="small">Geld zuerst ${p.method === 'sumup_cloud' ? 'im SumUp-Konto' : 'am Kartengerät'} erstatten, dann hier mit Grund festhalten.</div>
       <div class="row"><input type="text" maxlength="200" data-refund-reason="${o.id}" value="${state.reasons[`r:${o.id}`] || ''}" placeholder="Grund, z. B. falscher Betrag" aria-label="Grund der Erstattung"><button class="btn btn-sm btn-danger" data-do="refund" data-id="${o.id}" ${dis}>Erstattung speichern</button><button class="btn btn-sm" data-do="refund-abort">Abbrechen</button></div></div>` : '';
     const dep = depositInfo(o);
-    if (p.depositRefundPending) after.push(html`<button class="btn btn-sm btn-danger" data-orderinfo="${o.id}">⚠️ Erstattung klären</button>`);
-    if (dep.units && p.status === 'paid') after.push(html`<button class="btn btn-sm" data-orderinfo="${o.id}" ${dis}>♻️ Pfand ${dep.openUnits ? `zurück (${dep.openUnits} offen)` : 'erledigt'}</button>`);
+    const hold = held(p);
+    if (hold) after.push(html`<button class="btn btn-sm btn-ghost" data-orderinfo="${o.id}">🕓 ${hold} Becher zurück, Erstattung später prüfen</button>`);
+    if (dep.units && p.status === 'paid' && (dep.openUnits - hold > 0 || !hold)) after.push(html`<button class="btn btn-sm" data-orderinfo="${o.id}" ${dis}>♻️ Pfand ${dep.openUnits ? `zurück (${dep.openUnits - hold} offen)` : 'erledigt'}</button>`);
     if (o.receiptToken && (p.status === 'paid' || p.status === 'refunded')) after.push(html`<button class="btn btn-sm btn-ghost" data-orderinfo="${o.id}" data-showreceipt="1">🧾 Beleg</button>`);
     return html`<div class="row pay-row ${open ? 'pay-open' : ''}"><strong>${money(p.amountCents, p.currency)}</strong>${dep.units ? html`<span class="small muted">inkl. Pfand ${money(dep.cents, p.currency)}</span>` : ''}<span class="pill ${open ? 'pill-warn' : ''}">${PAY_LABEL[p.status] || p.status}</span>${methodLabel ? html`<span class="small muted">${methodLabel}</span>` : ''}${p.status === 'refunded' && p.refundReason ? html`<span class="small muted">${p.refundReason}</span>` : ''}<span class="spacer"></span>${terminal}${cardBtn}${after}</div>
       ${terminalNote ? html`<div class="small pay-error">${terminalNote}</div>` : ''}
@@ -168,6 +171,8 @@
   const swapUnits = (o) => o.lines.reduce((n, l) => n + (l.depositSwapCents > 0 ? l.quantity || 1 : 0), 0);
 
   // Pfand einer Bestellung (wie D.depositSummary auf dem Server)
+  // Becher, die schon zurück sind, deren Erstattung aber noch aussteht (vermerkt oder bei SumUp ungeklärt)
+  const held = (p) => ((p && p.depositNoted && p.depositNoted.units) || 0) + ((p && p.depositRefundPending && p.depositRefundPending.units) || 0);
   function depositInfo(o) {
     const back = new Map();
     for (const r of (o.payment && o.payment.depositReturns) || []) for (const x of r.lines || []) back.set(x.lineId, (back.get(x.lineId) || 0) + x.units);
@@ -196,6 +201,7 @@
     const dep = depositInfo(o);
     const paid = p.status === 'paid';
     const sumupPaid = paid && p.method === 'sumup_cloud' && p.transactionId; // der Server erstattet über die Transaktions-ID
+    const free = dep.openUnits - held(p); // Becher, die noch draußen sind
     modal.innerHTML = String(html`<div class="sheet-backdrop"><div class="sheet stack" id="orderSheet" data-id="${o.id}">
       <h2>Bestellung ${o.number}</h2>
       <p class="muted">${statusLabel(o.status)} · ${fmtTime(o.createdAt)}${o.callName ? ` · ${o.callName}` : ''}</p>
@@ -203,26 +209,34 @@
       ${p.amountCents ? html`<p><strong>${money(p.amountCents, cur)}</strong> · ${PAY_LABEL[p.status] || p.status}${p.transactionCode ? ` · SumUp ${p.transactionCode}` : ''}</p>` : html`<p class="muted">Kostenlose Bestellung.</p>`}
       ${swapMax(o) && (['open', 'failed'].includes(p.status) || (p.status === 'free' && swapUnits(o))) ? html`<div class="card stack">
         <strong>♻️ Becher getauscht</strong>
-        <label class="f"><span>Zurückgebrachte Becher (dafür kein neues Pfand)</span><select id="swapUnits">${Array.from({ length: swapMax(o) + 1 }, (_, i) => html`<option value="${i}" ${i === swapUnits(o) ? 'selected' : ''}>${i}</option>`)}</select></label>
-        <div class="row"><button class="btn btn-primary" data-depswap>Übernehmen</button></div>
+        <div class="small">Wie viele Becher bringt der Gast zurück? Dafür entfällt das neue Pfand. Antippen genügt.</div>
+        <div class="row" id="swapUnits">${Array.from({ length: swapMax(o) + 1 }, (_, i) => html`<button class="btn ${i === swapUnits(o) ? 'btn-primary' : ''}" data-depswap="${i}" ${i === swapUnits(o) ? 'aria-pressed="true"' : ''}>${i === 0 ? 'Keiner' : i}</button>`)}</div>
         <p class="small muted">Nur wenn der Gast den Becher wirklich abgibt. Sein Pfand aus der früheren Bestellung bleibt offen und gilt für den neuen Becher; zurück gibt es das Geld mit dem Beleg von damals.</p>
       </div>` : ''}
-      ${p.depositRefundPending ? html`<div class="card stack pay-error-card">
-        <strong>⚠️ Erstattung bei SumUp ungeklärt: ${p.depositRefundPending.units} Becher, ${money(p.depositRefundPending.cents, cur)}</strong>
-        <p class="small">SumUp hat nicht geantwortet. Den Becher annehmen, aber <strong>nicht noch einmal erstatten</strong>. Im SumUp-Konto unter Transaktionen bei ${p.transactionCode || 'dieser Zahlung'} nachsehen, ob die Erstattung dort steht, und dann hier festhalten:</p>
-        <div class="row"><button class="btn btn-primary" data-depresolve="refunded">Steht bei SumUp: erstattet</button><button class="btn" data-depresolve="not_refunded">Steht nicht dort</button></div>
-        <p class="small muted">„Steht nicht dort“ gibt die Rückgabe wieder frei, dann noch einmal erstatten.</p>
+      ${p.depositRefundPending ? html`<div class="card stack pay-later-card">
+        <strong>🕓 ${p.depositRefundPending.units} Becher zurück, Erstattung ${money(p.depositRefundPending.cents, cur)} bei SumUp ungeklärt</strong>
+        <p class="small">Die Rückgabe ist vermerkt, <strong>jetzt ist nichts weiter nötig</strong>. SumUp hat nicht geantwortet. Später in Ruhe im SumUp-Konto unter Transaktionen bei ${p.transactionCode || 'dieser Zahlung'} nachsehen, ob die Erstattung dort steht, und hier festhalten:</p>
+        <div class="row"><button class="btn" data-depresolve="refunded">Steht bei SumUp: erstattet</button><button class="btn" data-depresolve="not_refunded">Steht nicht dort</button></div>
+        <p class="small muted">„Steht nicht dort“: Die Becher bleiben als zurückgegeben vermerkt, die Erstattung lässt sich dann neu auslösen.</p>
+      </div>` : ''}
+      ${p.depositNoted ? html`<div class="card stack pay-later-card">
+        <strong>🕓 ${p.depositNoted.units} Becher zurück, Erstattung steht noch aus</strong>
+        <p class="small">Die Rückgabe ist vermerkt. Erstatten, sobald Zeit ist:</p>
+        <div class="row">${sumupPaid && !p.depositRefundPending ? html`<button class="btn btn-primary" data-depret="settle">Jetzt auf die Karte erstatten (SumUp)</button>` : ''}
+          <button class="btn" data-depret="settle-external">Am Kartengerät erstattet</button></div>
+        ${p.depositRefundPending ? html`<p class="small muted">Über SumUp erst wieder, wenn die ungeklärte Erstattung oben festgehalten ist.</p>` : ''}
       </div>` : ''}
       ${dep.units ? html`<div class="card stack">
         <strong>♻️ Pfand: ${dep.units} Stück, ${money(dep.cents, cur)}${dep.returnedCents ? ` · zurück ${money(dep.returnedCents, cur)}` : ''}${dep.donatedUnits ? ` · gespendet ${dep.donatedUnits} Stück` : ''}</strong>
         ${!paid ? html`<p class="small muted">Pfand gibt es nur für bezahlte Bestellungen zurück.</p>`
-          : p.depositRefundPending ? html`<p class="small muted">Erst die ungeklärte Erstattung oben klären.</p>`
           : !dep.openUnits ? html`<p class="small muted">${dep.donatedUnits ? (dep.returnedCents ? 'Das Pfand ist vollständig zurückgegeben oder gespendet.' : 'Der Gast hat das Pfand gespendet.') : 'Das Pfand ist vollständig zurückgegeben.'}</p>`
-          : html`${p.depositRequest ? html`<p class="pill pill-warn">🙋 Gast hat ${Math.min(p.depositRequest.units, dep.openUnits)} Becher am Handy angemeldet. Bitte Becher zählen.</p>` : ''}<label class="f"><span>Zurückgegebene Stück</span><select id="depUnits">${Array.from({ length: dep.openUnits }, (_, i) => html`<option value="${i + 1}" ${i + 1 === (p.depositRequest ? Math.min(p.depositRequest.units, dep.openUnits) : dep.openUnits) ? 'selected' : ''}>${i + 1}</option>`)}</select></label>
-            <div class="row">${sumupPaid ? html`<button class="btn btn-primary" data-depret="sumup">Auf die Karte erstatten (SumUp)</button>` : ''}
-              <button class="btn ${sumupPaid ? '' : 'btn-primary'}" data-depret="external">Am Kartengerät erstattet</button>
+          : free <= 0 ? html`<p class="small muted">Alle Becher sind zurück. Es fehlt nur noch die Erstattung (oben).</p>`
+          : html`${p.depositRequest ? html`<p class="pill pill-warn">🙋 Gast hat ${Math.min(p.depositRequest.units, free)} Becher am Handy angemeldet. Bitte Becher zählen.</p>` : ''}<label class="f"><span>Zurückgegebene Stück</span><select id="depUnits">${free > 1 && !p.depositRequest ? html`<option value="" selected>Bitte wählen</option>` : ''}${Array.from({ length: free }, (_, i) => html`<option value="${i + 1}" ${(p.depositRequest ? i + 1 === Math.min(p.depositRequest.units, free) : free === 1) ? 'selected' : ''}>${i + 1}</option>`)}</select></label>
+            <div class="row">${sumupPaid && !p.depositRefundPending ? html`<button class="btn btn-primary" data-depret="sumup">Auf die Karte erstatten (SumUp)</button>` : ''}
+              <button class="btn ${sumupPaid && !p.depositRefundPending ? '' : 'btn-primary'}" data-depret="note">Rückgabe vermerken, später erstatten</button>
+              <button class="btn" data-depret="external">Am Kartengerät erstattet</button>
               ${state.event && state.event.payment && state.event.payment.depositDonation ? html`<button class="btn" data-depret="donate">💚 Gast spendet das Pfand</button>` : ''}</div>
-            <p class="small muted">Nie bar auszahlen. ${sumupPaid ? 'SumUp bucht den Betrag auf die Karte der Bestellung zurück. Klappt das nicht, im SumUp-Konto erstatten und „Am Kartengerät erstattet“ wählen.' : 'Erst am Kartengerät bzw. im SumUp-Konto erstatten, dann hier bestätigen.'}</p>`}
+            <p class="small muted">Nie bar auszahlen. ${sumupPaid ? 'SumUp bucht den Betrag auf die Karte der Bestellung zurück. Klappt das gerade nicht, wird die Rückgabe von selbst vermerkt und steht unter „♻️ Pfand“ zum späteren Prüfen.' : 'Am Kartengerät bzw. im SumUp-Konto erstatten und hier bestätigen, oder die Rückgabe vermerken und später erstatten.'}</p>`}
       </div>` : ''}
       ${o.receiptToken && (paid || p.status === 'refunded') ? (receipt
         ? html`<div style="text-align:center"><img class="qr" style="width:220px;height:220px" src="/api/qr.svg?data=${encodeURIComponent(receiptUrl(o))}" alt="QR-Code: Beleg"><p class="small muted">Gast scannt den Code und bekommt den Beleg aufs Handy.</p></div>`
@@ -254,11 +268,11 @@
     try {
       const data = await api(`/api/bar/deposits?q=${encodeURIComponent(q)}`);
       depositList = data.orders;
-      const rows = html`${data.orders.length ? html`<ul class="deposit-list">${data.orders.map((x) => { const d = depositInfo(x); return html`<li><button class="btn" data-depopen="${x.id}">${x.payment.depositRefundPending ? html`<span class="pill pill-danger">⚠️ Erstattung klären</span> ` : ''}${x.payment.depositRequest ? html`<span class="pill pill-warn">🙋 ${Math.min(x.payment.depositRequest.units, d.openUnits)} Becher angemeldet</span> ` : ''}<strong>${x.number}</strong>${x.callName ? ` · ${x.callName}` : ''} · ${fmtTime(x.createdAt)} · ${d.openUnits} Becher offen · ${x.lines.map((l) => l.name).join(', ')}</button></li>`; })}</ul>` : html`<p class="muted">${q ? 'Nichts gefunden.' : 'Kein Pfand offen.'}</p>`}`;
+      const rows = html`${data.orders.length ? html`<ul class="deposit-list">${data.orders.map((x) => { const d = depositInfo(x); return html`<li><button class="btn" data-depopen="${x.id}">${held(x.payment) ? html`<span class="pill pill-warn">🕓 ${held(x.payment)} zurück, Erstattung prüfen</span> ` : ''}${x.payment.depositRequest ? html`<span class="pill pill-warn">🙋 ${Math.min(x.payment.depositRequest.units, d.openUnits)} Becher angemeldet</span> ` : ''}<strong>${x.number}</strong>${x.callName ? ` · ${x.callName}` : ''} · ${fmtTime(x.createdAt)} · ${d.openUnits - held(x.payment)} Becher draußen · ${x.lines.map((l) => l.name).join(', ')}</button></li>`; })}</ul>` : html`<p class="muted">${q ? 'Nichts gefunden.' : 'Kein Pfand offen.'}</p>`}`;
       if (document.getElementById('depositRows')) { document.getElementById('depositRows').innerHTML = String(rows); return; }
       modal.innerHTML = String(html`<div class="sheet-backdrop"><div class="sheet stack" id="depositSheet">
         <h2>♻️ Offenes Pfand</h2>
-        <p class="muted">${data.requests ? html`<strong>${data.requests} Rückgabe${data.requests === 1 ? '' : 'n'} vom Gast angemeldet (oben).</strong> Becher zählen, antippen, erstatten. ` : ''}${data.total} Bestellungen, ${data.openUnits} Becher noch draußen. Für Gäste ohne Beleg: nach Rufname oder Nummer suchen, Bestellung antippen.</p>
+        <p class="muted">${data.checks ? html`<strong>${data.checks} Bestellung${data.checks === 1 ? '' : 'en'} mit Bechern, die zurück sind, aber noch nicht erstattet (oben, 🕓).</strong> Wenn Zeit ist: antippen und erstatten. ` : ''}${data.requests ? html`<strong>${data.requests} Rückgabe${data.requests === 1 ? '' : 'n'} vom Gast angemeldet (oben).</strong> Becher zählen, antippen, erstatten. ` : ''}${data.total} Bestellungen, ${data.openUnits} Becher noch draußen. Für Gäste ohne Beleg: nach Rufname oder Nummer suchen, Bestellung antippen.</p>
         <input type="search" id="depositSearch" placeholder="Rufname oder Nummer" autocomplete="off" spellcheck="false" aria-label="Offenes Pfand durchsuchen">
         <div id="depositRows">${rows}</div>
         <div class="sheet-actions"><button type="button" class="btn" data-close>Schließen</button></div>
@@ -676,9 +690,9 @@
       sheet.querySelectorAll('button').forEach((x) => { x.disabled = true; });
       try {
         const { order, returnedCents } = await api(`/api/bar/orders/${o.id}/deposit-return`, { method: 'POST', body: { resolve: b.dataset.depresolve, station: stationInput.value.trim() } });
+        Object.keys(o.payment).forEach((k) => { delete o.payment[k]; });
         Object.assign(o, order);
-        if (!order.payment.depositRefundPending) delete o.payment.depositRefundPending;
-        CB.toast(b.dataset.depresolve === 'refunded' ? `Pfand ${money(returnedCents, o.payment.currency)} als erstattet festgehalten.` : 'Rückgabe wieder frei. Jetzt noch einmal erstatten.', 'ok', 6000);
+        CB.toast(b.dataset.depresolve === 'refunded' ? `Pfand ${money(returnedCents, o.payment.currency)} als erstattet festgehalten.` : 'Die Becher bleiben als zurückgegeben vermerkt. Die Erstattung lässt sich jetzt neu auslösen.', 'ok', 6000);
       } catch (err) { CB.toast(err.message, 'error', 8000); }
       showOrder(o);
       render();
@@ -687,7 +701,7 @@
     if (b.dataset.depswap !== undefined) {
       b.disabled = true;
       try {
-        const { order } = await api(`/api/bar/orders/${o.id}/deposit-swap`, { method: 'POST', body: { units: Number(document.getElementById('swapUnits').value), station: stationInput.value.trim() } });
+        const { order } = await api(`/api/bar/orders/${o.id}/deposit-swap`, { method: 'POST', body: { units: Number(b.dataset.depswap), station: stationInput.value.trim() } });
         Object.assign(o, order);
         const n = swapUnits(o);
         CB.toast(n ? `${n} Becher getauscht: neu zu zahlen ${money(o.payment.amountCents, o.payment.currency)}.` : 'Tausch zurückgenommen.', 'ok', 5000);
@@ -697,24 +711,52 @@
       return;
     }
     if (b.dataset.depret) {
-      const units = Number((document.getElementById('depUnits') || {}).value || 1);
+      const kind = b.dataset.depret;
+      const settle = kind === 'settle' || kind === 'settle-external';
+      const sel = document.getElementById('depUnits');
+      if (!settle && sel && !sel.value) { CB.toast('Bitte erst wählen, wie viele Becher zurück sind.', 'error', 4000); sel.focus(); return; }
+      const units = settle ? o.payment.depositNoted.units : Number((sel || {}).value || 1);
       sheet.querySelectorAll('button').forEach((x) => { x.disabled = true; }); // nur eine Aktion zur selben Zeit
       try {
-        const { order, returnedCents } = await api(`/api/bar/orders/${o.id}/deposit-return`, { method: 'POST', body: { units, external: b.dataset.depret === 'external', donate: b.dataset.depret === 'donate', station: stationInput.value.trim() } });
-        Object.assign(o, order);
-        CB.toast(b.dataset.depret === 'donate' ? `Pfand für ${units} Becher gespendet. Nichts erstattet.` : `Pfand ${money(returnedCents, (o.payment || {}).currency)} ${b.dataset.depret === 'external' ? 'als erstattet festgehalten' : 'auf die Karte erstattet'}. Dem Gast sagen: Die Gutschrift kann einige Tage dauern.`, 'ok', 7000);
-        showOrder(o);
+        const data = await api(`/api/bar/orders/${o.id}/deposit-return`, { method: 'POST', body: { units, settle, external: kind === 'external' || kind === 'settle-external', donate: kind === 'donate', note: kind === 'note', station: stationInput.value.trim() } });
+        Object.keys(o.payment).forEach((k) => { delete o.payment[k]; });
+        Object.assign(o, data.order);
+        const cur = (o.payment || {}).currency;
+        if (data.noted) {
+          // Der Betrieb läuft weiter: Rückgabe ist vermerkt, die Erstattung wird später geprüft
+          const why = { unclear: 'SumUp hat nicht geantwortet. ', failed: 'SumUp hat die Erstattung gerade nicht angenommen. ', pending: '', asked: '' }[data.noted] || '';
+          CB.toast(`${why}Rückgabe für ${data.notedUnits} Becher vermerkt. Die Erstattung steht unter „♻️ Pfand“ zum späteren Prüfen. Dem Gast sagen: Das Pfand kommt auf die Karte, es kann einige Tage dauern.`, 'ok', 8000);
+          modal.innerHTML = '';
+        } else {
+          const rest = depositInfo(o).openUnits - held(o.payment);
+          if (rest > 0 || held(o.payment)) showOrder(o); else modal.innerHTML = ''; // alles erledigt: Fenster zu
+          CB.toast(kind === 'donate' ? `Pfand für ${units} Becher gespendet. Nichts erstattet.` : `Pfand ${money(data.returnedCents, cur)} ${kind === 'external' || kind === 'settle-external' ? 'als erstattet festgehalten' : 'auf die Karte erstattet'}. Dem Gast sagen: Die Gutschrift kann einige Tage dauern.`, 'ok', 7000);
+        }
         render();
+        // Rückgabe-Modus: Scanfeld ist sofort wieder bereit für den nächsten Beleg
+        if (!modal.innerHTML) { const sc = document.getElementById('scan'); if (sc) sc.focus(); }
       } catch (err) {
         CB.toast(err.message, 'error', 12000);
-        // Stand neu holen: Bei unklarer Antwort zeigt das Fenster jetzt die Klärung
         try { const data = await api(`/api/bar/lookup?q=${encodeURIComponent(o.number)}`); if (data.order) { Object.keys(o.payment).forEach((k) => { delete o.payment[k]; }); Object.assign(o, data.order); } } catch { /* bleibt wie es ist */ }
         showOrder(o);
         render();
       }
     }
   });
-  main.addEventListener('click', (e) => {
+  main.addEventListener('click', async (e) => {
+    const sw = e.target.closest('[data-swapnow]');
+    if (sw) { // ein Becher: Tausch mit einem Tipp, zurücknehmen über „Ändern“
+      const so = state.orders.find((x) => x.id === sw.dataset.swapnow);
+      if (!so) return;
+      sw.disabled = true;
+      try {
+        const { order } = await api(`/api/bar/orders/${so.id}/deposit-swap`, { method: 'POST', body: { units: 1, station: stationInput.value.trim() } });
+        Object.assign(so, order);
+        CB.toast(`1 Becher getauscht: neu zu zahlen ${money(so.payment.amountCents, so.payment.currency)}.`, 'ok', 5000);
+      } catch (err) { CB.toast(err.message, 'error', 8000); }
+      render();
+      return;
+    }
     const b = e.target.closest('[data-orderinfo]');
     if (!b) return;
     const o = state.orders.find((x) => x.id === b.dataset.orderinfo);

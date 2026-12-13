@@ -438,4 +438,4 @@ table.t th { background: #f6f7f4; font-size: .85rem; }
 .deposit-list .btn { width: 100%; text-align: left; white-space: normal; }
 .deposit-request { margin-top: .5rem; gap: .5rem; align-items: center; }
 .deposit-wait { margin: .3rem 0; font-weight: 700; color: #8a5a00; }
-.pay-error-card { border: 2px solid #c0392b; background: #fdecea; }
+.pay-later-card { border: 2px solid #d9a400; background: #fff8e1; }

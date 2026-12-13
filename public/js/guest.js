@@ -513,13 +513,13 @@
   const depositReturned = (d) => (d.returns || []).map((r) => html`<p class="deposit-done">✓ ${r.units} Becher zurückgegeben, ${timeOf(r.at)} Uhr: ${money(r.cents)} ${r.external ? 'am Kartengerät erstattet' : 'auf die Karte erstattet'}</p>`);
   const depositQr = (d) => html`<div class="deposit-entry">
     ${d.units > 0 ? html`<div class="deposit-qr"><img class="qr" src="${qrUrl(location.origin + d.receiptUrl)}" alt="Pfand-QR für Bestellung ${d.number}"><div><strong>${d.number} · Pfand offen für ${d.units} Becher</strong></div></div>` : html`<strong>${d.number}</strong>`}
-    ${d.checking ? html`<p class="deposit-wait">⏳ Becher angenommen. Die Erstattung wird gerade geprüft, das Team kümmert sich darum.</p>` : ''}
+    ${d.held ? html`<p class="deposit-wait">✓ ${d.held} Becher zurückgegeben und vermerkt. Die Erstattung auf deine Karte folgt, das Team kümmert sich darum.</p>` : ''}
     ${depositReturned(d)}
     ${(d.donations || []).map((r) => html`<p class="deposit-done">💚 Pfand für ${r.units} Becher gespendet, ${timeOf(r.at)} Uhr. Danke!</p>`)}
-    ${d.units > 0 && d.key && d.picked && !d.checking ? (d.requested
+    ${d.units > 0 && d.key && d.picked ? (d.requested
       ? html`<div class="deposit-request"><p class="deposit-wait">🙋 Rückgabe angemeldet: ${d.requested} Becher. Stell ${d.requested === 1 ? 'ihn' : 'sie'} an die Rückgabe an der Bar. Sobald das Team bestätigt, steht hier die Erstattung.</p><button class="btn btn-sm btn-ghost" data-act="pfand-request" data-key="${d.key}" data-units="0">Anmeldung zurücknehmen</button></div>`
       : html`<div class="deposit-request row">${d.units > 1 ? html`<select data-request-units="${d.key}" aria-label="Anzahl Becher">${Array.from({ length: d.units }, (_, i) => html`<option value="${i + 1}" ${i + 1 === d.units ? 'selected' : ''}>${i + 1} Becher</option>`)}</select>` : ''}<button class="btn btn-primary" data-act="pfand-request" data-key="${d.key}" data-units="${d.units}">🙋 Rückgabe anmelden</button></div><p class="small muted" style="margin:.2rem 0 0">Ohne Anstehen: anmelden, Becher an die Rückgabe stellen, die Bar bestätigt.</p>`) : ''}
-    ${d.units > 0 && d.key && d.picked && !d.requested && !d.checking && ev().depositDonation ? (state.confirmDonate === d.key
+    ${d.units > 0 && d.key && d.picked && !d.requested && !d.held && ev().depositDonation ? (state.confirmDonate === d.key
       ? html`<div class="deposit-donate"><p style="margin:.2rem 0"><strong>Pfand für ${d.units} Becher wirklich spenden?</strong> Du bekommst dann nichts erstattet. Den Becher bitte an der Bar oder in der Sammelbox abgeben.</p><div class="row"><button class="btn btn-primary" data-act="pfand-donate-yes" data-key="${d.key}">Ja, spenden</button><button class="btn" data-act="pfand-donate-no">Nein</button></div></div>`
       : html`<p style="margin:.4rem 0 0"><button class="btn btn-sm" data-act="pfand-donate" data-key="${d.key}">💚 Pfand spenden statt zurückholen</button></p>`) : ''}
     ${(d.returns || []).length ? html`<p class="small" style="margin:0"><a href="${d.receiptUrl}" target="_blank" rel="noopener">🧾 Beleg mit Rückgabe ansehen (Nachweis)</a></p>` : ''}
@@ -636,7 +636,7 @@
         ? html`<p class="small muted sound-note">🔔 Ton ist an. Lass diese Seite offen und den Bildschirm an, dann meldet sich dein Handy, sobald ${whatLower} abholbereit ${isAre}.</p>`
         : html`<p class="sound-note"><button class="btn btn-lg" data-act="sound-on">🔔 Ton einschalten</button><span class="small muted" style="display:block;margin-top:.4rem">Dann meldet sich dein Handy mit einem Signalton, sobald ${whatLower} abholbereit ${isAre}. Seite bitte offen lassen.</span></p>`) : ''}
       <p class="muted" style="font-size:1.1rem">${e.texts.pickupHint}</p>
-      ${MODE === 'mobile' && o.receiptUrl && o.depositOpenUnits > 0 ? html`<div class="card deposit-card"><strong>♻️ Pfand zurückholen</strong>${depositQr({ key: o.idempotencyKey, picked: o.status === 'picked_up', checking: o.depositChecking, requested: o.depositRequestUnits, number: o.number, receiptUrl: o.receiptUrl, units: o.depositOpenUnits, returns: o.depositReturns, donations: o.depositDonations, currency: o.payment.currency })}<p class="small muted" style="margin:0">Becher zur Bar bringen und diesen Code zeigen. Du findest ihn später oben unter „Pfand zurückholen“. Das Pfand kommt auf die Karte zurück.</p></div>` : ''}
+      ${MODE === 'mobile' && o.receiptUrl && (o.depositOpenUnits > 0 || o.depositHeldUnits > 0) ? html`<div class="card deposit-card"><strong>♻️ Pfand zurückholen</strong>${depositQr({ key: o.idempotencyKey, picked: o.status === 'picked_up', held: o.depositHeldUnits || 0, requested: o.depositRequestUnits, number: o.number, receiptUrl: o.receiptUrl, units: o.depositOpenUnits, returns: o.depositReturns, donations: o.depositDonations, currency: o.payment.currency })}<p class="small muted" style="margin:0">Becher zur Bar bringen und diesen Code zeigen. Du findest ihn später oben unter „Pfand zurückholen“. Das Pfand kommt auf die Karte zurück.</p></div>` : ''}
       ${MODE === 'mobile' && o.receiptUrl && !(o.depositOpenUnits > 0) && ((o.depositReturns || []).length || (o.depositDonations || []).length) ? html`<div class="card deposit-card">${depositQr({ number: o.number, receiptUrl: o.receiptUrl, units: 0, returns: o.depositReturns, donations: o.depositDonations, currency: o.payment.currency })}</div>` : ''}
       ${MODE === 'mobile' && o.receiptUrl ? html`<p><a class="btn" href="${o.receiptUrl}" target="_blank" rel="noopener">🧾 Beleg ansehen</a></p>` : ''}
       ${o.member ? html`<p class="member-note">★ Mitgliederbestellung: Du bist an der Bar vorgezogen. Danke, dass du dabei bist!</p>` : ''}
@@ -966,7 +966,7 @@
         const waiting = ['open', 'pending', 'failed'].includes(order.payment.status) && order.status !== 'cancelled';
         const returns = order.depositReturns || [];
         const donations = order.depositDonations || [];
-        if ((units > 0 || returns.length || donations.length) && order.receiptUrl) open.push({ key: x.key, picked: order.status === 'picked_up', checking: order.depositChecking, requested: order.depositRequestUnits, number: order.number, receiptUrl: order.receiptUrl, units, returns, donations, currency: order.payment.currency });
+        if ((units > 0 || returns.length || donations.length || order.depositHeldUnits > 0) && order.receiptUrl) open.push({ key: x.key, picked: order.status === 'picked_up', held: order.depositHeldUnits || 0, requested: order.depositRequestUnits, number: order.number, receiptUrl: order.receiptUrl, units, returns, donations, currency: order.payment.currency });
         if (units > 0 || waiting || returns.length || donations.length) keep.push(x); // Rückgaben bleiben als Nachweis stehen
       } catch (err) {
         if (err.status !== 404) keep.push(x); // ohne Verbindung nichts vergessen

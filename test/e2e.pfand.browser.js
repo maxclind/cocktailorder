@@ -86,6 +86,11 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await bar.waitForSelector('#orderSheet >> text=Pfand: 1 Stück');
     await shot(bar, '100-bar-pfand-zurueck');
     await bar.click('#orderSheet [data-depret=external]');
+    // Rückgabe-Modus: Fenster schließt von selbst, Scanfeld ist wieder bereit
+    await bar.waitForSelector('#orderSheet', { state: 'detached' });
+    assert.equal(await bar.evaluate(() => document.activeElement.id), 'scan');
+    await bar.keyboard.type(num);
+    await bar.keyboard.press('Enter');
     await bar.waitForSelector('#orderSheet >> text=vollständig zurückgegeben');
     await bar.click('#orderSheet [data-receiptqr]');
     await bar.waitForSelector('#orderSheet img.qr');

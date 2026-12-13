@@ -104,8 +104,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await bar.click('#depositRows [data-depopen]');
     await bar.waitForSelector('#orderSheet >> text=Pfand: 1 Stück');
     await bar.click('#orderSheet [data-depret=external]');
-    await bar.waitForSelector('#orderSheet >> text=vollständig zurückgegeben');
-    await bar.click('#orderSheet [data-close]');
+    await bar.waitForSelector('#orderSheet', { state: 'detached' }); // alles erledigt: Fenster schließt von selbst
     step('Bar: Bestellung über „♻️ Pfand“ und Rufname gefunden, Pfand zurück');
 
     // Handy: Bestätigung der Rückgabe mit Link zum Beleg
@@ -120,19 +119,15 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     // Becher-Tausch: neue Bestellung, Becher abgegeben → kein neues Pfand, keine Zahlung nötig
     const num2 = await orderMule(phone);
     await bar.waitForSelector(`.order:has-text("${num2}") >> text=Becher getauscht`);
-    await bar.click(`.order:has-text("${num2}") >> text=Becher getauscht`);
-    await bar.waitForSelector('#orderSheet #swapUnits');
-    await bar.selectOption('#swapUnits', '1');
     await shot(bar, '114-bar-becher-getauscht');
-    await bar.click('#orderSheet [data-depswap]');
+    await bar.click(`.order:has-text("${num2}") >> [data-swapnow]`); // ein Becher: ein Tipp genügt
     await bar.waitForSelector(`.order:has-text("${num2}") >> text=1 Becher getauscht, kein neues Pfand`);
     const o2 = (await app.repo.listOrders({ eventId: ev.id })).find((x) => x.number === num2);
     assert.deepEqual([o2.payment.status, o2.payment.amountCents], ['free', 0]);
     await shot(bar, '115-bar-tausch-kostenlos');
     // zurücknehmen
     await bar.click(`.order:has-text("${num2}") >> text=Ändern`);
-    await bar.selectOption('#swapUnits', '0');
-    await bar.click('#orderSheet [data-depswap]');
+    await bar.click('#orderSheet [data-depswap="0"]');
     await bar.waitForSelector(`.order:has-text("${num2}") >> text=inkl. Pfand`);
     step('Bar: Becher getauscht macht die Bestellung kostenlos, Tausch lässt sich zurücknehmen');
 
@@ -158,8 +153,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await bar.click(`#depositRows [data-depopen]:has-text("${num3}")`);
     await bar.waitForSelector('#orderSheet >> text=am Handy angemeldet');
     await bar.click('#orderSheet [data-depret=external]');
-    await bar.waitForSelector('#orderSheet >> text=vollständig zurückgegeben');
-    await bar.click('#orderSheet [data-close]');
+    await bar.waitForSelector('#orderSheet', { state: 'detached' }); // alles erledigt: Fenster schließt von selbst
     await phone.waitForSelector('.deposit-card .deposit-done >> text=1 Becher zurückgegeben');
     await bar.waitForSelector('#depositsBtn:not(:has-text("angemeldet"))');
     step('Selbstbedienung: iPad-Bestellung am Handy verfolgt, Rückgabe angemeldet, Bar bestätigt, Handy zeigt die Erstattung');
@@ -184,26 +178,53 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await bar.click('#depositSheet [data-close]');
     step('Handy: Pfand gespendet, nichts erstattet, an der Bar nicht mehr offen');
 
-    // Ungeklärte Erstattung (SumUp hat nicht geantwortet): Bar sieht die Warnung und hält das Ergebnis fest
+    // Foto des iPad-QR „Bestellung am Handy verfolgen“ gilt an der Bar als Pfand-Nachweis
+    const lk = await bar.evaluate((u) => fetch(`/api/bar/lookup?q=${encodeURIComponent(u)}`).then((x) => x.json()), `${base}/m?bestellung=${encodeURIComponent(o2.idempotencyKey)}`);
+    assert.equal(lk.order.number, num2);
+    step('Bar: iPad-QR der Bestellung wird im Scanfeld als Pfand-Nachweis erkannt');
+
+    // Rückgabe nur vermerken (Andrang oder SumUp antwortet nicht): Betrieb läuft weiter, Erstattung später
     const ou = await bar.evaluate(({ eventId, id }) => fetch('/api/bar/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ eventId, itemIds: [id], callName: 'Uli', idempotencyKey: 'e2e-unklar' }) }).then((x) => x.json()), { eventId: ev.id, id: mule.id });
     const numU = ou.order.number;
     await bar.click(`.order:has-text("${numU}") >> [data-pay=paid]`);
     await bar.waitForSelector(`.order:has-text("${numU}") >> text=Pfand zurück (1 offen)`);
-    const stuck = await app.repo.getOrder(ou.order.id);
+    await bar.click(`.order:has-text("${numU}") >> text=Pfand zurück (1 offen)`);
+    await bar.click('#orderSheet [data-depret=note]');
+    await bar.waitForSelector('.toast >> text=Rückgabe für 1 Becher vermerkt');
+    await bar.waitForSelector('#orderSheet', { state: 'detached' }); // Fenster schließt, weiter im Betrieb
+    await bar.waitForSelector('#depositsBtn >> text=1 später prüfen');
+    await bar.waitForSelector(`.order:has-text("${numU}") >> text=1 Becher zurück, Erstattung später prüfen`);
+    await bar.click('#depositsBtn');
+    await bar.waitForSelector(`#depositRows [data-depopen]:has-text("${numU}") >> text=Erstattung prüfen`);
+    await shot(bar, '120-bar-pfand-spaeter-pruefen');
+    await bar.click(`#depositRows [data-depopen]:has-text("${numU}")`);
+    await bar.waitForSelector('#orderSheet >> text=1 Becher zurück, Erstattung steht noch aus');
+    assert.equal(await bar.$('#orderSheet [data-depret=note]'), null); // kein Becher mehr draußen
+    await shot(bar, '121-bar-erstattung-nachholen');
+    await bar.click('#orderSheet [data-depret=settle-external]');
+    await bar.waitForSelector('#orderSheet', { state: 'detached' }); // alles erledigt: Fenster schließt von selbst
+    await bar.waitForSelector('#depositsBtn:not(:has-text("später prüfen"))');
+    step('Bar: Rückgabe vermerkt ohne Stopp, später über „♻️ Pfand“ erstattet');
+
+    // Ungeklärte Erstattung (SumUp hat nicht geantwortet): Becher gilt als zurück, Klärung später
+    const ok2 = await bar.evaluate(({ eventId, id }) => fetch('/api/bar/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ eventId, itemIds: [id], callName: 'Vera', idempotencyKey: 'e2e-unklar2' }) }).then((x) => x.json()), { eventId: ev.id, id: mule.id });
+    const numV = ok2.order.number;
+    await bar.click(`.order:has-text("${numV}") >> [data-pay=paid]`);
+    await bar.waitForSelector(`.order:has-text("${numV}") >> text=Pfand zurück (1 offen)`);
+    const stuck = await app.repo.getOrder(ok2.order.id);
     stuck.payment.depositRefundPending = { at: new Date().toISOString(), units: 1, cents: 200, by: 'Theke', unclear: true, error: 'SumUp ist nicht erreichbar.' };
     await app.repo.updateOrder(stuck);
     await bar.reload();
-    await bar.waitForSelector(`.order:has-text("${numU}") >> text=Erstattung klären`);
-    await bar.click(`.order:has-text("${numU}") >> text=Erstattung klären`);
-    await bar.waitForSelector('#orderSheet >> text=Erstattung bei SumUp ungeklärt');
+    await bar.click(`.order:has-text("${numV}") >> text=Erstattung später prüfen`);
+    await bar.waitForSelector('#orderSheet >> text=bei SumUp ungeklärt');
     assert.equal(await bar.$('#orderSheet [data-depret]'), null); // keine zweite Erstattung möglich
-    await shot(bar, '120-bar-erstattung-ungeklaert');
+    await shot(bar, '122-bar-erstattung-ungeklaert');
     await bar.click('#orderSheet [data-depresolve=refunded]');
     await bar.waitForSelector('#orderSheet >> text=vollständig zurückgegeben');
-    const solved = await app.repo.getOrder(ou.order.id);
+    const solved = await app.repo.getOrder(ok2.order.id);
     assert.deepEqual([solved.payment.depositRefundPending, solved.payment.depositReturns.length], [undefined, 1]);
     await bar.click('#orderSheet [data-close]');
-    step('Bar: ungeklärte Erstattung gesperrt, nach Blick ins SumUp-Konto als erstattet festgehalten');
+    step('Bar: ungeklärte Erstattung später nach Blick ins SumUp-Konto festgehalten');
 
     assert.deepEqual(errors, []);
     console.log('Alle Schritte bestanden.');

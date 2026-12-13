@@ -369,9 +369,10 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       payment: order.payment ? { status: order.payment.status, amountCents: order.payment.amountCents || 0, currency: order.payment.currency || 'EUR' } : { status: 'free', amountCents: 0 },
       receiptUrl: order.receiptToken && order.payment && ['paid', 'refunded'].includes(order.payment.status) ? `/beleg/${order.receiptToken}` : '',
       // Offenes Pfand: Das Handy zeigt dafür den Pfand-QR (Beleg-Adresse), den die Bar scannt
-      depositOpenUnits: order.payment && order.payment.status === 'paid' ? D.depositSummary(order).openUnits : 0,
-      depositChecking: !!(order.payment && order.payment.depositRefundPending), // Becher angenommen, Erstattung wird geprüft
-      depositRequestUnits: order.payment && order.payment.depositRequest ? Math.min(order.payment.depositRequest.units, D.depositSummary(order).openUnits) : 0,
+      depositOpenUnits: order.payment && order.payment.status === 'paid' ? Math.max(0, D.depositSummary(order).openUnits - heldUnits(order.payment)) : 0,
+      depositHeldUnits: heldUnits(order.payment), // Becher zurückgegeben, Erstattung steht noch aus
+      depositChecking: heldUnits(order.payment) > 0,
+      depositRequestUnits: order.payment && order.payment.depositRequest ? Math.min(order.payment.depositRequest.units, Math.max(0, D.depositSummary(order).openUnits - heldUnits(order.payment))) : 0,
       depositDonations: ((order.payment && order.payment.depositDonations) || []).map((r) => ({ at: r.at, units: r.units, cents: r.cents })),
       depositReturns: ((order.payment && order.payment.depositReturns) || []).map((r) => ({ at: r.at, units: r.units, cents: r.cents, external: r.method !== 'sumup_refund' })),
       priorityLabel: order.priorityLabel || '',
@@ -973,8 +974,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     if (!order) return send(res, 404, { error: 'Keine Bestellung zu diesem Schlüssel.', code: 'not_found' });
     if (!order.payment || order.payment.status !== 'paid') throw new HttpError(409, 'Pfand gibt es erst nach dem Bezahlen zurück.', { code: 'not_paid' });
     if (order.status !== 'picked_up') throw new HttpError(409, 'Die Rückgabe lässt sich erst anmelden, wenn die Bestellung ausgegeben ist.', { code: 'not_picked_up' });
-    if (order.payment && order.payment.depositRefundPending) throw new HttpError(409, 'Für diese Bestellung wird gerade eine Erstattung geprüft. Bitte an der Bar nachfragen.', { code: 'refund_pending' });
-    const open = D.depositSummary(order).openUnits;
+    const open = D.depositSummary(order).openUnits - heldUnits(order.payment); // schon zurückgegebene Becher zählen nicht
     const units = Math.max(0, Math.floor(Number(body.units) || 0));
     if (units && !open) throw new HttpError(409, 'Für diese Bestellung ist kein Pfand mehr offen.', { code: 'no_deposit' });
     if (units > open) throw new HttpError(409, `Für diese Bestellung ist nur noch Pfand für ${open} Stück offen.`, { code: 'too_many' });
@@ -1089,6 +1089,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const noStock = M.unavailableDrinkIds(ev);
     send(res, 200, {
       depositRequests,
+      depositChecks: allOrders.filter((o) => heldUnits(o.payment) > 0).length, // Becher zurück, Erstattung noch zu prüfen
       event: {
         id: ev.id,
         slug: ev.slug,
@@ -1753,6 +1754,14 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   // niemand erstattet ein zweites Mal, solange sie nicht geklärt ist.
   const REFUND_STALE_MS = 30 * 1000; // älter und nicht abgeschlossen: gilt als unklar (z. B. Neustart mitten im Aufruf)
   const refundUnclear = (p) => !!p.depositRefundPending && (p.depositRefundPending.unclear || Date.now() - Date.parse(p.depositRefundPending.at) > REFUND_STALE_MS);
+  // Becher, die schon zurück sind, deren Erstattung aber noch aussteht: vermerkt (depositNoted) oder bei SumUp ungeklärt
+  const heldUnits = (p) => ((p && p.depositNoted && p.depositNoted.units) || 0) + ((p && p.depositRefundPending && p.depositRefundPending.units) || 0);
+  const noteDeposit = (pp, units, by, reason) => {
+    pp.depositNoted = { at: (pp.depositNoted && pp.depositNoted.at) || D.nowIso(), units: ((pp.depositNoted && pp.depositNoted.units) || 0) + units, by };
+    if (pp.depositRequest) { const left = pp.depositRequest.units - units; if (left > 0) pp.depositRequest = { ...pp.depositRequest, units: left }; else delete pp.depositRequest; }
+    pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'deposit_noted', method: 'manual', by, units, ...(reason ? { error: reason } : {}) }];
+  };
+  const unnote = (pp, units) => { const left = ((pp.depositNoted && pp.depositNoted.units) || 0) - units; if (left > 0) pp.depositNoted = { ...pp.depositNoted, units: left }; else delete pp.depositNoted; };
   const PENDING_MSG = 'Für diese Bestellung ist eine Erstattung bei SumUp ungeklärt. Bitte erst im Fenster der Bestellung klären, ob sie angekommen ist.';
 
   // Pfand dem Stand überlassen: keine Erstattung, das Pfand bleibt Umsatz und ist nicht mehr offen.
@@ -1765,8 +1774,8 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       // Alles unter derselben Sperre prüfen und buchen
       if (pp.status !== 'paid') { problem = new HttpError(409, 'Pfand lässt sich erst nach dem Bezahlen spenden.', { code: 'not_paid' }); return false; }
       if (by === 'Gast' && o.status !== 'picked_up') { problem = new HttpError(409, 'Pfand lässt sich erst spenden, wenn die Bestellung ausgegeben ist.', { code: 'not_picked_up' }); return false; }
-      if (pp.depositRefundPending) { problem = new HttpError(409, by === 'Gast' ? 'Für diese Bestellung läuft gerade eine Pfandrückgabe. Bitte an der Bar nachfragen.' : PENDING_MSG, { code: 'refund_pending' }); return false; }
-      const open = D.depositSummary(o).openUnits;
+      if (by === 'Gast' && heldUnits(pp)) { problem = new HttpError(409, 'Für diese Bestellung wird gerade eine Erstattung geprüft. Bitte an der Bar nachfragen.', { code: 'refund_pending' }); return false; }
+      const open = D.depositSummary(o).openUnits - heldUnits(pp); // zurückgegebene Becher mit offener Erstattung zählen nicht
       if (!open) { problem = new HttpError(409, 'Für diese Bestellung ist kein Pfand mehr offen.', { code: 'no_deposit' }); return false; }
       const units = wanted == null ? open : Math.max(1, Math.floor(Number(wanted) || 1));
       if (units > open) { problem = new HttpError(409, `Für diese Bestellung ist nur noch Pfand für ${open} Stück offen.`, { code: 'too_many' }); return false; }
@@ -1819,6 +1828,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         if (!refundUnclear(pp)) { problem = new HttpError(409, 'Die Erstattung läuft gerade noch. Bitte kurz warten.', { code: 'busy' }); return false; }
         delete pp.depositRefundPending;
         if (body.resolve === 'refunded') cents = bookDepositReturn(pp, o, Math.min(pend.units, D.depositSummary(o).openUnits), 'sumup_refund', by) || 0;
+        else noteDeposit(pp, pend.units, by, 'Erstattung steht nicht bei SumUp'); // Becher sind zurück, Erstattung steht noch aus
         pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: body.resolve === 'refunded' ? 'deposit_refund_confirmed' : 'deposit_refund_not_sent', method: 'manual', by, cents: pend.cents, units: pend.units }];
       });
       if (problem) throw problem;
@@ -1834,31 +1844,48 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       return;
     }
     const external = !!body.external;
-    const viaSumUp = !external;
-    // Unter einer Sperre prüfen und vormerken (SumUp) bzw. gleich buchen (anderes Gerät)
+    const settle = !!body.settle; // vermerkte Becher jetzt erstatten
+    let viaSumUp = !external && !body.note;
+    // Unter einer Sperre prüfen und vormerken (SumUp), vermerken oder gleich buchen (anderes Gerät)
     let problem = null;
     let cents = 0;
     let transactionId = '';
+    let noted = '';
     const reserved = await setPayment(order.id, (pp, o) => {
       if (pp.status !== 'paid') { problem = new HttpError(409, 'Pfand gibt es nur für bezahlte Bestellungen zurück.', { code: 'not_paid' }); return false; }
-      if (pp.depositRefundPending) { problem = refundUnclear(pp) ? new HttpError(409, PENDING_MSG, { code: 'refund_unclear' }) : new HttpError(409, 'Für diese Bestellung läuft gerade eine Pfandrückgabe an einem anderen Gerät. Bitte kurz warten.', { code: 'busy' }); return false; }
+      const pend = pp.depositRefundPending;
+      if (pend && !refundUnclear(pp)) { problem = new HttpError(409, 'Für diese Bestellung läuft gerade eine Pfandrückgabe an einem anderen Gerät. Bitte kurz warten.', { code: 'busy' }); return false; }
       const dep = D.depositSummary(o);
-      if (!dep.openUnits) { problem = new HttpError(409, dep.units ? 'Das Pfand dieser Bestellung ist schon vollständig zurückgegeben.' : 'Diese Bestellung hat kein Pfand.', { code: 'no_deposit' }); return false; }
-      if (units > dep.openUnits) { problem = new HttpError(409, `Für diese Bestellung ist nur noch Pfand für ${dep.openUnits} Stück offen.`, { code: 'too_many' }); return false; }
+      const free = dep.openUnits - heldUnits(pp);
+      if (settle) {
+        if (pend) { problem = new HttpError(409, PENDING_MSG, { code: 'refund_unclear' }); return false; }
+        const have = (pp.depositNoted && pp.depositNoted.units) || 0;
+        if (!have) { problem = new HttpError(409, 'Für diese Bestellung ist keine Rückgabe vermerkt.', { code: 'nothing_noted' }); return false; }
+        if (units > have) { problem = new HttpError(409, `Vermerkt sind nur ${have} Becher.`, { code: 'too_many' }); return false; }
+      } else {
+        if (free <= 0) { problem = new HttpError(409, dep.openUnits ? 'Alle Becher dieser Bestellung sind schon zurück. Die Erstattung steht noch aus (♻️ Pfand, „später prüfen“).' : dep.units ? 'Das Pfand dieser Bestellung ist schon vollständig zurückgegeben.' : 'Diese Bestellung hat kein Pfand.', { code: 'no_deposit' }); return false; }
+        if (units > free) { problem = new HttpError(409, `Für diese Bestellung ist nur noch Pfand für ${free} Stück offen.`, { code: 'too_many' }); return false; }
+        // Solange eine Erstattung ungeklärt ist, geht nichts Neues an SumUp: Rückgabe nur vermerken
+        if (pend && !external) { viaSumUp = false; noteDeposit(pp, units, by, 'frühere Erstattung ungeklärt'); noted = 'pending'; return true; }
+        if (body.note) { noteDeposit(pp, units, by, ''); noted = 'asked'; return true; }
+      }
       if (viaSumUp) {
-        if (pp.method !== 'sumup_cloud' || !pp.transactionId) { problem = new HttpError(409, 'Diese Bestellung wurde nicht am SumUp-Terminal bezahlt. Pfand am Kartengerät erstatten und hier bestätigen.', { code: 'external_needed' }); return false; }
+        if (pp.method !== 'sumup_cloud' || !pp.transactionId) { problem = new HttpError(409, 'Diese Bestellung wurde nicht am SumUp-Terminal bezahlt. Pfand am Kartengerät erstatten und hier bestätigen, oder die Rückgabe nur vermerken.', { code: 'external_needed' }); return false; }
         const lines = D.allocateDepositReturn(o, units);
         cents = lines.reduce((n, x) => n + x.cents, 0);
         transactionId = pp.transactionId;
+        if (settle) unnote(pp, units);
         pp.depositRefundPending = { at: D.nowIso(), units, cents, by };
       } else {
+        if (settle) unnote(pp, units);
         cents = bookDepositReturn(pp, o, units, 'card_external', by);
       }
+      return true;
     });
     if (problem) throw problem;
     if (!viaSumUp) {
       broadcast('orders', order.eventId);
-      send(res, 200, { order: reserved, returnedCents: cents });
+      send(res, 200, noted ? { order: reserved, returnedCents: 0, noted, notedUnits: units } : { order: reserved, returnedCents: cents });
       return;
     }
     const seller = orderSeller(ev, order);
@@ -1878,13 +1905,18 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         return true;
       }
       delete pp.depositRefundPending;
-      if (failure) { pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'deposit_refund_failed', method: 'sumup_refund', by, cents, units, error: failure.message }]; return true; }
+      if (failure) {
+        // Klare Ablehnung: nichts erstattet. Der Becher ist trotzdem zurück, also vermerken und später erstatten.
+        pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'deposit_refund_failed', method: 'sumup_refund', by, cents, units, error: failure.message }];
+        noteDeposit(pp, units, by, failure.message);
+        return true;
+      }
       bookDepositReturn(pp, o, units, 'sumup_refund', by);
       return true;
     });
     broadcast('orders', order.eventId);
-    if (unclear) throw new HttpError(409, 'SumUp hat nicht geantwortet. Es ist unklar, ob das Pfand erstattet wurde. Becher annehmen, aber NICHT noch einmal erstatten: erst im SumUp-Konto unter Transaktionen nachsehen und dann hier festhalten, ob die Erstattung angekommen ist.', { code: 'refund_unclear', order: updated });
-    if (failure) throw new HttpError(409, `SumUp hat die Erstattung abgelehnt: ${failure.message} Pfand im SumUp-Konto oder in der SumUp-App erstatten und hier „Am Kartengerät erstattet“ wählen.`, { code: 'refund_failed' });
+    // Der Barbetrieb läuft weiter: Die Rückgabe ist vermerkt, die Erstattung wird später geprüft.
+    if (failure) { send(res, 200, { order: updated, returnedCents: 0, noted: unclear ? 'unclear' : 'failed', notedUnits: units, reason: failure.message }); return; }
     send(res, 200, { order: updated, returnedCents: cents });
   }, { lock: false });
 
@@ -1941,9 +1973,9 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       .filter((o) => o.payment && o.payment.status === 'paid' && D.depositSummary(o).openUnits > 0)
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
       // Vom Gast angemeldete Rückgaben zuerst, die älteste Anmeldung oben
-      .sort((a, b) => (a.payment.depositRequest ? 0 : 1) - (b.payment.depositRequest ? 0 : 1) || String((a.payment.depositRequest || {}).at || '').localeCompare(String((b.payment.depositRequest || {}).at || '')));
+      .sort((a, b) => (heldUnits(b.payment) ? 1 : 0) - (heldUnits(a.payment) ? 1 : 0) || (a.payment.depositRequest ? 0 : 1) - (b.payment.depositRequest ? 0 : 1) || String((a.payment.depositRequest || {}).at || '').localeCompare(String((b.payment.depositRequest || {}).at || '')));
     const hits = q ? all.filter((o) => String(o.callName || '').toLowerCase().includes(q) || o.number.toLowerCase().replace('-', '').includes(q.replace(/[\s-]/g, ''))) : all;
-    send(res, 200, { requests: all.filter((o) => o.payment.depositRequest).length, total: all.length, openUnits: all.reduce((n, o) => n + D.depositSummary(o).openUnits, 0), orders: hits.slice(0, 60) });
+    send(res, 200, { checks: all.filter((o) => heldUnits(o.payment) > 0).length, requests: all.filter((o) => o.payment.depositRequest).length, total: all.length, openUnits: all.reduce((n, o) => n + D.depositSummary(o).openUnits, 0), orders: hits.slice(0, 60) });
   });
 
   // Scanner und Suche an der Bar: Artikel-Barcode, Bestellnummer oder Beleg-QR (…/beleg/<token>)
@@ -1958,8 +1990,11 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const token = (q.match(/beleg\/([A-Za-z0-9_-]{16,64})/) || [])[1];
     const orders = await repo.listOrders({ eventId: ev.id });
     const number = q.toUpperCase().replace(/\s/g, '');
-    const order = token ? orders.find((o) => o.receiptToken === token) : orders.find((o) => o.number.toUpperCase() === number || o.number.toUpperCase().replace('-', '') === number);
-    if (!order) throw new HttpError(404, token ? 'Diesen Beleg gibt es bei dieser Veranstaltung nicht.' : `Keine Bestellung und kein Artikel zu „${q}“.`, { code: 'not_found' });
+    // Auch der QR „Bestellung am Handy verfolgen“ vom iPad (…/m?bestellung=<Schlüssel>) gilt als Pfand-Nachweis, z. B. als Foto
+    let trackKey = (q.match(/[?&]bestellung=([^&#\s]{8,100})/) || [])[1];
+    if (trackKey) { try { trackKey = decodeURIComponent(trackKey); } catch { /* bleibt roh */ } }
+    const order = token ? orders.find((o) => o.receiptToken === token) : trackKey ? orders.find((o) => o.idempotencyKey === trackKey) : orders.find((o) => o.number.toUpperCase() === number || o.number.toUpperCase().replace('-', '') === number);
+    if (!order) throw new HttpError(404, token || trackKey ? 'Diesen Beleg gibt es bei dieser Veranstaltung nicht.' : `Keine Bestellung und kein Artikel zu „${q}“.`, { code: 'not_found' });
     send(res, 200, { order, deposit: D.depositSummary(order) });
   });
 

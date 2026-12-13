@@ -193,8 +193,8 @@ test('Tausch, Teilrückgaben, offenes Pfand und Bestätigung für den Gast über
   assert.equal(fake.st.refunds.length, before + 1);
   assert.equal(both.find((x) => x.status === 409).data.code, 'busy');
 
-  // SumUp antwortet nicht: Ausgang unklar. Keine zweite Erstattung, bis das Team geklärt hat.
-  r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id, cup.id], idempotencyKey: 'ku' });
+  // SumUp antwortet nicht: Ausgang unklar. Der Betrieb läuft weiter: Rückgabe vermerkt, Erstattung später prüfen.
+  r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id, cup.id, cup.id], idempotencyKey: 'ku' });
   const unc = r.data.order;
   await pay(unc, 12);
   assert.equal((await staff('POST', `/api/bar/orders/${unc.id}/status`, { status: 'picked_up' })).status, 200);
@@ -202,44 +202,64 @@ test('Tausch, Teilrückgaben, offenes Pfand und Bestätigung für den Gast über
   const sent = fake.st.refunds.length;
   r = await staff('POST', `/api/bar/orders/${unc.id}/deposit-return`, { units: 1, station: 'Theke' });
   fake.st.refundDrop = false;
-  assert.deepEqual([r.status, r.data.code], [409, 'refund_unclear'], JSON.stringify(r.data));
+  assert.deepEqual([r.status, r.data.noted, r.data.notedUnits, r.data.returnedCents], [200, 'unclear', 1, 0], JSON.stringify(r.data));
   assert.equal(fake.st.refunds.length, sent + 1); // bei SumUp angekommen, Antwort verloren
   let stored = await app.repo.getOrder(unc.id);
   assert.deepEqual([stored.payment.depositRefundPending.unclear, stored.payment.depositRefundPending.units, stored.payment.depositRefundPending.cents], [true, 1, 200]);
-  assert.equal(D.depositSummary(stored).openUnits, 2); // noch nichts gebucht
-  for (const b of [{ units: 1 }, { units: 1, external: true }, { units: 1, donate: true }]) {
-    assert.equal((await staff('POST', `/api/bar/orders/${unc.id}/deposit-return`, b)).status, 409, JSON.stringify(b));
-  }
-  assert.equal(fake.st.refunds.length, sent + 1);
+  assert.equal((stored.payment.depositReturns || []).length, 0); // noch nichts als erstattet gebucht
+  assert.equal((await staff('GET', '/api/bar/state')).data.depositChecks, 1);
+  r = await staff('GET', '/api/bar/deposits');
+  assert.deepEqual([r.data.checks, r.data.orders[0].id], [1, unc.id]); // steht oben in der Liste
   mine = (await guest('GET', `/api/guest/orders/by-key/ku?eventId=${ev.id}`)).data.order;
-  assert.equal(mine.depositChecking, true);
-  assert.equal((await guest('POST', '/api/guest/orders/by-key/ku/deposit-request', { eventId: ev.id, units: 1 })).status, 409);
-  // „Steht nicht dort“: wieder frei, zweiter Versuch erstattet
+  assert.deepEqual([mine.depositChecking, mine.depositHeldUnits, mine.depositOpenUnits], [true, 1, 2]);
+  // Der nächste Becher derselben Bestellung: kein neuer SumUp-Aufruf, nur vermerkt
+  r = await staff('POST', `/api/bar/orders/${unc.id}/deposit-return`, { units: 1 });
+  assert.deepEqual([r.status, r.data.noted], [200, 'pending'], JSON.stringify(r.data));
+  assert.equal(fake.st.refunds.length, sent + 1);
+  assert.equal((await staff('POST', `/api/bar/orders/${unc.id}/deposit-return`, { units: 2 })).data.code, 'too_many'); // nur noch einer draußen
+  assert.equal((await staff('POST', `/api/bar/orders/${unc.id}/deposit-return`, { settle: true, units: 1 })).data.code, 'refund_unclear'); // erst klären
+  assert.equal((await guest('POST', '/api/guest/orders/by-key/ku/deposit-request', { eventId: ev.id, units: 2 })).data.code, 'too_many');
+  assert.equal((await guest('POST', '/api/guest/orders/by-key/ku/deposit-request', { eventId: ev.id, units: 1 })).status, 200);
+  // Später: „Steht nicht dort“ → der Becher bleibt vermerkt (2 vermerkt), dann in einem Rutsch erstatten
   r = await staff('POST', `/api/bar/orders/${unc.id}/deposit-return`, { resolve: 'not_refunded' });
   assert.equal(r.status, 200, JSON.stringify(r.data));
-  assert.equal(r.data.order.payment.depositRefundPending, undefined);
-  assert.equal(D.depositSummary(r.data.order).openUnits, 2);
+  assert.deepEqual([r.data.order.payment.depositRefundPending, r.data.order.payment.depositNoted.units], [undefined, 2]);
   assert.equal((await staff('POST', `/api/bar/orders/${unc.id}/deposit-return`, { resolve: 'refunded' })).data.code, 'nothing_pending');
-  // noch einmal unklar, diesmal „Steht bei SumUp“: gebucht, ohne zweiten Aufruf
+  r = await staff('POST', `/api/bar/orders/${unc.id}/deposit-return`, { settle: true, units: 2, station: 'Theke' });
+  assert.deepEqual([r.status, r.data.returnedCents, r.data.order.payment.depositNoted], [200, 400, undefined], JSON.stringify(r.data));
+  assert.deepEqual(fake.st.refunds.at(-1), { transactionId: 'tid-12', amount: 4 });
+  // Dritter Becher: wieder unklar, diesmal „Steht bei SumUp“: gebucht, ohne zweiten Aufruf
   fake.st.refundDrop = true;
-  r = await staff('POST', `/api/bar/orders/${unc.id}/deposit-return`, { units: 2 });
+  r = await staff('POST', `/api/bar/orders/${unc.id}/deposit-return`, { units: 1 });
   fake.st.refundDrop = false;
-  assert.equal(r.data.code, 'refund_unclear');
+  assert.equal(r.data.noted, 'unclear');
   const sent2 = fake.st.refunds.length;
   r = await staff('POST', `/api/bar/orders/${unc.id}/deposit-return`, { resolve: 'refunded', station: 'Theke' });
-  assert.deepEqual([r.status, r.data.returnedCents], [200, 400], JSON.stringify(r.data));
+  assert.deepEqual([r.status, r.data.returnedCents], [200, 200], JSON.stringify(r.data));
   assert.equal(fake.st.refunds.length, sent2);
   stored = await app.repo.getOrder(unc.id);
-  assert.deepEqual([D.depositSummary(stored).openUnits, stored.payment.depositReturns.length, stored.payment.depositRefundPending], [0, 1, undefined]);
-  // Klare Ablehnung von SumUp bleibt klar: nichts vorgemerkt, Kartengerät als Ausweg
+  assert.deepEqual([D.depositSummary(stored).openUnits, stored.payment.depositReturns.length, stored.payment.depositRefundPending, stored.payment.depositNoted, stored.payment.depositRequest], [0, 2, undefined, undefined, undefined]);
+  assert.equal((await staff('GET', '/api/bar/state')).data.depositChecks, 0);
+  // Klare Ablehnung von SumUp: nichts erstattet, Rückgabe trotzdem vermerkt; später am Kartengerät erstattet
   r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id], idempotencyKey: 'kf' });
-  await pay(r.data.order, 13);
+  const kf = r.data.order;
+  await pay(kf, 13);
   fake.st.refundFail = true;
-  const rej = await staff('POST', `/api/bar/orders/${r.data.order.id}/deposit-return`, { units: 1 });
+  const rej = await staff('POST', `/api/bar/orders/${kf.id}/deposit-return`, { units: 1 });
   fake.st.refundFail = false;
-  assert.equal(rej.data.code, 'refund_failed');
-  assert.equal((await app.repo.getOrder(r.data.order.id)).payment.depositRefundPending, undefined);
-  assert.equal((await staff('POST', `/api/bar/orders/${r.data.order.id}/deposit-return`, { units: 1, external: true })).status, 200);
+  assert.deepEqual([rej.status, rej.data.noted, rej.data.order.payment.depositNoted.units, rej.data.order.payment.depositRefundPending], [200, 'failed', 1, undefined], JSON.stringify(rej.data));
+  assert.equal((await staff('POST', `/api/bar/orders/${kf.id}/deposit-return`, { units: 1 })).data.code, 'no_deposit'); // Becher ist schon zurück
+  assert.equal((await guest('POST', '/api/guest/orders/by-key/kf/deposit-donate', { eventId: ev.id })).status, 409);
+  r = await staff('POST', `/api/bar/orders/${kf.id}/deposit-return`, { settle: true, units: 1, external: true });
+  assert.deepEqual([r.status, r.data.returnedCents, r.data.order.payment.depositNoted], [200, 200, undefined]);
+  // „Nur vermerken“ auf Wunsch der Bar (z. B. Andrang): kein SumUp-Aufruf, später erstatten
+  r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id], idempotencyKey: 'kv' });
+  await pay(r.data.order, 14);
+  const n0 = fake.st.refunds.length;
+  r = await staff('POST', `/api/bar/orders/${r.data.order.id}/deposit-return`, { units: 1, note: true });
+  assert.deepEqual([r.status, r.data.noted, fake.st.refunds.length], [200, 'asked', n0]);
+  r = await staff('POST', `/api/bar/orders/${r.data.order.id}/deposit-return`, { settle: true, units: 1 });
+  assert.deepEqual([r.status, r.data.returnedCents, fake.st.refunds.length], [200, 200, n0 + 1]);
 
   // Becher-Tausch: zwei neue Drinks, ein Becher kommt zurück → nur 2 € Pfand
   r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id, cup.id], idempotencyKey: 'k2' });
