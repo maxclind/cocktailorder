@@ -12,7 +12,7 @@ Pfand-Rückgabe schneller und nachweisbar (Max 2026-12-12: „Handy-QR plus Bech
 - **Pfand spenden** (neuer Schalter unter „Drinks & Kategorien“, Bezahlung; Standard aus): Gäste können am Handy nach der Ausgabe „💚 Pfand spenden“ tippen, die Bar hat „💚 Gast spendet das Pfand“. Es wird nichts erstattet, das Pfand bleibt Umsatz des Verkäufers, der Beleg nennt es. Keine Spendenquittung.
 - **Hinweis zur Gutschrift:** Im Bestelldialog steht bei Artikeln mit Pfand „Pfand gibt es nur auf die Karte zurück, die Gutschrift kann einige Tage dauern“, ebenso im Pfand-Fenster, auf dem Beleg und in der Meldung an der Bar.
 - **Erster Tipp am Handy geht nicht mehr verloren:** Zeichnete die Bestellseite gerade neu (neuer Status, Ton freigeschaltet), verschluckte sie den Tipp auf einen Knopf. Jetzt wartet sie, bis der Finger wieder oben ist. Eine späte Antwort zur alten Bestellung verdrängt außerdem nicht mehr die Bestätigung einer neuen.
-- **Fester Ablauf:** `docs/PFAND.md` beschreibt den Pfand-Ablauf Schritt für Schritt mit Sonderfällen und Testfällen.
+- **Ablauf dokumentiert:** `docs/PFAND.md` beschreibt den aktuellen Pfand-Ablauf Schritt für Schritt mit Sonderfällen, Testfällen und offenen Fragen. Es ist ein Arbeitsstand, der mit der Entwicklung weiterwächst, keine endgültige Regel.
 - **Keine doppelte Erstattung:** Tippen zwei Geräte gleichzeitig auf die Pfandrückgabe derselben Bestellung, geht nur eine Erstattung an SumUp; das zweite Gerät bekommt einen Hinweis.
 
 ## 1.16.4 – 2026-12-12

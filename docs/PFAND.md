@@ -1,12 +1,14 @@
-# Pfand: fester Ablauf für Tests und Betrieb
+# Pfand: aktueller Ablauf (Arbeitsstand)
 
-Stand: Version 1.17.0. Dieser Ablauf gilt am Stand und ist die Vorlage für Tests. Wer ihn ändert, ändert auch diese Datei.
+Stand: Version 1.17.0. Dieses Dokument beschreibt, wie der Pfand-Ablauf heute gedacht und gebaut ist. Es ist keine endgültige Regel, sondern eine Arbeitsgrundlage: Es soll bei Tests und am Stand Orientierung geben und helfen, den Ablauf weiterzuentwickeln. Was sich in der Praxis nicht bewährt, wird geändert und hier nachgezogen. Beobachtungen und Ideen stehen am Ende unter „Offene Fragen und Ideen“.
 
-## Grundregeln
+## Leitgedanken (aktueller Stand)
 
-1. **Pfand gibt es nur auf die Karte zurück, mit der bezahlt wurde. Nie bar.** Bargeld würde die App zur Kasse mit TSE-Pflicht machen.
-2. **Erstattet wird erst, wenn jemand vom Team den Becher gesehen hat.** Selbstbedienung heißt: Der Gast meldet an, das Team bestätigt.
-3. **Ohne passende Bestellung kein Geld.** Nachweis ist der Pfand-QR, der Beleg, die Bestellnummer oder der Rufname.
+Die ersten beiden Punkte haben einen festen Grund, die anderen sind Annahmen, die sich ändern dürfen.
+
+1. **Pfand geht auf die Karte zurück, mit der bezahlt wurde, nicht bar.** Grund: Bargeld würde die App zur Kasse mit TSE-Pflicht machen, und SumUp erstattet nur auf die ursprüngliche Karte.
+2. **Erstattet wird, wenn jemand vom Team den Becher gesehen hat.** Selbstbedienung heißt derzeit: Der Gast meldet an, das Team bestätigt. Grund: Sonst ließe sich Pfand holen, ohne den Becher abzugeben.
+3. Ohne passende Bestellung gibt es bisher kein Geld. Nachweis ist der Pfand-QR, der Beleg, die Bestellnummer oder der Rufname.
 4. Die Gutschrift erscheint beim Gast erst nach einigen Tagen. Das steht im Bestelldialog, im Pfand-Fenster am Handy und auf dem Beleg, und das Team sagt es bei der Rückgabe.
 
 ## Vor der Veranstaltung
@@ -30,7 +32,7 @@ Stand: Version 1.17.0. Dieser Ablauf gilt am Stand und ist die Vorlage für Test
 
 **Nächster Drink mit Becher-Tausch:** Der Gast gibt den leeren Becher ab und bestellt neu. Das Team tippt an der neuen Bestellung **♻️ Becher getauscht**, wählt die Stückzahl und **Übernehmen**. Das neue Pfand entfällt; ist sonst nichts zu zahlen, braucht es keine Kartenzahlung. Das Pfand der ersten Bestellung bleibt offen und gilt für den neuen Becher.
 
-## Rückgabe: vier Wege, schnellster zuerst
+## Rückgabe: vier Wege (so gedacht, in der Praxis zu prüfen)
 
 | Weg | Gast | Team | Tipps Team |
 | --- | --- | --- | --- |
@@ -57,7 +59,7 @@ Nach A, B und C sieht der Gast am Handy sofort „✓ 1 Becher zurückgegeben, U
 - **♻️ Pfand** an der Bar zeigt, wie viele Becher noch draußen sind.
 - Umsatz-Export: „Pfand …“ als eigene Zeile, jede Rückgabe als negative Zeile am Tag der Rückgabe. Gespendetes und nicht zurückgeholtes Pfand bleibt Umsatz des Verkäufers (Steuersatz wie der Artikel). Dafür gibt es keine Spendenquittung.
 
-## Testfälle (bei jedem Test durchgehen)
+## Testfälle (Vorschlag, bei Tests durchgehen und ergänzen)
 
 1. iPad-Bestellung mit Pfand, per QR aufs Handy, bezahlt, ausgegeben: Knopf „Pfand zurückholen (1)“ steht oben, auch nach Neuladen.
 2. Weg A, B und C je einmal. Danach zeigt das Handy die Bestätigung, der Beleg die Rückgabe.
@@ -67,3 +69,16 @@ Nach A, B und C sieht der Gast am Handy sofort „✓ 1 Becher zurückgegeben, U
 6. SumUp-Ablehnung: Hinweis erscheint, „Am Kartengerät erstattet“ hält die Rückgabe fest.
 
 Automatisch geprüft: `node --test test/pfand-tausch.test.js` und `node test/e2e.pfandtausch.browser.js`.
+
+## Offene Fragen und Ideen
+
+Hier sammeln, was bei Tests und am Stand auffällt. Der Ablauf oben wird danach angepasst.
+
+- Welcher Rückgabe-Weg wird wirklich genutzt? Die Tipp-Zahlen oben sind gezählt, nicht am Stand gemessen.
+- Finden Gäste den Pfand-Code wieder, wenn sie am iPad bestellt haben und den QR nicht gescannt haben?
+- Klappt der Becher-Tausch im Gedränge, oder kostet er an der Ausgabe zu viel Zeit?
+- SumUp: zweite Teil-Erstattung auf dieselbe Zahlung und Erstattung nach der Auszahlung sind noch nicht mit dem Testkonto geprüft.
+- Wie lange dauert die Gutschrift tatsächlich? „Einige Tage“ ist ein Erfahrungswert.
+- „Pfand spenden“: steuerliche Behandlung mit der Steuerberatung klären.
+- Verworfene Ideen (Stand Dezember 2026): QR-Aufkleber auf dem Becher, nummerierte Becher. Gründe stehen in ANNAHMEN.md; bei neuen Erkenntnissen wieder aufgreifen.
+

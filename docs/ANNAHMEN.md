@@ -140,4 +140,4 @@ Grundlage: rechtliche Prüfung vom 2026-12-12 (keine Rechtsberatung). Max hat si
 - Offen (nicht in der SumUp-Doku): zweite Teil-Erstattung auf dieselbe Zahlung und Erstattung nach der Auszahlung. Lehnt SumUp ab, zeigt die Bar den Grund; dann im SumUp-Konto erstatten und „Am Kartengerät erstattet“ wählen.
 - **Selbstbedienung nur mit Bestätigung:** Der Gast meldet die Rückgabe am Handy an (`payment.depositRequest`), erstattet wird erst nach Bestätigung durch das Team. Ohne Bestätigung könnte man sich Pfand holen und den Becher behalten.
 - **Pfand spenden** (`settings.payment.depositDonation`, Standard aus, Max' Wunsch): `payment.depositDonations` hält es fest, es wird nichts erstattet, im Umsatz-Export bleibt die Pfand-Zeile stehen. Gäste erst nach der Ausgabe. Annahme: Das einbehaltene Pfand ist Umsatz des Verkäufers mit dem Steuersatz des Artikels, keine Spende im steuerlichen Sinn; mit der Steuerberatung klären.
-- Fester Ablauf für Tests und Betrieb: `docs/PFAND.md`.
+- Der aktuelle Ablauf steht als Arbeitsstand in `docs/PFAND.md` (Max 2026-12-13: keine endgültige Regel, sondern Dokumentation, die bei der Weiterentwicklung hilft).
