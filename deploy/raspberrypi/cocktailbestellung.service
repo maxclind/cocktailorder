@@ -17,7 +17,7 @@ Environment=NODE_ENV=production
 Environment=DATA_DIR=/var/lib/cocktailbestellung
 Environment=PORT=8080
 EnvironmentFile=-/etc/cocktailbestellung.env
-ExecStart=/usr/bin/node server/index.js
+ExecStart=/usr/bin/node server/waechter.js
 Restart=always
 RestartSec=2
 # Server beendet sich sauber (SIGTERM), offene Live-Verbindungen werden geschlossen

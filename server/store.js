@@ -90,8 +90,10 @@ class Store {
       this.lastBackup = now;
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       try {
-        fs.copyFileSync(this.file, path.join(this.backupDir, `db-${stamp}.json`));
+        const target = path.join(this.backupDir, `db-${stamp}.json`);
+        fs.copyFileSync(this.file, target);
         this.pruneBackups();
+        if (this.zweitkopie) this.zweitkopie.kopieren(target);
       } catch (err) {
         console.error('Sicherungskopie fehlgeschlagen:', err.message);
       }

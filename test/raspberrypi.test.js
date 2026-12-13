@@ -17,8 +17,8 @@ test('Dienstdatei und Installationsskript passen zusammen', () => {
   assert.equal(val('User'), 'cocktail');
   assert.equal(val('Restart'), 'always');
   assert.equal(val('WantedBy'), 'multi-user.target');
-  assert.equal(val('ExecStart'), '/usr/bin/node server/index.js');
-  assert.ok(fs.existsSync(path.join(ROOT, 'server/index.js')));
+  assert.equal(val('ExecStart'), '/usr/bin/node server/waechter.js');
+  assert.ok(fs.existsSync(path.join(ROOT, 'server/waechter.js')));
   const appDir = sh.match(/^APP_DIR=(.*)$/m)[1];
   const dataDir = sh.match(/^DATA_DIR=(.*)$/m)[1];
   assert.equal(val('WorkingDirectory'), appDir);
