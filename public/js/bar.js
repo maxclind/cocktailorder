@@ -43,6 +43,7 @@
       const data = await api('/api/bar/state');
       state.event = data.event;
       state.depositRequests = data.depositRequests || 0;
+      { const q = data.depositQueue || []; const known = new Set((state.depositQueue || []).map((x) => x.id)); if (state.depositQueue && state.sound && q.some((x) => !known.has(x.id))) beep(); state.depositQueue = q; }
       { const db = document.getElementById('depositsBtn'); if (db) { state.depositChecks = data.depositChecks || 0; db.textContent = `♻️ Pfand${state.depositRequests ? ` · ${state.depositRequests} angemeldet` : ''}${state.depositChecks ? ` · ${state.depositChecks} später prüfen` : ''}`; db.classList.toggle('btn-primary', !!state.depositRequests); } }
       const ids = new Set(data.orders.map((o) => o.id));
       if (state.knownIds && state.sound) {
@@ -436,6 +437,23 @@
     box.innerHTML = String(html`Station <select class="btn btn-sm"><option value="">Alle Stationen</option>${list.map((st) => html`<option value="${st.id}" ${st.id === state.stationFilter ? 'selected' : ''}>${st.name}</option>`)}</select>`);
   }
 
+  // Schlange der am Handy angemeldeten Pfand-Rückgaben: älteste oben, ein Tipp bestätigt
+  function depositQueuePanel() {
+    const q = state.depositQueue || [];
+    if (!q.length) return '';
+    const mins = (at) => Math.max(0, Math.round((Date.now() - Date.parse(at)) / 60000));
+    return html`<section class="card deposit-queue" id="depositQueue">
+      <div class="row"><strong>🙋 Pfand-Rückgaben angemeldet (${q.length})</strong><span class="small muted">Becher an der Rückgabe zählen, dann bestätigen. Die älteste steht oben.</span></div>
+      <ul>${q.map((x) => { const m = mins(x.at); const dis = state.busy.has(`q:${x.id}`) ? 'disabled' : ''; return html`<li class="row ${m >= 5 ? 'deposit-queue-late' : ''}">
+        <span class="deposit-queue-who"><strong>${x.number}</strong>${x.callName ? ` · ${x.callName}` : ''} · <strong>${x.units} Becher</strong>${x.unitCents ? ` · ${money(x.units * x.unitCents, x.currency)}` : ''} · ${m < 1 ? 'gerade eben' : `seit ${m} min`}</span>
+        <span class="spacer"></span>
+        <button class="btn btn-sm btn-primary" data-queueok="${x.id}" ${dis}>✓ ${x.units} Becher da${x.sumup ? ', erstatten' : ', vermerken'}</button>
+        <button class="btn btn-sm" data-queueopen="${x.number}" ${dis}>Andere Zahl</button>
+        <button class="btn btn-sm btn-ghost" data-queueno="${x.id}" ${dis}>Keine Becher da</button>
+      </li>`; })}</ul>
+    </section>`;
+  }
+
   function render() {
     renderBanner();
     const e = state.event;
@@ -451,11 +469,11 @@
     if (state.tab === 'pickup') { list = readyOrders(); empty = 'Gerade ist nichts abholbereit.'; }
     if (state.tab === 'all') { list = [...prepOrders(), ...readyOrders()]; empty = 'Keine offenen Bestellungen.'; }
     if (state.tab === 'history') { list = doneOrders().slice(0, 60); empty = 'Noch nichts ausgegeben.'; }
-    if (state.tab === 'avail') { main.innerHTML = String(html`${machinePanel()}${renderAvailability()}`); return; }
+    if (state.tab === 'avail') { main.innerHTML = String(html`${depositQueuePanel()}${machinePanel()}${renderAvailability()}`); return; }
     // Begonnene Eingabe eines Grundes (Storno/Erstattung) übersteht das Neuzeichnen
     const act = document.activeElement;
     const keep = act && main.contains(act) && (act.dataset.cancelReason || act.dataset.refundReason) ? { sel: act.dataset.cancelReason ? `[data-cancel-reason="${act.dataset.cancelReason}"]` : `[data-refund-reason="${act.dataset.refundReason}"]`, pos: act.selectionStart } : null;
-    main.innerHTML = String(html`${machinePanel()}${list.length ? html`<div class="orders">${list.map(orderCard)}</div>` : html`<p class="empty">${empty}</p>`}`);
+    main.innerHTML = String(html`${depositQueuePanel()}${machinePanel()}${list.length ? html`<div class="orders">${list.map(orderCard)}</div>` : html`<p class="empty">${empty}</p>`}`);
     if (keep) { const el = main.querySelector(keep.sel); if (el) { el.focus(); try { el.setSelectionRange(keep.pos, keep.pos); } catch { /* egal */ } } }
   }
 
@@ -755,6 +773,29 @@
         CB.toast(`1 Becher getauscht: neu zu zahlen ${money(so.payment.amountCents, so.payment.currency)}.`, 'ok', 5000);
       } catch (err) { CB.toast(err.message, 'error', 8000); }
       render();
+      return;
+    }
+    const qb = e.target.closest('[data-queueok],[data-queueno],[data-queueopen]');
+    if (qb) {
+      if (qb.dataset.queueopen) { lookup(qb.dataset.queueopen); return; }
+      const id = qb.dataset.queueok || qb.dataset.queueno;
+      const entry = (state.depositQueue || []).find((x) => x.id === id);
+      if (!entry) return;
+      state.busy.add(`q:${id}`);
+      render();
+      try {
+        if (qb.dataset.queueno) {
+          await api(`/api/bar/orders/${id}/deposit-request-dismiss`, { method: 'POST', body: { station: stationInput.value.trim() } });
+          CB.toast(`${entry.number}: Anmeldung verworfen. Das Pfand bleibt offen.`, 'ok', 5000);
+        } else {
+          // Mit SumUp bezahlt: sofort erstatten. Sonst (oder wenn SumUp gerade nicht antwortet): vermerken, später erstatten.
+          const data = await api(`/api/bar/orders/${id}/deposit-return`, { method: 'POST', body: { units: entry.units, note: !entry.sumup, station: stationInput.value.trim() } });
+          CB.toast(data.noted ? `${entry.number}: Rückgabe für ${entry.units} Becher vermerkt. Erstattung steht unter „♻️ Pfand“ zum späteren Prüfen.` : `${entry.number}: Pfand ${money(data.returnedCents, entry.currency)} auf die Karte erstattet.`, 'ok', 6000);
+        }
+        state.depositQueue = state.depositQueue.filter((x) => x.id !== id);
+      } catch (err) { CB.toast(err.message, 'error', 8000); }
+      state.busy.delete(`q:${id}`);
+      load();
       return;
     }
     const b = e.target.closest('[data-orderinfo]');

@@ -1089,6 +1089,11 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const noStock = M.unavailableDrinkIds(ev);
     send(res, 200, {
       depositRequests,
+      // Schlange der am Handy angemeldeten Rückgaben, die älteste zuerst
+      depositQueue: allOrders.filter((o) => o.payment && o.payment.status === 'paid' && o.payment.depositRequest && D.depositSummary(o).openUnits - heldUnits(o.payment) > 0)
+        .sort((a, b) => String(a.payment.depositRequest.at).localeCompare(String(b.payment.depositRequest.at)))
+        .slice(0, 30)
+        .map((o) => { const u = Math.min(o.payment.depositRequest.units, D.depositSummary(o).openUnits - heldUnits(o.payment)); const first = D.depositSummary(o).lines.find((l) => l.openUnits > 0) || { unitCents: 0 }; return { id: o.id, number: o.number, callName: o.callName || '', units: u, at: o.payment.depositRequest.at, sumup: o.payment.method === 'sumup_cloud' && !!o.payment.transactionId && !o.payment.depositRefundPending, unitCents: first.unitCents, currency: o.payment.currency }; }),
       depositChecks: allOrders.filter((o) => heldUnits(o.payment) > 0).length, // Becher zurück, Erstattung noch zu prüfen
       event: {
         id: ev.id,
@@ -1918,6 +1923,21 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     // Der Barbetrieb läuft weiter: Die Rückgabe ist vermerkt, die Erstattung wird später geprüft.
     if (failure) { send(res, 200, { order: updated, returnedCents: 0, noted: unclear ? 'unclear' : 'failed', notedUnits: units, reason: failure.message }); return; }
     send(res, 200, { order: updated, returnedCents: cents });
+  }, { lock: false });
+
+  // Schlange: Anmeldung des Gastes verwerfen (keine Becher an der Rückgabe gefunden). Das Pfand bleibt offen.
+  route('POST', '/api/bar/orders/:id/deposit-request-dismiss', async (req, res, { params }) => {
+    requireStaff(req);
+    const body = await readJson(req);
+    const order = await repo.getOrder(params.id);
+    if (!order) throw new HttpError(404, 'Bestellung nicht gefunden');
+    const updated = await setPayment(order.id, (pp) => {
+      if (!pp.depositRequest) return false;
+      pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'deposit_request_dismissed', method: 'manual', by: String(body.station || '').slice(0, 30), units: pp.depositRequest.units }];
+      delete pp.depositRequest;
+    });
+    broadcast('orders', order.eventId);
+    send(res, 200, { order: updated || order });
   }, { lock: false });
 
   // Becher-Tausch: Der Gast bringt einen Becher zurück und bestellt neu. Für so viele Stück entfällt

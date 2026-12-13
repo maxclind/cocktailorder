@@ -140,7 +140,14 @@ test('Tausch, Teilrückgaben, offenes Pfand und Bestätigung für den Gast über
   r = await guest('POST', '/api/guest/orders/by-key/ks/deposit-request', { eventId: ev.id, units: 2 });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.order.depositRequestUnits, 2);
-  assert.equal((await staff('GET', '/api/bar/state')).data.depositRequests, 1);
+  r = await staff('GET', '/api/bar/state');
+  assert.equal(r.data.depositRequests, 1);
+  assert.deepEqual(r.data.depositQueue.map((x) => [x.id, x.number, x.callName, x.units, x.sumup, x.unitCents]), [[self.id, self.number, 'Jo', 2, true, 200]]);
+  // Bar findet keine Becher an der Rückgabe: Anmeldung verwerfen, Pfand bleibt offen
+  assert.equal((await staff('POST', `/api/bar/orders/${self.id}/deposit-request-dismiss`, {})).status, 200);
+  r = await staff('GET', '/api/bar/state');
+  assert.deepEqual([r.data.depositQueue.length, D.depositSummary(await app.repo.getOrder(self.id)).openUnits], [0, 2]);
+  await guest('POST', '/api/guest/orders/by-key/ks/deposit-request', { eventId: ev.id, units: 2 });
   r = await staff('GET', '/api/bar/deposits');
   assert.deepEqual([r.data.requests, r.data.orders[0].id, r.data.orders[0].payment.depositRequest.units], [1, self.id, 2]);
   r = await guest('POST', '/api/guest/orders/by-key/ks/deposit-request', { eventId: ev.id, units: 0 });

@@ -439,3 +439,7 @@ table.t th { background: #f6f7f4; font-size: .85rem; }
 .deposit-request { margin-top: .5rem; gap: .5rem; align-items: center; }
 .deposit-wait { margin: .3rem 0; font-weight: 700; color: #8a5a00; }
 .pay-later-card { border: 2px solid #d9a400; background: #fff8e1; }
+.deposit-queue { margin-bottom: 1rem; border: 2px solid #d9a400; }
+.deposit-queue ul { list-style: none; margin: .5rem 0 0; padding: 0; }
+.deposit-queue li { padding: .4rem 0; border-top: 1px solid rgba(0,0,0,.08); gap: .4rem; flex-wrap: wrap; }
+.deposit-queue-late .deposit-queue-who { color: #b03a2e; }

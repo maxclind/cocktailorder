@@ -226,6 +226,23 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await bar.click('#orderSheet [data-close]');
     step('Bar: ungeklärte Erstattung später nach Blick ins SumUp-Konto festgehalten');
 
+    // Schlange: am Handy angemeldete Rückgabe steht oben in der Bar, ein Tipp bestätigt
+    const oq = await bar.evaluate(({ eventId, id }) => fetch('/api/bar/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ eventId, itemIds: [id], callName: 'Quinn', idempotencyKey: 'e2e-schlange' }) }).then((x) => x.json()), { eventId: ev.id, id: mule.id });
+    const numQ = oq.order.number;
+    await bar.click(`.order:has-text("${numQ}") >> [data-pay=paid]`);
+    await bar.waitForSelector(`.order:has-text("${numQ}") >> text=Pfand zurück (1 offen)`);
+    await bar.evaluate((id) => fetch(`/api/bar/orders/${id}/status`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'picked_up' }) }), oq.order.id);
+    const rq = await bar.evaluate((eventId) => fetch('/api/guest/orders/by-key/e2e-schlange/deposit-request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ eventId, units: 1 }) }).then((x) => x.status), ev.id);
+    assert.equal(rq, 200);
+    await bar.waitForSelector(`#depositQueue li:has-text("${numQ}") >> text=1 Becher`);
+    await bar.waitForSelector('#depositQueue >> text=Pfand-Rückgaben angemeldet (1)');
+    await shot(bar, '123-bar-pfand-schlange');
+    await bar.click(`#depositQueue li:has-text("${numQ}") [data-queueok]`);
+    await bar.waitForSelector('#depositQueue', { state: 'detached' });
+    const qd = await app.repo.getOrder(oq.order.id);
+    assert.deepEqual([qd.payment.depositRequest, qd.payment.depositNoted.units], [undefined, 1]); // ohne SumUp: vermerkt, später erstatten
+    step('Bar: Schlange zeigt die Anmeldung, ein Tipp bestätigt, Schlange ist wieder leer');
+
     assert.deepEqual(errors, []);
     console.log('Alle Schritte bestanden.');
   } finally {
