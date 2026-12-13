@@ -11,6 +11,7 @@ const { createRepository } = require('./repository');
 const { createRateLimiter } = require('./ratelimit');
 const { loadConfig, peerIsTrustedProxy, normalizeIp } = require('./config');
 const D = require('./domain');
+const C = require('./catalog');
 const M = require('./machine');
 const { createMachineAdapter } = require('./machine-adapters');
 const { createSumUp, sumupAccountsFrom } = require('./sumup');
@@ -489,6 +490,8 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const seq = await repo.nextSequence(ev.id, seqKey);
     const prefix = test ? `T${basePrefix}` : basePrefix || ev.settings.orderPrefix;
     const now = D.nowIso();
+    // Wareneinsatz je Stück laut Kalkulation (nur intern für die Auswertung, nie für Gäste oder Exporte)
+    const catIngredients = drinks.some((d) => d.purchaseCents != null || d.extraCostCents != null || ((d.recipe && d.recipe.items) || []).length) ? (await catalogState()).ingredients : [];
     const order = {
       id: D.newId('ord'),
       eventId: ev.id,
@@ -537,6 +540,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         depositCents: D.depositOf(drink, ev),
         depositVatRate: D.depositOf(drink, ev) ? D.depositVatRate(drink) : null,
         sellerOrgId: D.hasCharge(drink, ev) ? drink.sellerOrgId || null : null,
+        unitCostCents: C.costOf(drink, catIngredients).costCents,
         choice: choices[i],
         choiceText: M.choiceText(choices[i]),
         // Auftrag an die Cocktailmaschine (Warteschlange, siehe pumpMachine)
@@ -638,6 +642,12 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         const dep = d.depositCents === '' || d.depositCents == null ? null : Math.round(Number(d.depositCents));
         d.depositCents = Number.isFinite(dep) && dep > 0 ? Math.min(dep, 10000) : null;
         d.barcode = String(d.barcode || '').replace(/\s/g, '').slice(0, 40);
+        const cost = C.normalizeProduct({ extraCostCents: d.extraCostCents, purchaseCents: d.purchaseCents });
+        d.extraCostCents = cost.extraCostCents;
+        d.purchaseCents = cost.purchaseCents;
+        d.catalogId = /^prd_[a-z0-9]{4,24}$/i.test(d.catalogId || '') ? d.catalogId : null;
+        d.catalogRev = d.catalogId && Number.isInteger(d.catalogRev) ? d.catalogRev : null;
+        d.catalogSave = !d.catalogId && !!d.catalogSave; // „Auch im Katalog speichern“, wird beim Speichern erledigt
       }
     }
     if (input.settings) {
@@ -2143,6 +2153,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       const blocking = D.blockingIssues(D.validateEvent(next));
       if (blocking.length) throw new HttpError(422, 'Die Veranstaltung ist geöffnet. Diese Änderung würde sie ungültig machen und wurde nicht gespeichert.', { code: 'invalid', issues: blocking });
     }
+    await saveNewItemsToCatalog(next);
     Object.assign(ev, next);
     touch(ev);
     await repo.saveEvent(ev);
@@ -2570,6 +2581,169 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const orgPart = org ? `-${D.slugify(org)}` : '';
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="mitglieder${orgPart}${only === 'confirmed' ? '-zusagen' : ''}${ev ? `-${ev.slug}` : ''}.csv"` });
     res.end(csv);
+  });
+
+  // -------------------------------------------------------------------------
+  // Produktkatalog (veranstaltungsübergreifend, siehe server/catalog.js)
+
+  async function catalogState() {
+    const all = await repo.listCatalog();
+    const config = await repo.getConfig();
+    const feePercent = config.catalogFeePercent == null ? C.DEFAULT_FEE_PERCENT : Number(config.catalogFeePercent);
+    return { products: all.filter((x) => x.type === 'product'), ingredients: all.filter((x) => x.type === 'ingredient'), feePercent };
+  }
+
+  // Artikel mit „Auch im Katalog speichern“: Vorlage anlegen (oder mit gleichnamiger verknüpfen).
+  async function saveNewItemsToCatalog(event) {
+    const wanted = (event.drinks || []).filter((d) => d.catalogSave);
+    for (const d of event.drinks || []) delete d.catalogSave;
+    if (!wanted.length) return;
+    const { products } = await catalogState();
+    const created = [];
+    for (const d of wanted) {
+      if (!String(d.name || '').trim()) continue;
+      let p = [...products, ...created].find((x) => !x.archived && x.name.trim().toLowerCase() === d.name.trim().toLowerCase());
+      if (!p) { p = C.productFromItem(d, event); created.push(p); }
+      d.catalogId = p.id;
+      d.catalogRev = p.rev;
+    }
+    if (created.length) await repo.putCatalogEntries(created);
+  }
+
+  // Wo wird eine Vorlage benutzt? (für Löschschutz und Anzeige)
+  async function catalogUsage() {
+    const usage = new Map();
+    for (const ev of await repo.listEvents()) {
+      for (const d of ev.drinks || []) {
+        if (!d.catalogId) continue;
+        if (!usage.has(d.catalogId)) usage.set(d.catalogId, []);
+        usage.get(d.catalogId).push({ eventId: ev.id, eventName: ev.name, itemId: d.id, rev: d.catalogRev });
+      }
+    }
+    return usage;
+  }
+
+  async function catalogView() {
+    const st = await catalogState();
+    const usage = await catalogUsage();
+    return {
+      products: st.products.map((p) => ({ ...C.productView(p, st.ingredients, st.feePercent), usedIn: usage.get(p.id) || [] })).sort((a, b) => a.name.localeCompare(b.name, 'de')),
+      ingredients: st.ingredients.sort((a, b) => a.name.localeCompare(b.name, 'de')),
+      feePercent: st.feePercent,
+    };
+  }
+
+  async function getProductOr404(id) {
+    const p = (await catalogState()).products.find((x) => x.id === id);
+    if (!p) throw new HttpError(404, 'Diese Vorlage gibt es im Katalog nicht.', { code: 'not_found' });
+    return p;
+  }
+
+  route('GET', '/api/admin/catalog', async (req, res) => {
+    requireStaff(req, 'admin');
+    send(res, 200, await catalogView());
+  });
+
+  route('POST', '/api/admin/catalog/products', async (req, res) => {
+    requireStaff(req, 'admin');
+    const body = await readJson(req);
+    const p = C.normalizeProduct(body.product || {});
+    const issues = C.validateProduct(p, (await catalogState()).products);
+    if (issues.length) throw new HttpError(400, issues.join(' '), { code: 'invalid' });
+    await repo.putCatalogEntry(p);
+    send(res, 201, { product: p, catalog: await catalogView() });
+  });
+
+  route('PUT', '/api/admin/catalog/products/:id', async (req, res, { params }) => {
+    requireStaff(req, 'admin');
+    const prev = await getProductOr404(params.id);
+    const body = await readJson(req);
+    if (body.rev != null && body.rev !== prev.rev) throw new HttpError(409, 'Die Vorlage wurde inzwischen geändert. Bitte neu laden.', { code: 'rev_conflict' });
+    const p = C.normalizeProduct(body.product || {}, prev);
+    const issues = C.validateProduct(p, (await catalogState()).products);
+    if (issues.length) throw new HttpError(400, issues.join(' '), { code: 'invalid' });
+    p.rev = prev.rev + 1;
+    p.updatedAt = D.nowIso();
+    await repo.putCatalogEntry(p);
+    send(res, 200, { product: p, catalog: await catalogView() });
+  });
+
+  // Löschen nur, solange keine Veranstaltung die Vorlage benutzt; sonst archivieren.
+  route('DELETE', '/api/admin/catalog/products/:id', async (req, res, { params }) => {
+    requireStaff(req, 'admin');
+    const p = await getProductOr404(params.id);
+    const used = (await catalogUsage()).get(p.id) || [];
+    if (used.length) throw new HttpError(409, `„${p.name}“ wird in ${[...new Set(used.map((u) => u.eventName))].join(', ')} benutzt. Bitte archivieren statt löschen.`, { code: 'in_use' });
+    await repo.deleteCatalogEntries([p.id]);
+    send(res, 200, { catalog: await catalogView() });
+  });
+
+  // Zutatenpreise (ganze Liste) und Gebühr für die Kalkulation
+  route('PUT', '/api/admin/catalog/ingredients', async (req, res) => {
+    requireStaff(req, 'admin');
+    const body = await readJson(req);
+    const list = C.normalizeIngredients(body.ingredients);
+    const before = (await catalogState()).ingredients;
+    await repo.putCatalogEntries(list);
+    const keep = new Set(list.map((x) => x.id));
+    await repo.deleteCatalogEntries(before.filter((x) => !keep.has(x.id)).map((x) => x.id));
+    if (body.feePercent !== undefined) {
+      const fee = Number(String(body.feePercent).replace(',', '.'));
+      if (!(fee >= 0 && fee <= 20)) throw new HttpError(400, 'Gebühr in % zwischen 0 und 20.');
+      await repo.updateConfig({ catalogFeePercent: Math.round(fee * 100) / 100 });
+    }
+    send(res, 200, await catalogView());
+  });
+
+  // Vorlagen als neue Artikel für eine Veranstaltung (ungespeicherter Stand aus der Administration).
+  // Antwort: neue Artikel und ggf. neue Kategorien; die Administration übernimmt sie in den Entwurf.
+  route('POST', '/api/admin/catalog/to-items', async (req, res) => {
+    requireStaff(req, 'admin');
+    const body = await readJson(req);
+    const draft = { organizations: Array.isArray(body.organizations) ? body.organizations : [], categories: Array.isArray(body.categories) ? body.categories : [] };
+    const { products } = await catalogState();
+    const ids = Array.isArray(body.productIds) ? body.productIds : [];
+    const categories = [];
+    const items = ids.map((id) => products.find((p) => p.id === id)).filter(Boolean).map((p) => C.itemFromProduct(p, draft, categories));
+    send(res, 200, { items, categories });
+  });
+
+  // Artikel als Vorlage speichern: neu (ohne catalogId) oder Vorlage aktualisieren (nur gemeinsame Felder).
+  route('POST', '/api/admin/catalog/from-item', async (req, res) => {
+    requireStaff(req, 'admin');
+    const body = await readJson(req);
+    const item = body.item || {};
+    const draft = { organizations: Array.isArray(body.organizations) ? body.organizations : [], categories: Array.isArray(body.categories) ? body.categories : [] };
+    const { products } = await catalogState();
+    const prev = item.catalogId ? products.find((p) => p.id === item.catalogId) : null;
+    if (item.catalogId && !prev) throw new HttpError(404, 'Die Vorlage dieses Artikels gibt es im Katalog nicht mehr.', { code: 'not_found' });
+    const p = C.productFromItem(item, draft, prev);
+    const issues = C.validateProduct(p, products);
+    if (issues.length) throw new HttpError(400, issues.join(' '), { code: 'invalid' });
+    if (prev) { p.rev = prev.rev + 1; p.updatedAt = D.nowIso(); }
+    await repo.putCatalogEntry(p);
+    send(res, prev ? 200 : 201, { product: p });
+  });
+
+  // Vergleich Artikel ↔ Vorlage und auf Wunsch Übernahme der Vorlage (ohne Speichern der Veranstaltung).
+  route('POST', '/api/admin/catalog/compare', async (req, res) => {
+    requireStaff(req, 'admin');
+    const body = await readJson(req);
+    const item = body.item || {};
+    const p = await getProductOr404(item.catalogId);
+    send(res, 200, { product: p, diff: C.diffItemProduct(item, p), applied: C.applyProductToItem(item, p) });
+  });
+
+  // Einmalig: alle Artikel einer Veranstaltung ohne Vorlage in den Katalog übernehmen.
+  route('POST', '/api/admin/events/:id/catalog-import', async (req, res, { params }) => {
+    requireStaff(req, 'admin');
+    const ev = await getEventOr404(params.id);
+    const { products } = await catalogState();
+    const { created, links } = C.importEventItems(ev, products);
+    if (created.length) await repo.putCatalogEntries(created);
+    for (const l of links) { const d = ev.drinks.find((x) => x.id === l.itemId); d.catalogId = l.catalogId; d.catalogRev = l.catalogRev; }
+    if (links.length) { touch(ev); await repo.saveEvent(ev); }
+    send(res, 200, { created: created.length, linked: links.length - created.length, event: await adminEventView(ev) });
   });
 
   route('GET', '/api/admin/network', async (req, res) => {

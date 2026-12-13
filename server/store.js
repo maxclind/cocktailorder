@@ -46,7 +46,7 @@ class Store {
 
   load() {
     if (!fs.existsSync(this.file)) {
-      return { schemaVersion: SCHEMA_VERSION, tenants: [{ id: DEFAULT_TENANT, name: 'Lokal' }], activeEventId: null, events: [], orders: [], offerClicks: {}, donationClicks: {}, sessions: {}, config: {}, members: [], media: [] };
+      return { schemaVersion: SCHEMA_VERSION, tenants: [{ id: DEFAULT_TENANT, name: 'Lokal' }], activeEventId: null, events: [], orders: [], offerClicks: {}, donationClicks: {}, sessions: {}, config: {}, members: [], media: [], catalog: [] };
     }
     const raw = fs.readFileSync(this.file, 'utf8');
     const data = JSON.parse(raw);
@@ -58,6 +58,7 @@ class Store {
     data.events = data.events || [];
     data.members = data.members || [];
     data.media = data.media || [];
+    data.catalog = data.catalog || []; // Produktkatalog, seit 1.18.0 (ohne Formatwechsel)
     const from = Number(data.schemaVersion) || 1;
     if (from > SCHEMA_VERSION) {
       throw new Error(`Die Datei ${this.file} stammt von einer neueren Programmversion (Speicherformat ${from}, dieses Programm kennt ${SCHEMA_VERSION}). Bitte das Programm aktualisieren.`);
