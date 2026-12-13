@@ -174,6 +174,8 @@
   // Pfand einer Bestellung (wie D.depositSummary auf dem Server)
   // Becher, die schon zurück sind, deren Erstattung aber noch aussteht (vermerkt oder bei SumUp ungeklärt)
   const held = (p) => ((p && p.depositNoted && p.depositNoted.units) || 0) + ((p && p.depositRefundPending && p.depositRefundPending.units) || 0);
+  // Anmeldung vom Handy, solange sie nicht abgelaufen ist (15 Minuten, wie am Server)
+  const req = (p) => (p && p.depositRequest && Date.now() - Date.parse(p.depositRequest.at) < 15 * 60 * 1000 ? p.depositRequest : null);
   function depositInfo(o) {
     const back = new Map();
     for (const r of (o.payment && o.payment.depositReturns) || []) for (const x of r.lines || []) back.set(x.lineId, (back.get(x.lineId) || 0) + x.units);
@@ -232,7 +234,7 @@
         ${!paid ? html`<p class="small muted">Pfand gibt es nur für bezahlte Bestellungen zurück.</p>`
           : !dep.openUnits ? html`<p class="small muted">${dep.donatedUnits ? (dep.returnedCents ? 'Das Pfand ist vollständig zurückgegeben oder gespendet.' : 'Der Gast hat das Pfand gespendet.') : 'Das Pfand ist vollständig zurückgegeben.'}</p>`
           : free <= 0 ? html`<p class="small muted">Alle Becher sind zurück. Es fehlt nur noch die Erstattung (oben).</p>`
-          : html`${p.depositRequest ? html`<p class="pill pill-warn">🙋 Gast hat ${Math.min(p.depositRequest.units, free)} Becher am Handy angemeldet. Bitte Becher zählen.</p>` : ''}<label class="f"><span>Zurückgegebene Stück</span><select id="depUnits">${free > 1 && !p.depositRequest ? html`<option value="" selected>Bitte wählen</option>` : ''}${Array.from({ length: free }, (_, i) => html`<option value="${i + 1}" ${(p.depositRequest ? i + 1 === Math.min(p.depositRequest.units, free) : free === 1) ? 'selected' : ''}>${i + 1}</option>`)}</select></label>
+          : html`${req(p) ? html`<p class="pill pill-warn">🙋 Gast hat ${Math.min(req(p).units, free)} Becher am Handy angemeldet. Bitte Becher zählen.</p>` : ''}<label class="f"><span>Zurückgegebene Stück</span><select id="depUnits">${free > 1 && !req(p) ? html`<option value="" selected>Bitte wählen</option>` : ''}${Array.from({ length: free }, (_, i) => html`<option value="${i + 1}" ${(req(p) ? i + 1 === Math.min(req(p).units, free) : free === 1) ? 'selected' : ''}>${i + 1}</option>`)}</select></label>
             <div class="row">${sumupPaid && !p.depositRefundPending ? html`<button class="btn btn-primary" data-depret="sumup">Auf die Karte erstatten (SumUp)</button>` : ''}
               <button class="btn ${sumupPaid && !p.depositRefundPending ? '' : 'btn-primary'}" data-depret="note">Rückgabe vermerken, später erstatten</button>
               <button class="btn" data-depret="external">Am Kartengerät erstattet</button>
@@ -269,7 +271,7 @@
     try {
       const data = await api(`/api/bar/deposits?q=${encodeURIComponent(q)}`);
       depositList = data.orders;
-      const rows = html`${data.orders.length ? html`<ul class="deposit-list">${data.orders.map((x) => { const d = depositInfo(x); return html`<li><button class="btn" data-depopen="${x.id}">${held(x.payment) ? html`<span class="pill pill-warn">🕓 ${held(x.payment)} zurück, Erstattung prüfen</span> ` : ''}${x.payment.depositRequest ? html`<span class="pill pill-warn">🙋 ${Math.min(x.payment.depositRequest.units, d.openUnits)} Becher angemeldet</span> ` : ''}<strong>${x.number}</strong>${x.callName ? ` · ${x.callName}` : ''} · ${fmtTime(x.createdAt)} · ${d.openUnits - held(x.payment)} Becher draußen · ${x.lines.map((l) => l.name).join(', ')}</button></li>`; })}</ul>` : html`<p class="muted">${q ? 'Nichts gefunden.' : 'Kein Pfand offen.'}</p>`}`;
+      const rows = html`${data.orders.length ? html`<ul class="deposit-list">${data.orders.map((x) => { const d = depositInfo(x); return html`<li><button class="btn" data-depopen="${x.id}">${held(x.payment) ? html`<span class="pill pill-warn">🕓 ${held(x.payment)} zurück, Erstattung prüfen</span> ` : ''}${req(x.payment) ? html`<span class="pill pill-warn">🙋 ${Math.min(req(x.payment).units, d.openUnits)} Becher angemeldet</span> ` : ''}<strong>${x.number}</strong>${x.callName ? ` · ${x.callName}` : ''} · ${fmtTime(x.createdAt)} · ${d.openUnits - held(x.payment)} Becher draußen · ${x.lines.map((l) => l.name).join(', ')}</button></li>`; })}</ul>` : html`<p class="muted">${q ? 'Nichts gefunden.' : 'Kein Pfand offen.'}</p>`}`;
       if (document.getElementById('depositRows')) { document.getElementById('depositRows').innerHTML = String(rows); return; }
       modal.innerHTML = String(html`<div class="sheet-backdrop"><div class="sheet stack" id="depositSheet">
         <h2>♻️ Offenes Pfand</h2>
@@ -443,8 +445,8 @@
     if (!q.length) return '';
     const mins = (at) => Math.max(0, Math.round((Date.now() - Date.parse(at)) / 60000));
     return html`<section class="card deposit-queue" id="depositQueue">
-      <div class="row"><strong>🙋 Pfand-Rückgaben angemeldet (${q.length})</strong><span class="small muted">Becher an der Rückgabe zählen, dann bestätigen. Die älteste steht oben.</span></div>
-      <ul>${q.map((x) => { const m = mins(x.at); const dis = state.busy.has(`q:${x.id}`) ? 'disabled' : ''; return html`<li class="row ${m >= 5 ? 'deposit-queue-late' : ''}">
+      <div class="row"><strong>🙋 Pfand-Rückgaben angemeldet (${q.length})</strong><span class="small muted">Becher an der Rückgabe zählen, dann bestätigen. Die neueste steht oben, nach 15 Minuten läuft eine Anmeldung ab.</span></div>
+      <ul>${q.map((x) => { const m = mins(x.at); const dis = state.busy.has(`q:${x.id}`) ? 'disabled' : ''; return html`<li class="row">
         <span class="deposit-queue-who"><strong>${x.number}</strong>${x.callName ? ` · ${x.callName}` : ''} · <strong>${x.units} Becher</strong>${x.unitCents ? ` · ${money(x.units * x.unitCents, x.currency)}` : ''} · ${m < 1 ? 'gerade eben' : `seit ${m} min`}</span>
         <span class="spacer"></span>
         <button class="btn btn-sm btn-primary" data-queueok="${x.id}" ${dis}>✓ ${x.units} Becher da${x.sumup ? ', erstatten' : ', vermerken'}</button>

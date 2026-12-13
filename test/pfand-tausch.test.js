@@ -148,6 +148,20 @@ test('Tausch, Teilrückgaben, offenes Pfand und Bestätigung für den Gast über
   r = await staff('GET', '/api/bar/state');
   assert.deepEqual([r.data.depositQueue.length, D.depositSummary(await app.repo.getOrder(self.id)).openUnits], [0, 2]);
   await guest('POST', '/api/guest/orders/by-key/ks/deposit-request', { eventId: ev.id, units: 2 });
+  // Neueste Anmeldung oben; nach 15 Minuten läuft eine Anmeldung ab (falsch getippte stehen nicht im Weg), das Pfand bleibt offen
+  const older = (await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id], callName: 'Alt', idempotencyKey: 'kalt' })).data.order;
+  await pay(older, 20);
+  await staff('POST', `/api/bar/orders/${older.id}/status`, { status: 'picked_up' });
+  await guest('POST', '/api/guest/orders/by-key/kalt/deposit-request', { eventId: ev.id, units: 1 });
+  const setAge = async (min) => { const o = await app.repo.getOrder(older.id); o.payment.depositRequest.at = new Date(Date.now() - min * 60000).toISOString(); await app.repo.updateOrder(o); };
+  await setAge(5);
+  assert.deepEqual((await staff('GET', '/api/bar/state')).data.depositQueue.map((x) => x.number), [self.number, older.number]);
+  await setAge(16);
+  r = await staff('GET', '/api/bar/state');
+  assert.deepEqual([r.data.depositQueue.map((x) => x.number), r.data.depositRequests], [[self.number], 1]);
+  mine = (await guest('GET', `/api/guest/orders/by-key/kalt?eventId=${ev.id}`)).data.order;
+  assert.deepEqual([mine.depositRequestUnits, mine.depositOpenUnits], [0, 1]);
+  assert.equal((await staff('POST', `/api/bar/orders/${older.id}/deposit-return`, { units: 1 })).status, 200);
   r = await staff('GET', '/api/bar/deposits');
   assert.deepEqual([r.data.requests, r.data.orders[0].id, r.data.orders[0].payment.depositRequest.units], [1, self.id, 2]);
   r = await guest('POST', '/api/guest/orders/by-key/ks/deposit-request', { eventId: ev.id, units: 0 });

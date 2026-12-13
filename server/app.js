@@ -372,7 +372,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       depositOpenUnits: order.payment && order.payment.status === 'paid' ? Math.max(0, D.depositSummary(order).openUnits - heldUnits(order.payment)) : 0,
       depositHeldUnits: heldUnits(order.payment), // Becher zurückgegeben, Erstattung steht noch aus
       depositChecking: heldUnits(order.payment) > 0,
-      depositRequestUnits: order.payment && order.payment.depositRequest ? Math.min(order.payment.depositRequest.units, Math.max(0, D.depositSummary(order).openUnits - heldUnits(order.payment))) : 0,
+      depositRequestUnits: liveRequest(order.payment) ? Math.min(order.payment.depositRequest.units, Math.max(0, D.depositSummary(order).openUnits - heldUnits(order.payment))) : 0,
       depositDonations: ((order.payment && order.payment.depositDonations) || []).map((r) => ({ at: r.at, units: r.units, cents: r.cents })),
       depositReturns: ((order.payment && order.payment.depositReturns) || []).map((r) => ({ at: r.at, units: r.units, cents: r.cents, external: r.method !== 'sumup_refund' })),
       priorityLabel: order.priorityLabel || '',
@@ -1084,14 +1084,14 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     if (!ev) return send(res, 200, { event: null, orders: [] });
     const since = Date.now() - 6 * 3600 * 1000;
     const allOrders = await repo.listOrders({ eventId: ev.id });
-    const depositRequests = allOrders.filter((o) => o.payment && o.payment.status === 'paid' && o.payment.depositRequest && D.depositSummary(o).openUnits > 0).length;
+    const depositRequests = allOrders.filter((o) => o.payment && o.payment.status === 'paid' && liveRequest(o.payment) && D.depositSummary(o).openUnits - heldUnits(o.payment) > 0).length;
     const orders = allOrders.filter((o) => D.ACTIVE_ORDER_STATUSES.includes(o.status) || Date.parse(o.pickedUpAt || o.cancelledAt || o.createdAt) > since);
     const noStock = M.unavailableDrinkIds(ev);
     send(res, 200, {
       depositRequests,
-      // Schlange der am Handy angemeldeten Rückgaben, die älteste zuerst
-      depositQueue: allOrders.filter((o) => o.payment && o.payment.status === 'paid' && o.payment.depositRequest && D.depositSummary(o).openUnits - heldUnits(o.payment) > 0)
-        .sort((a, b) => String(a.payment.depositRequest.at).localeCompare(String(b.payment.depositRequest.at)))
+      // Schlange der am Handy angemeldeten Rückgaben, die neueste zuerst (der Gast steht meist noch da); nach 15 Minuten läuft eine Anmeldung ab
+      depositQueue: allOrders.filter((o) => o.payment && o.payment.status === 'paid' && liveRequest(o.payment) && D.depositSummary(o).openUnits - heldUnits(o.payment) > 0)
+        .sort((a, b) => String(b.payment.depositRequest.at).localeCompare(String(a.payment.depositRequest.at)))
         .slice(0, 30)
         .map((o) => { const u = Math.min(o.payment.depositRequest.units, D.depositSummary(o).openUnits - heldUnits(o.payment)); const first = D.depositSummary(o).lines.find((l) => l.openUnits > 0) || { unitCents: 0 }; return { id: o.id, number: o.number, callName: o.callName || '', units: u, at: o.payment.depositRequest.at, sumup: o.payment.method === 'sumup_cloud' && !!o.payment.transactionId && !o.payment.depositRefundPending, unitCents: first.unitCents, currency: o.payment.currency }; }),
       depositChecks: allOrders.filter((o) => heldUnits(o.payment) > 0).length, // Becher zurück, Erstattung noch zu prüfen
@@ -1767,6 +1767,9 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'deposit_noted', method: 'manual', by, units, ...(reason ? { error: reason } : {}) }];
   };
   const unnote = (pp, units) => { const left = ((pp.depositNoted && pp.depositNoted.units) || 0) - units; if (left > 0) pp.depositNoted = { ...pp.depositNoted, units: left }; else delete pp.depositNoted; };
+  // Anmeldungen vom Handy laufen ab, damit falsch getippte nicht ewig in der Schlange stehen. Das Pfand bleibt offen.
+  const REQUEST_TTL_MS = 15 * 60 * 1000;
+  const liveRequest = (p) => (p && p.depositRequest && Date.now() - Date.parse(p.depositRequest.at) < REQUEST_TTL_MS ? p.depositRequest : null);
   const PENDING_MSG = 'Für diese Bestellung ist eine Erstattung bei SumUp ungeklärt. Bitte erst im Fenster der Bestellung klären, ob sie angekommen ist.';
 
   // Pfand dem Stand überlassen: keine Erstattung, das Pfand bleibt Umsatz und ist nicht mehr offen.
@@ -1992,10 +1995,10 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const all = (await repo.listOrders({ eventId: ev.id }))
       .filter((o) => o.payment && o.payment.status === 'paid' && D.depositSummary(o).openUnits > 0)
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-      // Vom Gast angemeldete Rückgaben zuerst, die älteste Anmeldung oben
-      .sort((a, b) => (heldUnits(b.payment) ? 1 : 0) - (heldUnits(a.payment) ? 1 : 0) || (a.payment.depositRequest ? 0 : 1) - (b.payment.depositRequest ? 0 : 1) || String((a.payment.depositRequest || {}).at || '').localeCompare(String((b.payment.depositRequest || {}).at || '')));
+      // Vom Gast angemeldete Rückgaben zuerst, die neueste Anmeldung oben
+      .sort((a, b) => (heldUnits(b.payment) ? 1 : 0) - (heldUnits(a.payment) ? 1 : 0) || (liveRequest(a.payment) ? 0 : 1) - (liveRequest(b.payment) ? 0 : 1) || String((liveRequest(b.payment) || {}).at || '').localeCompare(String((liveRequest(a.payment) || {}).at || '')));
     const hits = q ? all.filter((o) => String(o.callName || '').toLowerCase().includes(q) || o.number.toLowerCase().replace('-', '').includes(q.replace(/[\s-]/g, ''))) : all;
-    send(res, 200, { checks: all.filter((o) => heldUnits(o.payment) > 0).length, requests: all.filter((o) => o.payment.depositRequest).length, total: all.length, openUnits: all.reduce((n, o) => n + D.depositSummary(o).openUnits, 0), orders: hits.slice(0, 60) });
+    send(res, 200, { checks: all.filter((o) => heldUnits(o.payment) > 0).length, requests: all.filter((o) => liveRequest(o.payment)).length, total: all.length, openUnits: all.reduce((n, o) => n + D.depositSummary(o).openUnits, 0), orders: hits.slice(0, 60) });
   });
 
   // Scanner und Suche an der Bar: Artikel-Barcode, Bestellnummer oder Beleg-QR (…/beleg/<token>)
