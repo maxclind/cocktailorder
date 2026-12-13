@@ -5,6 +5,7 @@
 //   PORT / --port                 Standard 8080
 //   HOST / --host                 Standard 0.0.0.0
 //   DATA_DIR / --data             Standard ./data
+//   BACKUP_DIR2 / --backup-dir2   zweiter Ordner für Sicherungskopien, z. B. ein USB-Stick (Standard: aus)
 //   STORAGE / --storage           auto (Standard: SQLite ab Node 22.13, sonst JSON) | sqlite | json
 //   PUBLIC_HOSTS                  zusätzliche öffentliche Hostnamen (nur Gästeseiten), durch Komma getrennt
 //   PUBLIC_BASE_URL               öffentliche Basisadresse, z. B. https://drinks.example.org (Host zählt als öffentlich)
@@ -89,6 +90,7 @@ function loadConfig({ argv = process.argv, env = process.env, overrides = {} } =
     host: pick('host', 'HOST', '0.0.0.0'),
     dataDir: path.resolve(pick('data', 'DATA_DIR', path.join(__dirname, '..', 'data'))),
     storage: String(pick('storage', 'STORAGE', 'auto')).toLowerCase(),
+    backupDir2: (() => { const d = String(pick('backup-dir2', 'BACKUP_DIR2', '') || '').trim(); return d ? path.resolve(d) : ''; })(),
     publicHosts: [...new Set(publicHosts)],
     publicBaseUrl,
     trustProxy: parseTrustProxy(pick('trust-proxy', 'TRUST_PROXY', '')),

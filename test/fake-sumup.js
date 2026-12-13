@@ -36,6 +36,15 @@ function fakeSumUp() {
         return send(204);
       }
       if (req.method === 'POST' && /\/readers\/[\w-]+\/terminate$/.test(u.pathname)) { st.terminated++; return send(202); }
+      if (req.method === 'GET' && /^\/v2\.1\/merchants\/\w+\/transactions$/.test(u.pathname) && u.searchParams.get('id')) {
+        // Abfrage über die Transaktions-ID: mit Ereignissen, darunter die Erstattungen (auch abgebrochene Antworten)
+        const id = u.searchParams.get('id');
+        if (st.txLookupFail) return send(503, { error_code: 'SERVICE_UNAVAILABLE' });
+        const t = [...st.tx.values()].find((x) => x.id === id) || { id, status: 'SUCCESSFUL' };
+        const events = [...(st.extraRefunds || []), ...st.refunds].filter((r) => r.transactionId === id && !r.lost)
+          .map((r, i) => ({ id: i + 1, type: 'REFUND', status: 'SUCCESSFUL', amount: r.amount }));
+        return send(200, st.txNoEvents ? { ...t } : { ...t, events });
+      }
       if (req.method === 'GET' && /^\/v2\.1\/merchants\/\w+\/transactions$/.test(u.pathname)) {
         const t = st.tx.get(u.searchParams.get('client_transaction_id'));
         return t ? send(200, { ...t, client_transaction_id: u.searchParams.get('client_transaction_id') }) : send(404, { error_code: 'NOT_FOUND' });

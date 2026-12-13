@@ -55,6 +55,7 @@ Ohne diese Variablen läuft alles wie bisher lokal. Sie werden beim Start gesetz
 | `TRUST_PROXY` | Wem die Weiterleitungs-Header (`X-Forwarded-For`, `CF-Connecting-IP`, `X-Forwarded-Proto`) geglaubt werden: `loopback` (Proxy läuft auf demselben Rechner), eine Liste von IPs (bei WireGuard: `10.77.0.1`) oder `true` für alle. Ohne die Variable werden diese Header ignoriert, sonst könnte jeder das Bestell-Limit pro IP umgehen. |
 | `COOKIE_SECURE` | `auto` (Standard): Team-Sitzungen über HTTPS bekommen ein sicheres Cookie `__Host-cb_staff`, dazu HSTS. `true`/`false` erzwingt es. |
 | `DATA_DIR` | Ordner für Daten (Standard `data/`). |
+| `BACKUP_DIR2` | Zweiter Ordner für Sicherungskopien, z. B. ein USB-Stick (`E:\cocktail-sicherung`). Jede Kopie aus `data/backups/` geht zusätzlich dorthin. Standard: aus. |
 | `STORAGE` | Speicherart: `auto` (Standard, SQLite ab Node 22.13, sonst JSON), `sqlite` oder `json`. Liegen die Daten schon in `db.sqlite`, startet `json` nicht (sonst wäre die App leer). |
 | `MAX_JSON_KB` | Höchstgröße normaler Anfragen in KB (Standard 1024). |
 | `MAX_IMPORT_MB` | Höchstgröße für Veranstaltungs- und Mitgliederimporte in MB (Standard 20). |
@@ -92,7 +93,9 @@ Die **Stand-iPads bleiben immer der lokale Bestellweg**, auch wenn Internet oder
 | WLAN fällt genau beim Absenden aus | Das iPad zeigt „Verbindung unterbrochen. Wir prüfen, ob deine Bestellung angekommen ist.“ und wiederholt mit **demselben Bestellschlüssel**. Der Server liefert eine bereits angenommene Bestellung unverändert zurück, es entsteht keine Doppelbestellung. Der automatische Rücksprung ist in diesem Zustand gesperrt. | Abwarten. Bricht der Gast ab, steht die Bestellung, falls angekommen, trotzdem an der Bar. |
 | Bar-iPad verliert kurz die Verbindung | Roter Hinweis „Keine Verbindung“, die Ansicht hält den letzten Stand und lädt nach Wiederverbindung automatisch neu. | Weiterarbeiten, sobald „Verbunden“ erscheint. |
 | Monitor verliert die Verbindung | Kleiner Hinweis „Verbindung unterbrochen · letzter Stand“, automatischer Neuaufbau. | Nichts. |
-| Laptop/Server stürzt ab oder wird neu gestartet | Jede Bestellung ist vor der Bestätigung dauerhaft gespeichert (`data/db.sqlite`). Nach dem Neustart geht es mit denselben Daten und Nummern weiter. | `start.bat` erneut starten. Geräte verbinden sich selbst wieder. |
+| Server stürzt ab oder hängt | Jede Bestellung ist vor der Bestätigung dauerhaft gespeichert (`data/db.sqlite`). Der **Wächter** startet den Server nach einem Absturz oder nach 15 Sekunden ohne Antwort neu, es geht mit denselben Daten und Nummern weiter. | Nichts. Nur wenn der Wächter aufgibt (mehr als 5 Ausfälle in 2 Minuten, steht groß im Fenster): Rechner neu starten, solange Papierbetrieb. |
+| Laptop wird neu gestartet oder war aus | Wie oben, nichts geht verloren. | `start.bat` erneut starten. Geräte verbinden sich selbst wieder. |
+| Laptop fällt endgültig aus (Platte, Wasser, Sturz) | Mit `BACKUP_DIR2` liegt die letzte Sicherungskopie (höchstens 5 Minuten alt) auf dem USB-Stick. | Siehe „Ausfallsicherung“ unten: Stick ins Ersatzgerät, Kopie einsetzen, starten, Adresse umstellen. |
 | Router/WLAN fällt komplett aus | Keine Bestellung über Geräte möglich. | **Papierbetrieb**: Bestellungen auf Zetteln mit Nummern **P-01, P-02 …** notieren und dabei den Sponsor nennen. Nach der Störung optional als Thekenbestellung nachtragen, damit die Auswertung stimmt. |
 | Internet weg (Variante B) | Handybestellung über Mobilfunk geht nicht, alles andere läuft lokal weiter. | Gäste an die iPads verweisen; in der Bar ggf. Handybestellung ausschalten. |
 
@@ -103,6 +106,15 @@ Die **Stand-iPads bleiben immer der lokale Bestellweg**, auch wenn Internet oder
 * Zum Hineinschauen: [DB Browser for SQLite](https://sqlitebrowser.org/) oder `sqlite3 data/backups/db-….sqlite`. Die Lesehilfen `v_rezepte` und `v_bestellpositionen` zeigen Rezepte und Bestellungen als Tabelle (ohne Rufnamen). Bitte nur Kopien öffnen und nichts direkt in der Datenbank ändern, während der Server läuft.
 * **Auswertung & Export**: Bestellungen als CSV (Excel-tauglich, Semikolon) und die Veranstaltung als JSON.
 * Umzug auf einen anderen Rechner: entweder den ganzen Ordner `data/` kopieren (mit Bestellungen) oder die JSON-Exportdatei unter „Veranstaltungen → Exportdatei importieren“ einlesen (ohne Bestellungen, als neuer Entwurf).
+
+## Ausfallsicherung
+
+* **Wächter:** `start.bat`, `start.sh` und der Raspberry-Pi-Dienst starten `server/waechter.js`. Er fragt alle 5 Sekunden `/api/health` (liest dabei einmal aus der Datenbank) und startet den Server nach einem Absturz oder nach 3 Fehlversuchen (15 Sekunden) neu. Startfehler werden nicht wiederholt. Nach mehr als 5 Neustarts in 2 Minuten gibt er auf. Wer den Server ohne `start.bat` startet (eigene `.cmd`-Datei), ersetzt dort `node server\index.js` durch `node server\waechter.js`; alle Schalter bleiben gleich.
+* **Protokoll:** `data/logs/server-<Datum>.log` enthält alles, was im Fenster steht, mit Uhrzeit.
+* **Windows-Fenster:** Ein Klick ins Konsolenfenster schaltet sonst „Markieren“ ein, und der Server bleibt stehen, sobald er etwas ausgeben will. `start.bat` schaltet das mit `deploy/windows/markieren-aus.ps1` nur für sein Fenster ab (keine Windows-Einstellung).
+* **Zweite Sicherungskopie:** In `start.bat` vor dem Start z. B. `set BACKUP_DIR2=E:\cocktail-sicherung` eintragen (auf dem Pi in `/etc/cocktailbestellung.env`, der Dienst darf dafür nur in `ReadWritePaths` schreiben, also diesen Pfad dort ergänzen). Die Kopie entsteht alle 5 Minuten, sobald sich etwas geändert hat.
+* **Laptop fällt aus, Ersatzgerät übernimmt von Hand:** Auf dem Ersatzgerät dieselbe Programmversion. Die neueste `db-….sqlite` vom Stick als `data/db.sqlite` einsetzen, Ordner `media/` vom alten Rechner falls möglich, `start.bat` starten. Damit die Geräte den Server finden: dem Ersatzgerät im Router die Adresse des alten geben (alten Rechner vorher vom Netz) oder auf jedem Gerät die neue Adresse öffnen (Bar meldet sich dann neu an). Danach unter ♻️ Pfand und in den Zahlungen der letzten Minuten mit dem SumUp-Konto abgleichen; die Pfand-Erstattung prüft selbst bei SumUp, ob schon erstattet wurde.
+* **Automatische Übernahme** auf ein zweites Gerät ist geplant (Stufe 2), siehe CHANGELOG.
 
 ## Medien
 

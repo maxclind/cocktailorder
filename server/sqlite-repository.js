@@ -199,6 +199,7 @@ class SqliteRepository {
     try {
       this.db.prepare('VACUUM INTO ?').run(target);
       this.#pruneBackups();
+      if (this.zweitkopie && !name) this.zweitkopie.kopieren(target);
       return target;
     } catch (err) {
       console.error('Sicherungskopie fehlgeschlagen:', err.message);

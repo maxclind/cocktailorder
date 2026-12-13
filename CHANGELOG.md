@@ -2,6 +2,15 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.19.0 – 2026-12-13
+Ausfallsicherung, Stufe 1 (Max 2026-12-13: „Failover, falls Hardware oder Software ausfällt“; Konzept im Projekt):
+- **Wächter** (`server/waechter.js`): start.bat, start.sh und der Raspberry-Pi-Dienst starten den Server über den Wächter. Er fragt alle 5 Sekunden `/api/health` und startet den Server nach einem Absturz oder nach 15 Sekunden ohne Antwort (Hänger) neu. Startfehler (z. B. falsche Einstellung) führen nicht zu Endlos-Neustarts; nach mehr als 5 Ausfällen in 2 Minuten gibt er deutlich sichtbar auf. Ohne Fachlogik, fasst keine Daten an.
+- **`/api/health` liest einmal aus der Datenbank**, damit auch eine hängende Datenbank auffällt, und meldet den Zustand der zweiten Sicherungskopie (`zweitkopie`: aus, ok, fehler).
+- **Protokoll:** Die Ausgabe des Servers steht zusätzlich in `data/logs/server-<Datum>.log`.
+- **Windows: Klick ins Fenster hält den Server nicht mehr an.** start.bat schaltet für sein Fenster die Schnellbearbeitung („Markieren“) ab (`deploy/windows/markieren-aus.ps1`) und heißt „Fenster offen lassen, nicht hineinklicken“.
+- **Zweite Sicherungskopie** (`BACKUP_DIR2`, z. B. ein USB-Stick): Jede Sicherungskopie aus `data/backups/` geht zusätzlich dorthin (die letzten 60). Fehlt der Stick, läuft alles weiter, die Meldung steht einmal im Fenster.
+- **Keine doppelte Pfanderstattung nach einer Störung:** Vor jeder Erstattung über SumUp fragt der Server bei SumUp, wie viel auf diese Zahlung schon erstattet ist. Ist das mehr als die in der App gebuchten Kartenerstattungen, geht nichts an SumUp; die Rückgabe wird mit Hinweis vermerkt (♻️ Pfand, „später prüfen“). Ist SumUp für die Prüfung nicht erreichbar, wird ebenfalls nur vermerkt. Liefert SumUp keine Ereignisse zur Zahlung, wird wie bisher erstattet. Noch im SumUp-Sandbox-Konto zu bestätigen: dass die Ereignisse der Transaktion die Erstattungen zuverlässig enthalten.
+
 ## 1.17.0 – 2026-12-12
 Pfand-Rückgabe schneller und nachweisbar (Max 2026-12-12: „Handy-QR plus Becher-Tausch“):
 - **Becher-Tausch:** Bringt ein Gast einen Becher zurück und bestellt neu, tippt die Bar an der offenen Zahlung **♻️ Becher getauscht** und wählt die Stückzahl. Für so viele Becher entfällt das neue Pfand, der Betrag sinkt; ist sonst nichts zu zahlen, ist die Bestellung kostenlos und braucht keine Kartenzahlung. Das Pfand der früheren Bestellung bleibt offen und gilt für den neuen Becher. Geht nur vor dem Bezahlen und lässt sich bis dahin zurücknehmen; steht im Zahlungsverlauf.

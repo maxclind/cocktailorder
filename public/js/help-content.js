@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.17.0',
+    version: '1.19.0',
     topics: [
       {
         id: 'start',
@@ -322,6 +322,13 @@ Bar-Passwort für Bar und Ausgabe, Admin-Passwort für alles. Mindestens 10 Zeic
 
 ## Netzwerk
 Unter „Passwörter & Netzwerk“ stehen die Adressen dieses Laptops für iPads und Monitor.
+
+## Ausfallsicherung
+- **Wächter:** start.bat (und der Dienst auf dem Raspberry Pi) startet den Server über einen Wächter. Stürzt der Server ab oder antwortet er 15 Sekunden lang nicht, startet der Wächter ihn neu. Die Geräte verbinden sich danach von selbst, Bestellungen, Zahlungen und Pfand bleiben erhalten. Im Fenster steht dann „[Wächter …] Neustart“. Fällt der Server in 2 Minuten mehr als 5-mal aus, gibt der Wächter auf und sagt das deutlich: dann den Rechner neu starten und solange auf Papier weiterarbeiten (P-Nummern).
+- **Nicht ins Serverfenster klicken:** Unter Windows hielt ein Klick ins Fenster den Server früher an („Markieren“). start.bat schaltet das jetzt für dieses Fenster ab. Wer den Server anders startet, drückt nach einem versehentlichen Klick Esc.
+- **Protokoll:** Alles, was im Serverfenster steht, landet zusätzlich in data/logs/server-<Datum>.log. Nach einer Störung dort nachsehen, was los war.
+- **Zweite Sicherungskopie:** Mit BACKUP_DIR2 (z. B. in start.bat: set BACKUP_DIR2=E:\cocktail-sicherung) geht jede Sicherungskopie zusätzlich auf einen USB-Stick. Fällt der Rechner aus, den Stick in ein Ersatzgerät stecken, die neueste Datei db-….sqlite als data/db.sqlite einsetzen und starten. Fehlt der Stick, läuft alles normal weiter, das Fenster meldet es einmal.
+- **Pfand nach einer Störung:** Vor jeder Erstattung über SumUp prüft der Server, wie viel SumUp für diese Zahlung schon erstattet hat. Steht dort mehr als in der App gebucht, erstattet er nichts doppelt, sondern vermerkt die Rückgabe mit Hinweis. Dann im SumUp-Konto nachsehen und unter ♻️ Pfand „Am Kartengerät erstattet“ festhalten. Ist SumUp für diese Prüfung nicht erreichbar, wird die Rückgabe ebenfalls nur vermerkt.
 
 ## Wenn etwas hakt
 - **Gerät zeigt „Verbindung unterbrochen“:** WLAN prüfen, die Seite verbindet sich von selbst neu. Bestellungen gehen nicht verloren, eine unklare Bestellung wird mit demselben Schlüssel erneut geprüft.

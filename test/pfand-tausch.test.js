@@ -242,6 +242,7 @@ test('Tausch, Teilrückgaben, offenes Pfand und Bestätigung für den Gast über
   assert.equal((await guest('POST', '/api/guest/orders/by-key/ku/deposit-request', { eventId: ev.id, units: 2 })).data.code, 'too_many');
   assert.equal((await guest('POST', '/api/guest/orders/by-key/ku/deposit-request', { eventId: ev.id, units: 1 })).status, 200);
   // Später: „Steht nicht dort“ → der Becher bleibt vermerkt (2 vermerkt), dann in einem Rutsch erstatten
+  fake.st.refunds[sent].lost = true; // SumUp hat die Erstattung doch nicht ausgeführt
   r = await staff('POST', `/api/bar/orders/${unc.id}/deposit-return`, { resolve: 'not_refunded' });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.deepEqual([r.data.order.payment.depositRefundPending, r.data.order.payment.depositNoted.units], [undefined, 2]);
@@ -281,6 +282,42 @@ test('Tausch, Teilrückgaben, offenes Pfand und Bestätigung für den Gast über
   assert.deepEqual([r.status, r.data.noted, fake.st.refunds.length], [200, 'asked', n0]);
   r = await staff('POST', `/api/bar/orders/${r.data.order.id}/deposit-return`, { settle: true, units: 1 });
   assert.deepEqual([r.status, r.data.returnedCents, fake.st.refunds.length], [200, 200, n0 + 1]);
+
+  // Prüfung vor der Erstattung (Ausfallsicherung): SumUp führt schon eine Erstattung, die hier fehlt
+  // (z. B. Ersatzserver mit einem Stand von kurz vor dem Ausfall) → nichts erneut erstatten, nur vermerken
+  r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id, cup.id], idempotencyKey: 'kp' });
+  const pre = r.data.order;
+  await pay(pre, 31);
+  assert.equal((await staff('POST', `/api/bar/orders/${pre.id}/status`, { status: 'picked_up' })).status, 200);
+  fake.st.extraRefunds = [{ transactionId: 'tid-31', amount: 2 }];
+  let n1 = fake.st.refunds.length;
+  r = await staff('POST', `/api/bar/orders/${pre.id}/deposit-return`, { units: 1 });
+  assert.deepEqual([r.status, r.data.noted, r.data.returnedCents], [200, 'failed', 0], JSON.stringify(r.data));
+  assert.match(r.data.reason, /schon 2,00 € als erstattet/);
+  assert.equal(fake.st.refunds.length, n1, 'kein zweiter Erstattungsaufruf');
+  assert.equal((await app.repo.getOrder(pre.id)).payment.depositNoted.units, 1);
+  // Team hält fest: am Kartengerät erstattet → danach stimmt die Rechnung, der zweite Becher geht normal
+  r = await staff('POST', `/api/bar/orders/${pre.id}/deposit-return`, { settle: true, external: true, units: 1 });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await staff('POST', `/api/bar/orders/${pre.id}/deposit-return`, { units: 1 });
+  assert.deepEqual([r.status, r.data.returnedCents, fake.st.refunds.length], [200, 200, n1 + 1], JSON.stringify(r.data));
+  fake.st.extraRefunds = [];
+  // SumUp für die Prüfung nicht erreichbar → nicht erstatten (kein Blindflug), nur vermerken
+  r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id], idempotencyKey: 'kq' });
+  const pre2 = r.data.order;
+  await pay(pre2, 32);
+  assert.equal((await staff('POST', `/api/bar/orders/${pre2.id}/status`, { status: 'picked_up' })).status, 200);
+  fake.st.txLookupFail = true;
+  n1 = fake.st.refunds.length;
+  r = await staff('POST', `/api/bar/orders/${pre2.id}/deposit-return`, { units: 1 });
+  fake.st.txLookupFail = false;
+  assert.deepEqual([r.status, r.data.noted, fake.st.refunds.length], [200, 'failed', n1], JSON.stringify(r.data));
+  assert.equal((await app.repo.getOrder(pre2.id)).payment.depositRefundPending, undefined, 'nicht unklar: es ging nichts an SumUp');
+  // SumUp liefert keine Ereignisse → wie bisher erstatten
+  fake.st.txNoEvents = true;
+  r = await staff('POST', `/api/bar/orders/${pre2.id}/deposit-return`, { settle: true, units: 1 });
+  fake.st.txNoEvents = false;
+  assert.deepEqual([r.status, r.data.returnedCents, fake.st.refunds.length], [200, 200, n1 + 1], JSON.stringify(r.data));
 
   // Becher-Tausch: zwei neue Drinks, ein Becher kommt zurück → nur 2 € Pfand
   r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id, cup.id], idempotencyKey: 'k2' });

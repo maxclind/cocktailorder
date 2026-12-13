@@ -108,7 +108,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   if (port !== undefined) config.port = port;
   if (barPassword !== undefined) config.barPassword = barPassword;
   if (adminPassword !== undefined) config.adminPassword = adminPassword;
-  const repo = createRepository({ storage: config.storage, dataDir: config.dataDir });
+  const repo = createRepository({ storage: config.storage, dataDir: config.dataDir, backupDir2: config.backupDir2 });
   if (repo.importedFrom) log(`Daten aus ${repo.importedFrom} in die SQLite-Datenbank übernommen (Sicherung in data/backups/db-vor-sqlite-…json).`);
 
   // Passwörter: getrennt für Bar (Bar & Ausgabe) und Administration (alles). Gespeichert nur als scrypt-Hash.
@@ -1074,7 +1074,10 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   });
 
   route('GET', '/api/health', async (req, res) => {
-    send(res, 200, { ok: true, time: D.nowIso(), storage: repo.kind });
+    // Liest einmal aus der Datenbank, damit der Wächter auch eine hängende Datenbank bemerkt
+    await repo.getActiveEventId();
+    const z = repo.zweitkopie && repo.zweitkopie.status;
+    send(res, 200, { ok: true, time: D.nowIso(), storage: repo.kind, zweitkopie: !z || !z.aktiv ? 'aus' : z.ok === false ? 'fehler' : 'ok' });
   });
 
   // --- Bar / Ausgabe
@@ -1814,6 +1817,23 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     return cents;
   }
 
+  // Prüfung vor jeder SumUp-Erstattung: Was SumUp für diese Zahlung schon als erstattet führt, darf nicht
+  // mehr sein als die hier gebuchten Kartenerstattungen. Liefert ein Fehlerobjekt (precheck: true) oder null.
+  async function refundPrecheck(acc, transactionId, pp) {
+    let seen;
+    try {
+      seen = await sumup.refundedCents(acc, transactionId);
+    } catch (err) {
+      return Object.assign(new Error(`SumUp konnte vor der Erstattung nicht geprüft werden: ${err.message}`), { precheck: true, code: err.code || 'PRECHECK' });
+    }
+    if (seen == null) return null; // SumUp liefert keine Ereignisse: wie bisher erstatten
+    const booked = ((pp && pp.depositReturns) || []).filter((r) => r.method === 'sumup_refund' || r.method === 'card_external').reduce((n, r) => n + (r.cents || 0), 0);
+    if (seen <= booked) return null;
+    const eur = (c) => `${(c / 100).toFixed(2).replace('.', ',')} €`;
+    log(`Pfand: SumUp führt für Transaktion ${transactionId} ${eur(seen)} Erstattung, gebucht sind ${eur(booked)}. Nicht erneut erstattet.`);
+    return Object.assign(new Error(`SumUp führt für diese Zahlung schon ${eur(seen)} als erstattet, hier gebucht sind ${eur(booked)}. Es wurde nichts erneut erstattet. Bitte im SumUp-Konto prüfen und dann „Am Kartengerät erstattet“ festhalten.`), { precheck: true, code: 'ALREADY_REFUNDED' });
+  }
+
   // Pfandrückgabe: Erstattung auf die Karte der Bestellung, nie bar (sonst wäre die App eine Kasse
   // mit TSE-Pflicht). Mit SumUp-Terminal bezahlt: Teil-Erstattung über die SumUp-Schnittstelle.
   // Sonst (oder wenn SumUp ablehnt) erstattet das Team am Kartengerät und bestätigt hier (external).
@@ -1897,14 +1917,20 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       return;
     }
     const seller = orderSeller(ev, order);
+    const acc = seller.acc || sumup.accountFor(seller.org);
     let failure = null;
-    try {
-      await sumup.refund(seller.acc || sumup.accountFor(seller.org), transactionId, cents);
-    } catch (err) {
-      failure = err;
+    // Vorher bei SumUp nachsehen: Ist auf diese Zahlung mehr erstattet, als hier gebucht ist (z. B. nach
+    // einem Ausfall fehlt die letzte Buchung), wird nichts erstattet, sondern nur vermerkt.
+    failure = await refundPrecheck(acc, transactionId, reserved.payment);
+    if (!failure) {
+      try {
+        await sumup.refund(acc, transactionId, cents);
+      } catch (err) {
+        failure = err;
+      }
     }
     // Keine Antwort oder Serverfehler: SumUp kann die Erstattung trotzdem ausgeführt haben.
-    const unclear = failure && (failure.code === 'NETWORK' || !(failure.status > 0) || failure.status >= 500) && failure.code !== 'NO_ACCOUNT' && failure.code !== 'NO_ID';
+    const unclear = failure && !failure.precheck && (failure.code === 'NETWORK' || !(failure.status > 0) || failure.status >= 500) && failure.code !== 'NO_ACCOUNT' && failure.code !== 'NO_ID';
     const updated = await setPayment(order.id, (pp, o) => {
       if (!pp.depositRefundPending) return false;
       if (unclear) {

@@ -181,7 +181,16 @@ class JsonRepository {
 }
 
 // storage: 'auto' (Standard: SQLite, wenn Node es mitbringt, sonst JSON), 'sqlite' oder 'json'.
-function createRepository({ storage = 'json', dataDir, tenantId }) {
+function createRepository({ storage = 'json', dataDir, tenantId, backupDir2 = '' }) {
+  const repo = createRepositoryKind({ storage, dataDir, tenantId });
+  // Zweite Sicherungskopie (BACKUP_DIR2), für SQLite und JSON gleich
+  const { createZweitkopie } = require('./zweitkopie');
+  repo.zweitkopie = createZweitkopie(backupDir2);
+  if (repo.store) repo.store.zweitkopie = repo.zweitkopie;
+  return repo;
+}
+
+function createRepositoryKind({ storage, dataDir, tenantId }) {
   const fs = require('node:fs');
   const path = require('node:path');
   const { SqliteRepository, sqliteAvailable } = require('./sqlite-repository');
