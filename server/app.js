@@ -2013,6 +2013,19 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
 
   // Offenes Pfand: bezahlte Bestellungen der Veranstaltung, für die noch Becher fehlen (neueste oben).
   // Für Gäste ohne Handy und ohne Nummer: Suche nach Rufname oder Bestellnummer.
+  // Bezahlte Bestellungen mit offenem Pfand aus beendeten Veranstaltungen, mit Namen der Veranstaltung
+  async function lateDepositOrders(exceptEventId) {
+    const out = [];
+    for (const e of await repo.listEvents()) {
+      if (e.id === exceptEventId || e.status !== 'closed') continue;
+      for (const o of await repo.listOrders({ eventId: e.id })) {
+        if (o.test || !o.payment || o.payment.status !== 'paid' || !(D.depositSummary(o).openUnits > 0)) continue;
+        out.push({ ...o, otherEvent: { id: e.id, name: e.name, closedAt: e.closedAt || null } });
+      }
+    }
+    return out.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  }
+
   route('GET', '/api/bar/deposits', async (req, res, { query }) => {
     requireStaff(req);
     const ev = await resolveEvent({ query });
@@ -2023,8 +2036,12 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
       // Vom Gast angemeldete Rückgaben zuerst, die neueste Anmeldung oben
       .sort((a, b) => (heldUnits(b.payment) ? 1 : 0) - (heldUnits(a.payment) ? 1 : 0) || (liveRequest(a.payment) ? 0 : 1) - (liveRequest(b.payment) ? 0 : 1) || String((liveRequest(b.payment) || {}).at || '').localeCompare(String((liveRequest(a.payment) || {}).at || '')));
-    const hits = q ? all.filter((o) => String(o.callName || '').toLowerCase().includes(q) || o.number.toLowerCase().replace('-', '').includes(q.replace(/[\s-]/g, ''))) : all;
-    send(res, 200, { checks: all.filter((o) => heldUnits(o.payment) > 0).length, requests: all.filter((o) => liveRequest(o.payment)).length, total: all.length, openUnits: all.reduce((n, o) => n + D.depositSummary(o).openUnits, 0), orders: hits.slice(0, 60) });
+    const matches = (o) => String(o.callName || '').toLowerCase().includes(q) || o.number.toLowerCase().replace('-', '').includes(q.replace(/[\s-]/g, ''));
+    const hits = q ? all.filter(matches) : all;
+    // Späte Rückgaben: Mit Suchbegriff auch in beendeten Veranstaltungen suchen (Becher kommt nach dem Ende zurück)
+    let late = [];
+    if (q.length >= 2) late = (await lateDepositOrders(ev.id)).filter(matches).slice(0, 20);
+    send(res, 200, { checks: all.filter((o) => heldUnits(o.payment) > 0).length, requests: all.filter((o) => liveRequest(o.payment)).length, total: all.length, openUnits: all.reduce((n, o) => n + D.depositSummary(o).openUnits, 0), orders: [...hits.slice(0, 60), ...late], late: late.length });
   });
 
   // Scanner und Suche an der Bar: Artikel-Barcode, Bestellnummer oder Beleg-QR (…/beleg/<token>)
@@ -2043,7 +2060,12 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     let trackKey = (q.match(/[?&]bestellung=([^&#\s]{8,100})/) || [])[1];
     if (trackKey) { try { trackKey = decodeURIComponent(trackKey); } catch { /* bleibt roh */ } }
     const order = token ? orders.find((o) => o.receiptToken === token) : trackKey ? orders.find((o) => o.idempotencyKey === trackKey) : orders.find((o) => o.number.toUpperCase() === number || o.number.toUpperCase().replace('-', '') === number);
-    if (!order) throw new HttpError(404, token || trackKey ? 'Diesen Beleg gibt es bei dieser Veranstaltung nicht.' : `Keine Bestellung und kein Artikel zu „${q}“.`, { code: 'not_found' });
+    if (!order && (token || trackKey)) {
+      // Beleg einer beendeten Veranstaltung: Pfand lässt sich auch später noch zurückgeben
+      const old = (await lateDepositOrders(ev.id)).find((o) => (token ? o.receiptToken === token : o.idempotencyKey === trackKey));
+      if (old) return send(res, 200, { order: old, deposit: D.depositSummary(old) });
+    }
+    if (!order) throw new HttpError(404, token || trackKey ? 'Diesen Beleg gibt es bei dieser Veranstaltung nicht, und bei beendeten Veranstaltungen ist dafür kein Pfand mehr offen.' : `Keine Bestellung und kein Artikel zu „${q}“.`, { code: 'not_found' });
     send(res, 200, { order, deposit: D.depositSummary(order) });
   });
 

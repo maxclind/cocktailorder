@@ -60,6 +60,7 @@ Nach A, B und C sieht der Gast am Handy sofort „✓ 1 Becher zurückgegeben, U
 ## Nach der Veranstaltung
 
 - **Erst die Liste leeren:** In der Administration unter „Übersicht & Öffnen“ zeigt der Kasten „♻️ Pfand“ alle Bestellungen, bei denen Becher zurück sind, die Erstattung aber noch aussteht. „Veranstaltung beenden“ warnt, solange dort etwas steht (ab 1.17.1).
+- **Becher kommt später:** Unter „♻️ Pfand“ suchen oder den Beleg scannen; die Bar findet auch Bestellungen aus beendeten Veranstaltungen („beendet: …“).
 - **♻️ Pfand** an der Bar zeigt, wie viele Becher noch draußen sind.
 - Umsatz-Export: „Pfand …“ als eigene Zeile, jede Rückgabe als negative Zeile am Tag der Rückgabe. Gespendetes und nicht zurückgeholtes Pfand bleibt Umsatz des Verkäufers (Steuersatz wie der Artikel). Dafür gibt es keine Spendenquittung.
 
@@ -98,4 +99,4 @@ Noch offen, als Ideen:
 
 - **„Rückgabe am Handy anmelden“ (Weg A), Einschätzung für den Barbetrieb:** Seit der Schlange hat das Team die Anmeldungen ständig im Blick und bestätigt mit einem Tipp. Offen bleibt, ob es am Stand trägt. Was dafür spricht: Der Gast muss nicht warten, das Team bündelt Rückgaben in ruhigen Momenten. Was dagegen spricht: Die Becher an der Rückgabe sind keiner Bestellung zugeordnet (stehen dort drei Becher und zwei Anmeldungen über je zwei, ist unklar, wem sie gehören), jemand kann anmelden, ohne einen Becher abzustellen, und im Andrang wächst die Schlange (deshalb neueste zuerst und Ablauf nach 15 Minuten). Beim Test beobachten: Wie viele Anmeldungen laufen nach 15 Minuten unbestätigt ab? Passt „neueste zuerst“, oder gehen ältere echte Anmeldungen unter? Wie oft passt die Becherzahl nicht? Wie oft wird „Keine Becher da“ getippt? Hilft ein fester Platz mit Sichtkontakt zur Bar, an dem der Gast kurz die Bestellnummer zeigt? Wenn es nicht trägt: Weg A hinter einen Schalter stellen und nur Scanner und Suche nutzen (Entscheidung von Max steht aus).
 - **Am Stand:** Bestätigte Becher sofort hinter die Bar stellen (sonst kommt derselbe Becher zweimal), ein einheitlicher Pfandbetrag für alle Artikel, Zettel mit Bestellnummer für Gäste ohne Handy.
-- **Späte Rückgaben:** Die Suche „♻️ Pfand“ kennt nur die laufende Veranstaltung.
+- **Späte Rückgaben** (seit 1.17.1 umgesetzt): Suche und Scanfeld finden auch Bestellungen aus beendeten Veranstaltungen. Offen: Wie lange nach dem Ende SumUp eine Erstattung noch annimmt (dann wird nur vermerkt und am Kartengerät oder im SumUp-Konto erstattet).
