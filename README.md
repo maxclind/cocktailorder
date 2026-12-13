@@ -75,7 +75,7 @@ Snacks, Speisen und Fanartikel werden wie Drinks angelegt (Art „Snack“, „S
 
 ## Planung: Rezepte und Kalkulation
 
-Die **Planung** ist eine eigene Seite (`/planung`, nur mit Admin-Passwort), getrennt von den Veranstaltungen. Sie hält Rezepte und Zukaufware für alle Veranstaltungen, mit Kalkulation aus Einkaufspreisen je Gebinde, Einkaufspreis je Stück und Verpackung: Wareneinsatz, Netto, Kartengebühr, Deckungsbeitrag, Wareneinsatzquote und Preisvorschlag. Unter „Drinks & Kategorien“ übernimmt **Aus der Planung hinzufügen** Rezepte als Kopie mit fertigem Wareneinsatz; die Veranstaltung rechnet nie selbst mit Zutatenpreisen. Preis, Pfand, Verkäufer und Bestand gehören immer der Veranstaltung. Abschaltbar unter „Passwörter & Netzwerk“. Details in der Hilfe („Planung: Rezepte und Kalkulation“) und in docs/ANNAHMEN.md.
+Die **Planung** ist ein eigenes Programm mit eigener Datenbank (`data/planung/planung.sqlite`): Start mit `planung.bat` bzw. `./planung.sh`, dann `http://127.0.0.1:8090/` (nur auf diesem Rechner). Sie läuft **nie gleichzeitig** mit dem Veranstaltungsserver; beide belegen beim Start dieselbe Sperre. Sie hält Rezepte und Zukaufware mit Kalkulation (Wareneinsatz, Netto, Kartengebühr, Deckungsbeitrag, Quote, Preisvorschlag). Zur Veranstaltung gehen Rezepte nur als Datei: **Veranstaltungspaket** herunterladen und in der Administration unter „Drinks & Kategorien“ importieren, solange die Veranstaltung ein Entwurf ist. Zurück liest die Planung die Datei „Veranstaltung exportieren“. Das Dateiformat steht in `vertrag/paket.js`. Details in der Hilfe („Planung: Rezepte und Kalkulation“) und in docs/ANNAHMEN.md.
 
 ## Cocktailmaschine (vorbereitet)
 
@@ -121,7 +121,7 @@ node test/e2e.abholung.browser.js     # QR-Code „Bestellung am Handy verfolgen
 node test/e2e.maschine.browser.js     # Cocktailmaschine (nachgebaut): Auswahl, Warteschlange, Flaschenwechsel, Rangliste
 node test/e2e.warenkorb.browser.js    # Warenkorb: Drink und Snack in einer Bestellung
 node test/e2e.sumup.browser.js       # SumUp-Terminal (nachgebaute SumUp-API): koppeln und kassieren
-node test/e2e.planung.browser.js     # Planung: Kalkulation, Übernahme, Abgleich mit der Veranstaltung
+node test/e2e.planung.browser.js     # Planung (eigenes Programm): Rezept, Paket herunterladen, Import mit Vorschau
 ```
 
 Der Browser-Durchlauf deckt Einrichten, Sponsor-Vorschau, Öffnen, iPad-Bestellung, Bar, Monitor, Ausgabe, Handybestellung mit Live-Status, Ausverkauft, Netzabbruch beim Absenden ohne Doppelbestellung, Annahmepause, Auswertung und Duplizieren ab.

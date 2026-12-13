@@ -13,7 +13,7 @@
     { id: 'perDrink', title: 'Sponsoren pro Drink festlegen', help: 'Jeder Drink bekommt eine oder mehrere Organisationen.' },
   ];
   // Leerer Drink (gleiche Felder wie emptyDrink im Server)
-  const newDrink = () => ({ id: `drk_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: '', categoryId: state.draft && state.draft.categories[0] ? state.draft.categories[0].id : null, shortDescription: '', ingredients: [], allergens: '', alcoholFree: false, alcoholNote: '', imageUrl: '', story: '', recipe: { amounts: '', steps: '', garnish: '', glass: '', items: [] }, status: 'hidden', soldOut: false, sponsorOrgIds: [], kind: 'drink', stationId: 'bar', stock: null, initialStock: null, priceCents: null, vatRate: null, sellerOrgId: null, maxPerOrder: null, allergenCodes: [], depositCents: null, barcode: '', catalogId: null, catalogRev: null, costCents: null, catalogSave: true });
+  const newDrink = () => ({ id: `drk_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: '', categoryId: state.draft && state.draft.categories[0] ? state.draft.categories[0].id : null, shortDescription: '', ingredients: [], allergens: '', alcoholFree: false, alcoholNote: '', imageUrl: '', story: '', recipe: { amounts: '', steps: '', garnish: '', glass: '', items: [] }, status: 'hidden', soldOut: false, sponsorOrgIds: [], kind: 'drink', stationId: 'bar', stock: null, initialStock: null, priceCents: null, vatRate: null, sellerOrgId: null, maxPerOrder: null, allergenCodes: [], depositCents: null, barcode: '', catalogId: null, catalogRev: null, costCents: null });
   const CBY = window.CB_COCKTAILBERRY;
   // Rezeptzeilen geändert → Mengentext für die Bar neu erzeugen
   const syncRecipeText = (dr) => { if (dr.recipe && (dr.recipe.items || []).length) dr.recipe.amounts = CBY.amountsText(dr.recipe.items); };
@@ -70,9 +70,7 @@
     memberQr: null,
     memberEventId: null,
     memberImport: null, // { csv, fileName, preview }
-    catalog: null, // { enabled, products, ingredients, feePercent } aus /api/planung (nur lesend)
-    catalogPick: null, // Set der ausgewählten Rezepte beim Hinzufügen zu einer Veranstaltung
-    catalogCompare: null, // { itemId, diff, applied }
+    planPaket: null, // { paket, vorschau } beim Import eines Veranstaltungspakets aus der Planung
   };
 
   const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -136,8 +134,6 @@
 
   async function save() {
     const d = state.draft;
-    // „Auch als Rezept in die Planung“: erledigt die Planung nach dem Speichern (die Veranstaltung schreibt nie in die Planung)
-    const toPlan = planOn() ? d.drinks.filter((x) => x.catalogSave && !x.catalogId && String(x.name || '').trim()).map((x) => x.id) : [];
     try {
       const { event } = await api(`/api/admin/events/${d.id}`, {
         method: 'PUT',
@@ -149,14 +145,6 @@
       state.sponsorPreview = null;
       savebar.classList.add('hidden');
       CB.toast('Gespeichert.', 'ok');
-      if (toPlan.length) {
-        try {
-          const r = await api(`/api/planung/aus-veranstaltung/${event.id}`, { method: 'POST', body: { itemIds: toPlan } });
-          if (r.event) { state.saved = r.event; state.draft = clone(r.event); }
-          await loadCatalog();
-          CB.toast(`Gespeichert. ${r.created} ${r.created === 1 ? 'Rezept' : 'Rezepte'} in der Planung angelegt${r.linked ? `, ${r.linked} mit gleichnamigen verknüpft` : ''}.`, 'ok', 6000);
-        } catch (err) { CB.toast(`Gespeichert, aber nicht in die Planung übernommen: ${err.message}`, 'error', 7000); }
-      }
       await loadEvents();
       render();
     } catch (err) {
@@ -181,7 +169,6 @@
       ${d ? html`<div class="navsep">${d.name}</div>${SECTIONS.filter((s) => !SECTION_FEATURE[s.id] || feat(d)[SECTION_FEATURE[s.id]] || state.section === s.id).map((s) => html`<button data-section="${s.id}" aria-current="${state.section === s.id}">${s.label}</button>`)}` : ''}
       <div class="navsep">Alle Veranstaltungen</div>
       <button data-section="members" aria-current="${state.section === 'members'}">★ Mitgliederlisten</button>
-      ${planOn() ? html`<a class="navlink" href="/planung">📦 Planung ↗</a>` : ''}
       <div class="navsep">System</div>
       <button data-section="system" aria-current="${state.section === 'system'}">Passwörter & Netzwerk</button>
       <a class="help-link" href="/hilfe#${helpTopic(state.section)}" target="_blank" rel="noopener">? Hilfe zu diesem Bereich</a>`);
@@ -194,7 +181,6 @@
     if (state.section === 'stats') await loadStats();
     if (state.section === 'access' || state.section === 'system') await loadNetwork();
     if (state.section === 'members' || state.section === 'groups') await loadMembers();
-    if (state.section === 'drinks') await loadCatalog();
     render();
     window.scrollTo(0, 0);
   });
@@ -515,7 +501,7 @@
         <div class="row">${d.categories.map((c) => html`<span class="org-chip"><input type="text" data-bind="categories.#${c.id}.name" value="${c.name}" style="border:0;width:9rem;font-weight:600"><button class="btn btn-sm btn-ghost" data-catremove="${c.id}" aria-label="Kategorie entfernen">✕</button></span>`)}
         <button class="btn btn-sm" data-act="add-cat">+ Kategorie</button></div></section>
       <section style="margin-top:1rem">
-      ${catalogBar(d)}
+      ${planBar(d)}
       ${d.drinks.map((dr, i) => {
         const open = state.openDrink === dr.id;
         const eff = effectiveSponsorIds(d, dr).map(orgName);
@@ -523,7 +509,7 @@
           <div class="list-head">${dr.imageUrl ? html`<img class="thumb" src="${dr.imageUrl}" alt="">` : ''}<h3>${dr.name || ((dr.kind || 'drink') === 'drink' ? '(neuer Drink)' : '(neuer Artikel)')}</h3>
             <span class="pill ${dr.status === 'published' ? '' : 'pill-muted'}">${dr.status === 'published' ? 'veröffentlicht' : 'ausgeblendet'}</span>
             ${dr.soldOut ? html`<span class="pill pill-danger">ausverkauft</span>` : ''}
-            ${dr.catalogId ? html`<span class="pill pill-muted" title="Stammt aus der Planung">📦</span>${templateChanged(dr) ? html`<span class="pill pill-warn">In der Planung geändert</span>` : ''}` : ''}
+            ${dr.catalogId ? html`<span class="pill pill-muted" title="Aus einem Veranstaltungspaket der Planung">📦</span>` : ''}
             <span class="small muted">${!eff.length && fe.paid && dr.priceCents > 0 ? html`Preis ${euro(dr.priceCents)} €` : html`Sponsor: ${eff.length ? eff.join(', ') : html`<span style="color:var(--danger)">fehlt</span>`}`}</span>
             <span class="spacer"></span>
             <button class="btn btn-sm" data-drinkmove="${dr.id}" data-dir="-1" ${i === 0 ? 'disabled' : ''}>↑</button>
@@ -561,7 +547,6 @@
             ${f('Startbestand für neue Veranstaltungen', num(`drinks.#${dr.id}.initialStock`, 'min="0" placeholder="unbegrenzt"'), 'Wird beim Duplizieren als Bestand gesetzt.')}
             ${dr.kind === 'merch' ? '' : html`<div class="f wide"><span>Allergene (LMIV, zusätzlich zum Freitext)${['snack', 'food'].includes(dr.kind) ? ' · Pflicht bei Speisen' : ''}</span><div class="row" style="flex-wrap:wrap;gap:.2rem .9rem">${ALLERGENS.map((a) => html`<label class="check"><input type="checkbox" data-allergen="${dr.id}" value="${a.id}" ${(dr.allergenCodes || []).includes(a.id) ? 'checked' : ''}> ${a.name}</label>`)}</div></div>`}
             ${drinkCalcBlock(dr, fe)}
-            ${drinkCatalogBlock(dr)}
             <div class="f wide"><div class="row"><span class="muted small">Ausverkauft und Bestand steuert die Bar live unter „Verfügbarkeit“.</span><span class="spacer"></span><button class="btn btn-sm btn-ghost" data-drinkremove="${dr.id}">${(dr.kind || 'drink') === 'drink' ? 'Drink' : 'Artikel'} löschen</button></div></div>
           </div>` : ''}
         </div>`;
@@ -793,14 +778,10 @@
   }
 
   // -------------------------------------------------------------------------
-  // Planung (eigene Seite /planung, server/planung/). Hier nur die Verbindung der Artikel zur Planung:
-  // Rezepte als Kopie hinzufügen, vergleichen, erneut übernehmen. Der Wareneinsatz steht fertig am
-  // Artikel (costCents); die Veranstaltung rechnet nie mit Zutatenpreisen der Planung.
+  // Planung: eigenes Programm (planung/). Die Veranstaltung kennt nur die Datei „Veranstaltungspaket“
+  // (vertrag/paket.js, server/uebernahme.js). Import nur, solange die Veranstaltung ein Entwurf ist.
+  // Der Wareneinsatz steht fertig am Artikel (costCents).
 
-  async function loadCatalog() {
-    try { state.catalog = await api('/api/planung'); } catch (err) { CB.toast(err.message, 'error'); }
-  }
-  const planOn = () => !!(state.catalog && state.catalog.enabled);
   const eur = (cents) => (cents == null ? '–' : new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(cents / 100));
   const euroIn = (cents) => (cents == null || cents === '' ? '' : (Number(cents) / 100).toFixed(2).replace('.', ','));
   // „3,50“ → 350; leer → null; ungültig → undefined
@@ -810,11 +791,9 @@
     const n = Number(t);
     return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : undefined;
   };
-  const normName = (x) => String(x || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  function calcOf({ priceCents, vatRate, costCents, feePercent, targetCostPercent }) {
-    const out = { netCents: null, vatCents: null, feeCents: null, marginCents: null, costPercent: null, suggestedPriceCents: null };
+  function calcOf({ priceCents, vatRate, costCents, feePercent }) {
+    const out = { netCents: null, vatCents: null, feeCents: null, marginCents: null, costPercent: null };
     const vat = vatRate == null || vatRate === '' ? null : Number(vatRate);
-    if (targetCostPercent && costCents != null && vat != null) out.suggestedPriceCents = Math.ceil(Math.round((costCents / (targetCostPercent / 100)) * (1 + vat / 100)) / 10) * 10;
     if (!priceCents || vat == null) return out;
     out.netCents = Math.round((priceCents * 100) / (100 + vat));
     out.vatCents = priceCents - out.netCents;
@@ -839,25 +818,20 @@
         if (k.marginCents != null) rows.push(['Deckungsbeitrag je Stück', eur(k.marginCents)], ['Wareneinsatzquote (vom Netto)', pct(k.costPercent)]);
       }
     } else rows.push(['Preis', 'kostenlos bzw. gesponsert']);
-    if (k.suggestedPriceCents) rows.push(['Preisvorschlag aus Zielquote', eur(k.suggestedPriceCents)]);
     return html`<table class="t calc-table"><tbody>${rows.map(([a, b]) => html`<tr><td>${a}</td><td><strong>${b}</strong></td></tr>`)}</tbody></table>`;
   }
-  const kindLabel = (k) => (KINDS.find((x) => x.id === k) || KINDS[0]).label;
-  const productOf = (id) => (state.catalog ? state.catalog.products.find((p) => p.id === id) : null) || null;
-  // Rezept geändert: neuer Stand oder anderer Wareneinsatz (z. B. weil ein Zutatenpreis geändert wurde)
-  const templateChanged = (dr) => { const p = productOf(dr.catalogId); return !!(p && (p.rev > (dr.catalogRev || 0) || (p.cost.costCents == null ? null : p.cost.costCents) !== (dr.costCents == null ? null : dr.costCents))); };
+  // Kartengebühr aus dem letzten importierten Paket, sonst SumUp-Standard
+  const feePercentOf = (ev) => { const imp = ((ev && ev.planImports) || []).slice(-1)[0]; return imp && Number.isFinite(imp.kartengebuehrProzent) ? imp.kartengebuehrProzent : 1.39; };
 
   // Kalkulation im Artikel einer Veranstaltung
   function drinkCalc(dr) {
-    const c = state.catalog || { feePercent: 1.39 };
     const paid = feat().paid;
     const cost = { costCents: Number.isInteger(dr.costCents) ? dr.costCents : null, source: dr.catalogId ? 'planung' : 'hand' };
-    const p = productOf(dr.catalogId);
-    const args = { priceCents: paid ? dr.priceCents : null, vatRate: dr.vatRate, feePercent: c.feePercent };
-    return calcPanel(cost, calcOf({ ...args, costCents: cost.costCents, targetCostPercent: p ? p.targetCostPercent : null }), args);
+    const args = { priceCents: paid ? dr.priceCents : null, vatRate: dr.vatRate, feePercent: feePercentOf(state.draft) };
+    return calcPanel(cost, calcOf({ ...args, costCents: cost.costCents }), args);
   }
   function drinkCalcBlock(dr) {
-    return html`<div class="f wide"><span>Kalkulation (intern, nie für Gäste sichtbar)</span><small>${dr.catalogId ? 'Der Wareneinsatz kommt fertig aus der Planung. Ändern dort und hier mit „Mit Planung vergleichen“ übernehmen.' : 'Wareneinsatz von Hand, oder den Artikel in die Planung übernehmen und dort aus Rezept und Zutatenpreisen rechnen lassen.'}</small></div>
+    return html`<div class="f wide"><span>Kalkulation (intern, nie für Gäste sichtbar)</span><small>${dr.catalogId ? 'Der Wareneinsatz kommt fest aus dem Veranstaltungspaket der Planung. Rezept, Zutaten, Allergene, Steuersatz und Wareneinsatz ändern sich nur durch ein neues Paket, solange die Veranstaltung ein Entwurf ist.' : 'Wareneinsatz von Hand, oder das Rezept in der Planung rechnen lassen und als Veranstaltungspaket importieren.'}</small></div>
       ${dr.catalogId ? '' : f('Wareneinsatz je Stück in €', html`<input type="text" inputmode="decimal" data-centsbind="drinks.#${dr.id}.costCents" value="${euroIn(dr.costCents)}" placeholder="z. B. 1,20">`, 'Einkauf plus Becher, Strohhalm, Garnitur.')}
       <div class="f wide" data-drinkcalc="${dr.id}">${drinkCalc(dr)}</div>`;
   }
@@ -867,90 +841,53 @@
     if (box && dr) box.innerHTML = String(drinkCalc(dr));
   }
 
-  // Verbindung eines Artikels zur Planung
-  function drinkCatalogBlock(dr) {
-    if (!planOn()) return '';
-    if (!dr.catalogId) {
-      return html`<div class="f wide"><span>Planung</span>${check(`drinks.#${dr.id}.catalogSave`, 'Nach dem Speichern auch als Rezept in die Planung übernehmen')}
-        <small>Dann steht der Artikel allen Veranstaltungen zur Verfügung. Gibt es schon ein Rezept mit gleichem Namen, wird der Artikel mit ihm verknüpft.</small></div>`;
-    }
-    const p = productOf(dr.catalogId);
-    const cmp = state.catalogCompare && state.catalogCompare.itemId === dr.id ? state.catalogCompare : null;
-    return html`<div class="f wide"><span>Planung</span>
-      <div class="row">📦 ${p ? html`Rezept „${p.name}“${templateChanged(dr) ? html` <span class="pill pill-warn">In der Planung geändert</span>` : ''}` : html`Das Rezept gibt es in der Planung nicht mehr.`}<span class="spacer"></span>
-        ${p ? html`<button type="button" class="btn btn-sm" data-catalogcompare="${dr.id}">Mit Planung vergleichen</button>
-        <button type="button" class="btn btn-sm" data-catalogpush="${dr.id}">Änderungen in die Planung übernehmen</button>` : ''}
-        <button type="button" class="btn btn-sm btn-ghost" data-catalogunlink="${dr.id}">Verknüpfung lösen</button></div>
-      ${cmp ? (cmp.diff.length
-        ? html`<div class="banner banner-info small">Unterschiede zur Planung: ${cmp.diff.map((x) => x.label).join(', ')}.${state.saved && state.saved.status === 'open' ? html` <strong>Die Veranstaltung ist geöffnet:</strong> neue Bestellungen nutzen danach das neue Rezept, bestehende behalten ihre Werte.` : ''} <button type="button" class="btn btn-sm" data-catalogapply="${dr.id}">Aus der Planung übernehmen</button></div>`
-        : html`<p class="small muted" style="margin:.3rem 0">Artikel und Planung stimmen überein.</p>`) : ''}
-      <small>Preis, Pfand, Verkäufer, Sponsoren, Station und Bestand gelten nur in dieser Veranstaltung und werden beim Übernehmen nie überschrieben.</small></div>`;
-  }
-
-  // Leiste über der Artikelliste einer Veranstaltung
-  function catalogBar(d) {
-    if (!planOn()) return '';
-    const products = state.catalog.products.filter((p) => !p.archived);
-    const unlinked = d.drinks.filter((x) => !x.catalogId && String(x.name || '').trim()).length;
-    const pick = state.catalogPick;
-    const inEvent = new Set(d.drinks.map((x) => x.catalogId).filter(Boolean));
-    return html`<section class="card stack" style="margin-bottom:1rem"><div class="row"><h3 style="margin:0">📦 Planung</h3><span class="spacer"></span>
-      ${products.length ? html`<button class="btn btn-sm ${pick ? '' : 'btn-primary'}" data-act="catalog-pick">${pick ? 'Auswahl schließen' : 'Aus der Planung hinzufügen'}</button>` : ''}
-      ${unlinked ? html`<button class="btn btn-sm" data-act="catalog-import-event">${unlinked} Artikel ohne Rezept in die Planung übernehmen</button>` : ''}
-      <a class="btn btn-sm btn-ghost" href="/planung" target="_blank" rel="noopener">Planung öffnen ↗</a></div>
-      ${!products.length ? html`<p class="small muted" style="margin:0">Noch keine Rezepte. Neue Artikel kommen nach dem Speichern in die Planung, wenn „Auch als Rezept in die Planung übernehmen“ angehakt ist.</p>` : ''}
-      ${pick ? html`<div class="stack">${products.map((p) => html`<label class="check"><input type="checkbox" data-catalogpick="${p.id}" ${pick.has(p.id) ? 'checked' : ''}> <span><strong>${p.name}</strong> <small class="muted">${kindLabel(p.kind)}${p.priceCents ? ` · ${eur(p.priceCents)}` : ''}${p.categoryName ? ` · ${p.categoryName}` : ''}${inEvent.has(p.id) ? ' · schon in dieser Veranstaltung' : ''}</small></span></label>`)}
-        <div class="row"><button class="btn btn-primary btn-sm" data-act="catalog-pick-apply" ${pick.size ? '' : 'disabled'}>${pick.size || ''} übernehmen</button><span class="small muted">Kommt ausgeblendet dazu; Preis, Pfand und Verkäufer sind Vorschläge aus der Planung.</span></div></div>` : ''}
+  // Leiste über der Artikelliste: Veranstaltungspaket aus der Planung importieren
+  function planBar(d) {
+    const draftOnly = state.saved && state.saved.status === 'draft';
+    const imports = d.planImports || [];
+    const last = imports[imports.length - 1];
+    const pp = state.planPaket && state.planPaket.eventId === d.id ? state.planPaket : null;
+    const v = pp && pp.vorschau;
+    return html`<section class="card stack" style="margin-bottom:1rem"><div class="row"><h3 style="margin:0">📦 Aus der Planung</h3><span class="spacer"></span>
+      ${draftOnly ? html`<label class="btn btn-sm ${pp ? '' : 'btn-primary'}">Veranstaltungspaket importieren <input type="file" id="planPaketFile" accept=".json,application/json" hidden></label>` : ''}</div>
+      <p class="small muted" style="margin:0">${draftOnly
+        ? 'Die Planung ist ein eigenes Programm. Dort Rezepte auswählen, „Paket herunterladen“ und die Datei hier importieren. Vor dem Übernehmen kommt eine Vorschau.'
+        : 'Pakete aus der Planung lassen sich nur importieren, solange die Veranstaltung ein Entwurf ist. Rezepte, Allergene, Steuersätze und Wareneinsatz stehen ab der Eröffnung fest.'}
+        ${last ? ` Zuletzt importiert: ${new Date(last.at).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })} (${last.neu} neu, ${last.geaendert} geändert).` : ''}</p>
+      ${v ? html`<div class="stack" style="border-top:1px solid var(--line);padding-top:.6rem">
+        <strong>Vorschau${v.fuer ? ` · Paket für „${v.fuer}“` : ''}</strong>
+        ${v.schonImportiert ? html`<p class="small muted" style="margin:0">Dieses Paket wurde schon importiert. Nichts zu tun.</p>` : ''}
+        ${v.neu.length ? html`<div><span class="small">Neu (kommen ausgeblendet dazu; Preis, Pfand, Verkäufer und Bestand sind Vorschläge):</span><ul class="small" style="margin:.2rem 0">${v.neu.map((x) => html`<li>${x.name}</li>`)}</ul></div>` : ''}
+        ${v.aenderungen.length ? html`<div><span class="small">Geändert (nur Felder der Planung; Preis, Pfand, Sponsoren, Station, Sichtbarkeit und Bestand bleiben):</span><ul class="small" style="margin:.2rem 0">${v.aenderungen.map((x) => html`<li><strong>${x.name}</strong>: ${x.felder.join(', ')}${x.allergene ? html` <span class="pill pill-warn">Allergene ändern sich</span>` : ''}</li>`)}</ul></div>` : ''}
+        ${v.gleich ? html`<p class="small muted" style="margin:0">${v.gleich} Artikel unverändert.</p>` : ''}
+        ${v.warnungen.length ? html`<div class="banner banner-info small">${v.warnungen.map((w) => html`<div>${w}</div>`)}</div>` : ''}
+        ${v.gesperrt ? html`<div class="banner banner-danger small">${v.gesperrt}</div>` : ''}
+        <div class="row">${!v.gesperrt && !v.schonImportiert && (v.neu.length || v.aenderungen.length) ? html`<button class="btn btn-primary btn-sm" data-act="plan-paket-apply">Übernehmen und speichern</button>` : ''}<button class="btn btn-sm btn-ghost" data-act="plan-paket-cancel">Schließen</button></div>
+      </div>` : ''}
     </section>`;
   }
-
-  // Klicks und Formulare des Katalogs. Gibt true zurück, wenn der Klick behandelt wurde.
-  async function catalogClick(b) {
-    const ds = b.dataset;
+  async function planPaketFile(file) {
     const d = state.draft;
-    const evBody = () => ({ organizations: d.organizations, categories: d.categories });
-    if (ds.act === 'catalog-pick') { state.catalogPick = state.catalogPick ? null : new Set(); render(); return true; }
-    if (ds.act === 'catalog-pick-apply') {
-      const r = await api('/api/planung/in-veranstaltung', { method: 'POST', body: { productIds: [...state.catalogPick], ...evBody() } });
-      d.categories.push(...r.categories);
-      d.drinks.push(...r.items);
-      state.catalogPick = null;
-      changed({ rerender: true });
-      CB.toast(`${r.items.length} Artikel übernommen (ausgeblendet). Bitte prüfen und speichern.`, 'ok', 6000);
-      return true;
-    }
-    if (ds.act === 'catalog-import-event') {
+    let paket;
+    try { paket = JSON.parse(await file.text()); } catch { CB.toast('Die Datei ist kein gültiges JSON.', 'error'); return; }
+    try {
+      const r = await api(`/api/admin/events/${d.id}/plan-paket/vorschau`, { method: 'POST', body: { paket } });
+      state.planPaket = { eventId: d.id, paket, vorschau: r.vorschau };
+      render();
+    } catch (err) { CB.toast(err.message, 'error', 8000); }
+  }
+  // Gibt true zurück, wenn der Klick behandelt wurde.
+  async function planClick(b) {
+    const ds = b.dataset;
+    if (ds.act === 'plan-paket-cancel') { state.planPaket = null; render(); return true; }
+    if (ds.act === 'plan-paket-apply') {
       if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return true; }
-      const r = await api(`/api/planung/aus-veranstaltung/${d.id}`, { method: 'POST', body: {} });
-      if (r.event) { state.saved = r.event; state.draft = clone(r.event); }
-      await loadCatalog(); render();
-      CB.toast(`${r.created} neue Rezepte${r.linked ? `, ${r.linked} mit gleichnamigen verknüpft` : ''}.`, 'ok', 6000);
+      const pp = state.planPaket;
+      const r = await api(`/api/admin/events/${state.saved.id}/plan-paket`, { method: 'POST', body: { paket: pp.paket, rev: state.saved.rev } });
+      state.saved = r.event; state.draft = clone(r.event); state.planPaket = null;
+      await loadEvents(); render();
+      CB.toast(`Übernommen: ${r.vorschau.neu.length} neu, ${r.vorschau.aenderungen.length} geändert. Neue Artikel sind ausgeblendet.`, 'ok', 7000);
       return true;
-    }
-    if (ds.catalogcompare) {
-      const dr = d.drinks.find((x) => x.id === ds.catalogcompare);
-      const r = await api('/api/planung/vergleich', { method: 'POST', body: { item: dr } });
-      state.catalogCompare = { itemId: dr.id, diff: r.diff, applied: r.applied };
-      render(); return true;
-    }
-    if (ds.catalogapply) {
-      const i = d.drinks.findIndex((x) => x.id === ds.catalogapply);
-      if (i >= 0 && state.catalogCompare && state.catalogCompare.itemId === ds.catalogapply) { d.drinks[i] = state.catalogCompare.applied; state.catalogCompare = null; changed({ rerender: true }); CB.toast('Aus der Planung übernommen. Bitte speichern.', 'ok'); }
-      return true;
-    }
-    if (ds.catalogpush) {
-      const dr = d.drinks.find((x) => x.id === ds.catalogpush);
-      const r = await api('/api/planung/aus-artikel', { method: 'POST', body: { item: dr, ...evBody() } });
-      dr.catalogRev = r.product.rev;
-      state.catalogCompare = null;
-      await loadCatalog(); changed({ rerender: true });
-      CB.toast('Rezept in der Planung aktualisiert. Andere Veranstaltungen sehen „In der Planung geändert“. Bitte diese Veranstaltung speichern.', 'ok', 7000);
-      return true;
-    }
-    if (ds.catalogunlink) {
-      const dr = d.drinks.find((x) => x.id === ds.catalogunlink);
-      dr.catalogId = null; dr.catalogRev = null; dr.catalogSave = false;
-      changed({ rerender: true }); return true;
     }
     return false;
   }
@@ -1398,10 +1335,6 @@ Bis bald am Stand!`;
     const net = state.network;
     const pwInput = (name, ph) => html`<input type="password" name="${name}" placeholder="${ph}" autocomplete="new-password" required minlength="10" style="padding:.55rem .7rem;border:1px solid #cfd6cf;border-radius:10px;min-width:16rem">`;
     return html`<h2>Passwörter & Netzwerk</h2>
-      <section class="card stack"><h3 style="margin:0">📦 Planung</h3>
-        <label class="check"><input type="checkbox" id="planningEnabled" ${planOn() ? 'checked' : ''}> Planung einschalten (Rezepte, Zutatenpreise, Kalkulation für alle Veranstaltungen)</label>
-        <p class="small muted" style="margin:0">Aus: Die Seite „Planung“ und die Knöpfe zur Planung in den Veranstaltungen sind ausgeblendet und wirkungslos. Rezepte bleiben gespeichert; Artikel behalten ihren Wareneinsatz. Veranstaltungen laufen davon unabhängig.</p>
-      </section>
       <section class="card stack"><h3 style="margin:0">Passwörter</h3>
         <p class="small muted"><strong>Bar-Passwort</strong>: für die iPads hinter der Theke (Zubereitung, Ausgabe, Verfügbarkeit, Annahmepause). <strong>Admin-Passwort</strong>: für die Administration, gilt auch für die Bar. Mindestens 10 Zeichen, Bar und Admin verschieden. Nach einer Änderung müssen sich andere Geräte dieser Rolle neu anmelden.</p>
         ${['bar', 'admin'].map((role) => html`<form class="pwForm stack" data-role="${role}" style="border-top:1px solid var(--line);padding-top:.75rem">
@@ -1506,11 +1439,7 @@ Bis bald am Stand!`;
 
   main.addEventListener('change', async (e) => {
     const el = e.target;
-    if (el.id === 'planningEnabled') {
-      try { await api('/api/planung/schalter', { method: 'PUT', body: { enabled: el.checked } }); await loadCatalog(); render(); CB.toast(el.checked ? 'Planung eingeschaltet.' : 'Planung ausgeschaltet.', 'ok'); } catch (err) { CB.toast(err.message, 'error'); }
-      return;
-    }
-    if (el.dataset.catalogpick) { if (el.checked) state.catalogPick.add(el.dataset.catalogpick); else state.catalogPick.delete(el.dataset.catalogpick); render(); return; }
+    if (el.id === 'planPaketFile' && el.files && el.files[0]) { await planPaketFile(el.files[0]); return; }
     if (el.dataset.stock) {
       const name = el.dataset.stock; const field = el.dataset.field;
       const value = el.type === 'checkbox' ? el.checked : field === 'unit' ? el.value : Math.max(0, Number(el.value) || 0);
@@ -1721,9 +1650,9 @@ Bis bald am Stand!`;
     const d = state.draft;
     const ds = b.dataset;
     try {
-      if (await catalogClick(b)) return;
+      if (await planClick(b)) return;
       if (ds.issuego) { await goToIssue(ds.issuego); return; }
-      if (ds.sectionGo) { if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return; } state.section = ds.sectionGo; if (ds.sectionGo === 'members') await loadMembers(); if (ds.sectionGo === 'drinks') await loadCatalog(); render(); window.scrollTo(0, 0); return; }
+      if (ds.sectionGo) { if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return; } state.section = ds.sectionGo; if (ds.sectionGo === 'members') await loadMembers(); render(); window.scrollTo(0, 0); return; }
       if (ds.memberqr) { state.memberQr = ds.memberqr; render(); return; }
       if (ds.act === 'member-import-cancel') { state.memberImport = null; render(); return; }
       if (ds.act === 'member-import-apply') {
@@ -1937,7 +1866,6 @@ Bis bald am Stand!`;
   (async () => {
     await loadEvents();
     await loadEvent(state.selectedId);
-    await loadCatalog();
     state.section = state.draft ? 'overview' : 'events';
     render();
   })().catch((err) => { main.innerHTML = String(html`<p class="banner banner-danger">${err.message}</p>`); });

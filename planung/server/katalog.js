@@ -1,19 +1,19 @@
 'use strict';
-// Planung: Rezepte (Vorlagen) mit Kalkulation und Zutatenpreise, für alle Veranstaltungen.
-// Fachlogik ohne I/O. Gespeichert wird über repo.listCatalog/putCatalogEntries/deleteCatalogEntries.
+// Planung: Rezepte (mit Kalkulation) und Zutatenpreise. Fachlogik ohne Ein-/Ausgabe.
 //
-// Grundsatz: Die Planung übergibt der Veranstaltung nur ein Übernahme-Paket (paketAus, Form siehe
-// server/uebernahme.js). Die Veranstaltung hält eine Kopie mit Verweis (catalogId, catalogRev) und
-// liest die Planung nie. Änderungen hier wirken dort erst, wenn sie übernommen werden.
-// Preis, Pfand, Verkäufer, Sponsoren, Bestand und Sichtbarkeit gehören der Veranstaltung; in der
-// Planung sind Preis und Pfand nur Vorschläge für die erste Übernahme.
+// Die Planung ist ein eigenes Programm mit eigener Datenbank (planung/server/). Mit der Veranstaltung
+// verbindet sie nur der Dateivertrag in vertrag/paket.js: Sie erzeugt Veranstaltungspakete und liest
+// Exportdateien von Veranstaltungen. Kein Import aus server/ (test/planung-trennung.test.js prüft das).
 
-const D = require('../domain');
-const U = require('../uebernahme');
+const crypto = require('node:crypto');
+const V = require('../../vertrag/paket');
 
-// Felder, die Vorlage und Artikel gemeinsam haben (ohne Wareneinsatz, den rechnet die Planung).
-const TEMPLATE_FIELDS = U.PAKET_FELDER.filter((k) => k !== 'costCents');
-const FIELD_LABELS = U.FELD_NAMEN;
+const newId = (prefix) => `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
+const nowIso = () => new Date().toISOString();
+
+// Felder, die Rezept und Artikel gemeinsam haben (ohne Wareneinsatz, den rechnet die Planung).
+const TEMPLATE_FIELDS = V.PAKET_FELDER.filter((k) => k !== 'costCents');
+const FIELD_LABELS = V.FELD_NAMEN;
 const DEFAULT_FEE_PERCENT = 1.39; // SumUp-Standardgebühr je Kartenzahlung (Stand 12/2026), änderbar im Katalog
 
 const str = (v, max) => String(v == null ? '' : v).slice(0, max);
@@ -25,9 +25,9 @@ const centsOrNull = (v, max = 1000000) => {
 const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
 function emptyProduct() {
-  const now = D.nowIso();
+  const now = nowIso();
   return {
-    id: D.newId('prd'),
+    id: newId('prd'),
     type: 'product',
     rev: 1,
     archived: false,
@@ -58,6 +58,7 @@ function emptyProduct() {
     purchaseCents: null, // Einkaufspreis je Stück (Zukaufware); ersetzt die Rezeptkosten
     targetCostPercent: null, // Ziel-Wareneinsatzquote in % vom Netto-Preis, daraus der Preisvorschlag
     note: '', // interne Notiz zur Kalkulation
+    herkunftArtikelIds: [], // Artikel-IDs aus Veranstaltungs-Exporten, aus denen das Rezept stammt (Verknüpfung beim Import)
   };
 }
 
@@ -87,14 +88,14 @@ function normalizeProduct(input, prev) {
   set('shortDescription', (v) => str(v, 300));
   set('ingredients', (v) => (Array.isArray(v) ? v : String(v || '').split(/\n|,/)).map((s) => str(s, 80).trim()).filter(Boolean).slice(0, 40));
   set('allergens', (v) => str(v, 300));
-  set('allergenCodes', (v) => [...new Set((Array.isArray(v) ? v : []).filter((c) => D.ALLERGEN_IDS.includes(c)))]);
+  set('allergenCodes', (v) => [...new Set((Array.isArray(v) ? v : []).filter((c) => V.ALLERGEN_IDS.includes(c)))]);
   set('alcoholFree', (v) => !!v);
   set('alcoholNote', (v) => str(v, 120));
   set('imageUrl', (v) => str(v, 500));
   set('story', (v) => str(v, 2000));
   set('recipe', normalizeRecipe);
   set('viaMachine', (v) => v !== false);
-  set('kind', (v) => (D.ITEM_KINDS.includes(v) ? v : 'drink'));
+  set('kind', (v) => (V.ITEM_KINDS.includes(v) ? v : 'drink'));
   set('volume', (v) => str(v, 20));
   set('vatRate', (v) => (v === '' || v == null || ![0, 7, 19].includes(Number(v)) ? null : Number(v)));
   set('barcode', (v) => String(v || '').replace(/\s/g, '').slice(0, 40));
@@ -131,7 +132,7 @@ function normalizeIngredients(list) {
     seen.add(norm(name));
     const pack = Math.round(Number(raw.packSizeMl));
     out.push({
-      id: /^ing_[a-z0-9]{4,24}$/i.test((raw && raw.id) || '') ? raw.id : D.newId('ing'),
+      id: /^ing_[a-z0-9]{4,24}$/i.test((raw && raw.id) || '') ? raw.id : newId('ing'),
       type: 'ingredient',
       name,
       packSizeMl: Number.isFinite(pack) && pack > 0 ? Math.min(pack, 100000) : null,
@@ -189,18 +190,16 @@ function productView(p, ingredients, feePercent) {
   return { ...p, cost, calc: calc({ priceCents: p.priceCents, vatRate: p.vatRate, costCents: cost.costCents, feePercent, targetCostPercent: p.targetCostPercent }) };
 }
 
-const pick = (obj, keys) => Object.fromEntries(keys.map((k) => [k, structuredClone(obj[k])]));
+const pick = (obj, keys) => Object.fromEntries(keys.map((k) => [k, structuredClone(obj[k] === undefined ? null : obj[k])]));
 const sellerNameOf = (event, orgId) => { const o = (event.organizations || []).find((x) => x.id === orgId); return o ? (o.shortName || o.name || '') : ''; };
 
-// Vorlage aus einem Artikel der Veranstaltung (neu oder als Aktualisierung einer bestehenden).
-// Bei einer Aktualisierung gehen nur die gemeinsamen Felder zurück, nie Preis, Pfand, Verkäufer, Bestand.
-function productFromItem(item, event, prev) {
+// Rezept aus einem Artikel einer exportierten Veranstaltung („Veranstaltung exportieren“).
+// Ein von Hand eingetragener Wareneinsatz wird zum Einkaufspreis je Stück.
+function productFromItem(item, event) {
   const fields = pick(item, TEMPLATE_FIELDS);
-  if (prev) return normalizeProduct(fields, prev);
-  // Von Hand eingetragener Wareneinsatz wird zum Einkaufspreis je Stück der neuen Vorlage
   if (Number.isInteger(item.costCents)) fields.purchaseCents = item.costCents;
   const cat = (event.categories || []).find((c) => c.id === item.categoryId);
-  return normalizeProduct({
+  const p = normalizeProduct({
     ...fields,
     categoryName: cat ? cat.name : '',
     sellerName: sellerNameOf(event, item.sellerOrgId),
@@ -209,41 +208,59 @@ function productFromItem(item, event, prev) {
     initialStock: item.initialStock,
     maxPerOrder: item.maxPerOrder,
   });
+  p.herkunftArtikelIds = [String(item.id || '')].filter((x) => /^[a-z]{2,5}_[A-Za-z0-9]{4,40}$/.test(x));
+  return p;
 }
 
-// Übernahme-Paket für die Veranstaltung: gemeinsame Felder, fertiger Wareneinsatz, Vorschläge.
-function paketAus(product, ingredients = []) {
-  return {
-    catalogId: product.id,
-    catalogRev: product.rev,
-    felder: { ...pick(product, TEMPLATE_FIELDS), costCents: costOf(product, ingredients).costCents },
-    vorschlaege: pick(product, ['categoryName', 'sellerName', 'priceCents', 'depositCents', 'initialStock', 'maxPerOrder']),
-  };
-}
-
-const same = (a, b) => JSON.stringify(a == null ? null : a) === JSON.stringify(b == null ? null : b);
-// Was würde eine erneute Übernahme am Artikel ändern? (Liste der Felder mit Namen)
-function diffItemPaket(item, paket) {
-  return U.PAKET_FELDER.filter((k) => !same(k === 'recipe' ? normalizeRecipe(item[k]) : item[k], paket.felder[k])).map((k) => ({ field: k, label: FIELD_LABELS[k] }));
-}
-
-// Einmalig: Artikel einer Veranstaltung ohne Vorlage in den Katalog übernehmen. Gleiche Namen
-// werden verknüpft statt doppelt angelegt. Liefert neue Vorlagen und die Verknüpfungen.
-function importEventItems(event, products) {
+// Exportdatei einer Veranstaltung lesen ({ exportedAt, event }) und Rezepte vorschlagen.
+// Artikel mit Rezept-ID, die es hier schon gibt, werden übersprungen. Gleiche Namen werden nicht
+// doppelt angelegt; die Artikel-ID kommt dann als Herkunft zum vorhandenen Rezept.
+function importEventExport(datei, products) {
+  const event = datei && typeof datei === 'object' && datei.event && typeof datei.event === 'object' ? datei.event : null;
+  if (!event || !Array.isArray(event.drinks)) return { ok: false, fehler: 'Das ist keine Exportdatei einer Veranstaltung („Auswertung & Export“ → „Veranstaltung exportieren“).' };
   const created = [];
-  const links = [];
-  const pool = products.filter((p) => p.type === 'product' && !p.archived);
-  for (const item of event.drinks || []) {
-    if (item.catalogId || !String(item.name || '').trim()) continue;
-    let p = [...pool, ...created].find((x) => norm(x.name) === norm(item.name));
-    if (!p) { p = productFromItem(item, event); created.push(p); }
-    links.push({ itemId: item.id, catalogId: p.id, catalogRev: p.rev });
+  const updated = new Map();
+  const pool = products.filter((p) => p.type === 'product');
+  let skipped = 0;
+  for (const item of event.drinks.slice(0, 500)) {
+    if (!String(item.name || '').trim()) continue;
+    if (item.catalogId && pool.some((p) => p.id === item.catalogId)) { skipped += 1; continue; }
+    const same = [...pool.filter((p) => !p.archived), ...created].find((x) => norm(x.name) === norm(item.name));
+    if (!same) { created.push(productFromItem(item, event)); continue; }
+    const target = created.includes(same) ? same : (updated.get(same.id) || structuredClone(same));
+    target.herkunftArtikelIds = [...new Set([...(target.herkunftArtikelIds || []), String(item.id || '')])].filter((x) => /^[a-z]{2,5}_[A-Za-z0-9]{4,40}$/.test(x)).slice(-50);
+    if (!created.includes(same)) updated.set(same.id, target);
   }
-  return { created, links };
+  return { ok: true, eventName: String(event.name || ''), created, updated: [...updated.values()], skipped };
+}
+
+// Veranstaltungspaket (vertrag/paket.js) aus ausgewählten Rezepten.
+function paketAus(products, ingredients, { feePercent, veranstaltung = '' } = {}) {
+  return {
+    typ: V.TYP,
+    formatVersion: V.FORMAT_VERSION,
+    paketId: newId('pkt'),
+    erstelltAm: nowIso(),
+    veranstaltung: { name: String(veranstaltung || '').slice(0, 120) },
+    kalkulation: { kartengebuehrProzent: feePercent },
+    artikel: products.map((p) => {
+      const cost = costOf(p, ingredients);
+      return {
+        exportId: p.id,
+        rezeptRev: p.rev,
+        artikelIds: (p.herkunftArtikelIds || []).slice(-50),
+        kostenStatus: cost.costCents == null ? 'unbekannt' : cost.missing.length ? 'teilweise' : 'vollstaendig',
+        fehlendePreise: cost.missing,
+        felder: { ...pick(p, TEMPLATE_FIELDS), costCents: cost.costCents },
+        vorschlaege: pick(p, V.VORSCHLAG_FELDER),
+      };
+    }),
+    warenkorb: [],
+  };
 }
 
 module.exports = {
   TEMPLATE_FIELDS, FIELD_LABELS, DEFAULT_FEE_PERCENT,
   emptyProduct, normalizeProduct, validateProduct, normalizeIngredients, normalizeRecipe,
-  costOf, calc, productView, productFromItem, paketAus, diffItemPaket, importEventItems,
+  costOf, calc, productView, productFromItem, importEventExport, paketAus,
 };

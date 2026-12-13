@@ -48,7 +48,6 @@ CREATE INDEX IF NOT EXISTS orders_key ON orders (idempotency_key);
 CREATE INDEX IF NOT EXISTS orders_member ON orders (member_id);
 CREATE INDEX IF NOT EXISTS orders_client ON orders (client_id);
 CREATE TABLE IF NOT EXISTS members (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, data TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS catalog (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS media (name TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, created_at TEXT);
 CREATE TABLE IF NOT EXISTS clicks (kind TEXT NOT NULL, event_id TEXT NOT NULL, item_id TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, event_id, item_id));
 
@@ -150,7 +149,6 @@ class SqliteRepository {
         for (const e of data.events || []) this.#putEventRow(e);
         for (const o of data.orders || []) this.#putOrderRow(o);
         for (const m of data.members || []) this.#putMemberRow(m);
-        for (const c of data.catalog || []) this.#putCatalogRow(c);
         for (const m of data.media || []) st('INSERT OR IGNORE INTO media (name, tenant_id, created_at) VALUES (?, ?, ?)').run(m.name, m.tenantId || DEFAULT_TENANT, m.createdAt || null);
         for (const [kind, bucket] of [['offer', data.offerClicks || {}], ['donation', data.donationClicks || {}]]) {
           for (const [eventId, counts] of Object.entries(bucket)) {
@@ -185,10 +183,6 @@ class SqliteRepository {
   }
   #putMemberRow(m) {
     this.#s('INSERT INTO members (id, tenant_id, data) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET tenant_id = excluded.tenant_id, data = excluded.data').run(m.id, m.tenantId || DEFAULT_TENANT, JSON.stringify(m));
-  }
-
-  #putCatalogRow(c) {
-    this.#s('INSERT INTO catalog (id, tenant_id, type, data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET tenant_id = excluded.tenant_id, type = excluded.type, data = excluded.data').run(c.id, c.tenantId || DEFAULT_TENANT, c.type || 'product', JSON.stringify(c));
   }
 
   // Sicherungskopie höchstens alle 5 Minuten nach einer Änderung (VACUUM INTO: konsistente Kopie im laufenden Betrieb).
@@ -394,22 +388,6 @@ class SqliteRepository {
         this.#putOrderRow(o);
       }
     });
-  }
-
-  // ---------------------------------------------------------------- Produktkatalog
-  async listCatalog() { return this.#s('SELECT data FROM catalog WHERE tenant_id = ? ORDER BY rowid').all(this.tenantId).map(parse); }
-  async putCatalogEntry(entry) { return this.putCatalogEntries([entry]); }
-  async putCatalogEntries(list) {
-    this.#tx(() => {
-      for (const c of list) {
-        const other = this.#s('SELECT tenant_id FROM catalog WHERE id = ?').get(String(c.id));
-        if (other && other.tenant_id !== this.tenantId) throw new Error(`Katalogeintrag ${c.id} gehört zu einem anderen Mandanten`);
-        this.#putCatalogRow({ ...clone(c), tenantId: this.tenantId });
-      }
-    });
-  }
-  async deleteCatalogEntries(ids) {
-    this.#tx(() => { for (const id of ids) this.#s('DELETE FROM catalog WHERE id = ? AND tenant_id = ?').run(String(id), this.tenantId); });
   }
 
   // ---------------------------------------------------------------- Medien

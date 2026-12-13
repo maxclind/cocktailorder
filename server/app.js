@@ -12,7 +12,7 @@ const { createRateLimiter } = require('./ratelimit');
 const { loadConfig, peerIsTrustedProxy, normalizeIp } = require('./config');
 const D = require('./domain');
 const U = require('./uebernahme');
-const { registerPlanung } = require('./planung/routes');
+const V = require('../vertrag/paket');
 const M = require('./machine');
 const { createMachineAdapter } = require('./machine-adapters');
 const { createSumUp, sumupAccountsFrom } = require('./sumup');
@@ -53,9 +53,8 @@ const PAGES = {
   '/login': 'login.html',
   '/poster': 'poster.html',
   '/hilfe': 'help.html',
-  '/planung': 'planung.html',
 };
-const STAFF_PAGES = { '/bar': 'bar', '/admin': 'admin', '/poster': 'admin', '/planung': 'admin' };
+const STAFF_PAGES = { '/bar': 'bar', '/admin': 'admin', '/poster': 'admin' };
 const SESSION_COOKIE = 'cb_staff';
 const SESSION_COOKIE_SECURE = '__Host-cb_staff'; // bei HTTPS: nur Secure, nur dieser Host, Path=/
 const SESSION_DAYS = 14;
@@ -2581,25 +2580,32 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   });
 
   // -------------------------------------------------------------------------
-  // Planung (eigener Bereich, server/planung/). Die Veranstaltung gibt ihr nur Lesezugriff und das
-  // Setzen des Verweises auf ein Rezept; Artikel entstehen über Übernahme-Pakete (server/uebernahme.js).
-  registerPlanung({
-    route, repo, send, readJson, requireStaff, HttpError,
-    veranstaltungen: {
-      list: () => repo.listEvents(),
-      get: getEventOr404,
-      view: adminEventView,
-      async verknuepfen(eventId, links) {
-        const ev = await getEventOr404(eventId);
-        for (const l of links) {
-          const d = (ev.drinks || []).find((x) => x.id === l.itemId);
-          if (d) { d.catalogId = l.catalogId; d.catalogRev = l.catalogRev; }
-        }
-        touch(ev);
-        await repo.saveEvent(ev);
-        return ev;
-      },
-    },
+  // Veranstaltungspaket aus der Planung (Datei, vertrag/paket.js). Die Planung ist ein eigenes Programm;
+  // hier wird nur die Datei geprüft und, solange die Veranstaltung ein Entwurf ist, importiert.
+
+  function paketOder400(body) {
+    const g = V.pruefePaket(body && body.paket);
+    if (!g.ok) throw new HttpError(400, g.fehler.join(' '), { code: 'invalid_package', fehler: g.fehler });
+    return g;
+  }
+
+  route('POST', '/api/admin/events/:id/plan-paket/vorschau', async (req, res, { params }) => {
+    requireStaff(req, 'admin');
+    const ev = await getEventOr404(params.id);
+    const body = await readJson(req, 4 * 1024 * 1024);
+    send(res, 200, { vorschau: U.vorschau(ev, paketOder400(body)) });
+  });
+
+  route('POST', '/api/admin/events/:id/plan-paket', async (req, res, { params }) => {
+    requireStaff(req, 'admin');
+    const ev = await getEventOr404(params.id);
+    const body = await readJson(req, 4 * 1024 * 1024);
+    const g = paketOder400(body);
+    if (body.rev != null && body.rev !== ev.rev) throw new HttpError(409, 'Die Veranstaltung wurde inzwischen geändert. Bitte neu laden und die Vorschau erneut ansehen.', { code: 'rev_conflict' });
+    const v = U.importieren(ev, g);
+    if (v.gesperrt) throw new HttpError(409, v.gesperrt, { code: 'import_blocked' });
+    if (!v.schonImportiert) { touch(ev); await repo.saveEvent(ev); broadcast('event', ev.id); }
+    send(res, 200, { vorschau: v, event: await adminEventView(ev) });
   });
 
   route('GET', '/api/admin/network', async (req, res) => {

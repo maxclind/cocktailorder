@@ -727,6 +727,7 @@ function emptyEvent(name) {
     drinks: [],
     offers: [],
     ingredientStock: [], // Bestand pro Zutat (Lager, angebrochen, Maschine), siehe server/machine.js
+    planImports: [], // importierte Veranstaltungspakete der Planung (server/uebernahme.js), nur im Entwurf
     counters: { nextOrderSeq: 1 },
   };
 }
@@ -761,7 +762,7 @@ function emptyDrink() {
     allergenCodes: [], // 14 Hauptallergene nach LMIV, zusätzlich zum Freitext
     depositCents: null, // Pfand je Stück in Cent (z. B. Becher), null = kein Pfand
     barcode: '', // Artikelcode für den Barcode-Scanner an der Theke (z. B. EAN)
-    // Aus der Planung (server/uebernahme.js): Herkunft und Wareneinsatz, nie für Gäste sichtbar
+    // Aus der Planung (Veranstaltungspaket, server/uebernahme.js): Herkunft und Wareneinsatz, nie für Gäste sichtbar
     catalogId: null, // Rezept in der Planung, aus dem der Artikel stammt
     catalogRev: null, // Stand des Rezepts bei der letzten Übernahme
     costCents: null, // Wareneinsatz je Stück in Cent (aus der Übernahme oder von Hand), null = unbekannt
@@ -1207,6 +1208,7 @@ function duplicateEvent(event, newName) {
   copy.openedAt = null;
   copy.closedAt = null;
   copy.duplicatedFrom = event.id;
+  copy.planImports = []; // Pakete der Planung lassen sich in die Kopie neu importieren
   copy.counters = { nextOrderSeq: 1 };
   copy.settings.acceptingOrders = true;
   // Zutaten bleiben mit Flaschengröße und Maschinenplatz, die Mengen werden neu gezählt
