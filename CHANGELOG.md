@@ -2,6 +2,11 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.17.1 – 2026-12-13
+Pfand-Abschluss (Max 2026-12-13): Seit Rückgaben im Betrieb nur vermerkt werden können, darf am Ende keine Erstattung vergessen werden.
+- **Pfand-Übersicht in der Administration:** Unter „Übersicht & Öffnen“ steht bei Veranstaltungen mit Pfand ein Kasten **♻️ Pfand**: verkauft, erstattet, gespendet, noch draußen. Stehen Becher als zurückgegeben vermerkt, deren Erstattung noch aussteht, ist der Kasten gelb und listet die Bestellungen mit Nummer, Rufname, Becherzahl und Betrag (mit Hinweis, wenn die Erstattung bei SumUp ungeklärt ist).
+- **Warnung beim Beenden:** „Veranstaltung beenden“ weist auf offene Erstattungen hin und beendet erst nach einem weiteren Tipp auf „Trotzdem beenden“. Die Erstattungen lassen sich auch danach noch an der Bar unter „♻️ Pfand“ erledigen, solange die Veranstaltung auf den Geräten aktiv ist.
+
 ## 1.17.0 – 2026-12-12
 Pfand-Rückgabe schneller und nachweisbar (Max 2026-12-12: „Handy-QR plus Becher-Tausch“):
 - **Becher-Tausch:** Bringt ein Gast einen Becher zurück und bestellt neu, tippt die Bar an der offenen Zahlung **♻️ Becher getauscht** und wählt die Stückzahl. Für so viele Becher entfällt das neue Pfand, der Betrag sinkt; ist sonst nichts zu zahlen, ist die Bestellung kostenlos und braucht keine Kartenzahlung. Das Pfand der früheren Bestellung bleibt offen und gilt für den neuen Becher. Geht nur vor dem Bezahlen und lässt sich bis dahin zurücknehmen; steht im Zahlungsverlauf.

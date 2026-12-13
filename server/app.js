@@ -791,7 +791,33 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       machineTokenSet: !!(config.machine && config.machine.token),
       stockBlocked: stockBlocked(ev),
       sumup: sumupView(ev),
+      depositOverview: depositOverview(orders),
     };
+  }
+
+  // Pfand einer Veranstaltung auf einen Blick: verkauft, erstattet, gespendet, noch draußen und
+  // vor allem: Becher, die zurück sind, deren Erstattung aber noch aussteht („später prüfen“).
+  function depositOverview(orders) {
+    const v = { soldUnits: 0, soldCents: 0, returnedUnits: 0, returnedCents: 0, donatedUnits: 0, donatedCents: 0, pendingOrders: 0, pendingUnits: 0, pendingCents: 0, unclearOrders: 0, outUnits: 0, outCents: 0, pending: [] };
+    for (const o of orders) {
+      if (o.test || !o.payment || o.payment.status !== 'paid') continue;
+      const dep = D.depositSummary(o);
+      if (!dep.units) continue;
+      const unit = dep.units ? Math.round(dep.cents / dep.units) : 0;
+      const held = Math.min(heldUnits(o.payment), dep.openUnits);
+      v.soldUnits += dep.units; v.soldCents += dep.cents;
+      v.returnedUnits += dep.returnedUnits; v.returnedCents += dep.returnedCents;
+      v.donatedUnits += dep.donatedUnits; v.donatedCents += dep.donatedUnits * unit;
+      v.outUnits += dep.openUnits - held; v.outCents += (dep.openUnits - held) * unit;
+      if (held) {
+        const pend = o.payment.depositRefundPending;
+        const cents = (pend ? pend.cents : 0) + ((o.payment.depositNoted && o.payment.depositNoted.units) || 0) * unit;
+        v.pendingOrders += 1; v.pendingUnits += held; v.pendingCents += cents;
+        if (pend) v.unclearOrders += 1;
+        if (v.pending.length < 30) v.pending.push({ number: o.number, callName: o.callName || '', units: held, cents, unclear: !!pend });
+      }
+    }
+    return v;
   }
 
   function networkInfo() {
@@ -2228,6 +2254,12 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   route('POST', '/api/admin/events/:id/close', async (req, res, { params }) => {
     requireStaff(req, 'admin');
     const ev = await getEventOr404(params.id);
+    const body = await readJson(req).catch(() => ({}));
+    // Vermerkte Rückgaben nicht vergessen: Vor dem Beenden auf offene Erstattungen hinweisen
+    const dep = depositOverview(await repo.listOrders({ eventId: ev.id }));
+    if (dep.pendingOrders && !(body && body.force)) {
+      throw new HttpError(409, `Bei ${dep.pendingOrders} Bestellung${dep.pendingOrders === 1 ? ' ist' : 'en sind'} Becher zurück, aber das Pfand noch nicht erstattet (${dep.pendingUnits} Becher). Bitte zuerst an der Bar unter „♻️ Pfand“ erledigen.`, { code: 'deposit_pending', depositOverview: dep });
+    }
     ev.status = 'closed';
     ev.closedAt = D.nowIso();
     touch(ev);

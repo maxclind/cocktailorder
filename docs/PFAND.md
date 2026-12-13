@@ -59,6 +59,7 @@ Nach A, B und C sieht der Gast am Handy sofort „✓ 1 Becher zurückgegeben, U
 
 ## Nach der Veranstaltung
 
+- **Erst die Liste leeren:** In der Administration unter „Übersicht & Öffnen“ zeigt der Kasten „♻️ Pfand“ alle Bestellungen, bei denen Becher zurück sind, die Erstattung aber noch aussteht. „Veranstaltung beenden“ warnt, solange dort etwas steht (ab 1.17.1).
 - **♻️ Pfand** an der Bar zeigt, wie viele Becher noch draußen sind.
 - Umsatz-Export: „Pfand …“ als eigene Zeile, jede Rückgabe als negative Zeile am Tag der Rückgabe. Gespendetes und nicht zurückgeholtes Pfand bleibt Umsatz des Verkäufers (Steuersatz wie der Artikel). Dafür gibt es keine Spendenquittung.
 

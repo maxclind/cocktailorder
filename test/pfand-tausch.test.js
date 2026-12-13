@@ -279,8 +279,17 @@ test('Tausch, Teilrückgaben, offenes Pfand und Bestätigung für den Gast über
   const n0 = fake.st.refunds.length;
   r = await staff('POST', `/api/bar/orders/${r.data.order.id}/deposit-return`, { units: 1, note: true });
   assert.deepEqual([r.status, r.data.noted, fake.st.refunds.length], [200, 'asked', n0]);
+  // Abschluss: Übersicht in der Administration, Beenden warnt bei offenen Erstattungen
+  let view = (await staff('GET', `/api/admin/events/${ev.id}`)).data.event.depositOverview;
+  assert.deepEqual([view.pendingOrders, view.pendingUnits, view.pendingCents, view.pending[0].number], [1, 1, 200, r.data.order.number]);
+  assert.equal(view.soldUnits, view.returnedUnits + view.donatedUnits + view.outUnits + view.pendingUnits);
+  const blocked = await staff('POST', `/api/admin/events/${ev.id}/close`, {});
+  assert.deepEqual([blocked.status, blocked.data.code, blocked.data.depositOverview.pendingOrders], [409, 'deposit_pending', 1]);
+  assert.equal((await app.repo.getEvent(ev.id)).status, 'open');
   r = await staff('POST', `/api/bar/orders/${r.data.order.id}/deposit-return`, { settle: true, units: 1 });
   assert.deepEqual([r.status, r.data.returnedCents, fake.st.refunds.length], [200, 200, n0 + 1]);
+  view = (await staff('GET', `/api/admin/events/${ev.id}`)).data.event.depositOverview;
+  assert.deepEqual([view.pendingOrders, view.pending.length], [0, 0]);
 
   // Becher-Tausch: zwei neue Drinks, ein Becher kommt zurück → nur 2 € Pfand
   r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id, cup.id], idempotencyKey: 'k2' });
@@ -319,4 +328,12 @@ test('Tausch, Teilrückgaben, offenes Pfand und Bestätigung für den Gast über
   assert.equal((await staff('POST', `/api/bar/orders/${zero.id}/status`, { status: 'picked_up' })).status, 200);
   assert.equal((await staff('POST', `/api/bar/orders/${zero.id}/deposit-swap`, { units: 0 })).data.code, 'closed');
   assert.equal((await app.repo.getOrder(zero.id)).payment.status, 'free');
+
+  // Ohne offene Erstattung lässt sich die Veranstaltung beenden; mit offener nur ausdrücklich
+  r = await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id], idempotencyKey: 'kende' });
+  await pay(r.data.order, 30);
+  await staff('POST', `/api/bar/orders/${r.data.order.id}/deposit-return`, { units: 1, note: true });
+  assert.equal((await staff('POST', `/api/admin/events/${ev.id}/close`, {})).status, 409);
+  r = await staff('POST', `/api/admin/events/${ev.id}/close`, { force: true });
+  assert.deepEqual([r.status, r.data.event.status, r.data.event.depositOverview.pendingOrders], [200, 'closed', 1]);
 });
