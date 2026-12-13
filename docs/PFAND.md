@@ -86,7 +86,7 @@ Hier sammeln, was bei Tests und am Stand auffällt. Der Ablauf oben wird danach 
 - Welcher Rückgabe-Weg wird wirklich genutzt? Die Tipp-Zahlen oben sind gezählt, nicht am Stand gemessen.
 - Finden Gäste den Pfand-Code wieder, wenn sie am iPad bestellt haben und den QR nicht gescannt haben?
 - Klappt der Becher-Tausch im Gedränge, oder kostet er an der Ausgabe zu viel Zeit?
-- SumUp: zweite Teil-Erstattung auf dieselbe Zahlung und Erstattung nach der Auszahlung sind noch nicht mit dem Testkonto geprüft.
+- SumUp: Die zweite Teil-Erstattung auf dieselbe Zahlung ist am 2026-12-13 mit dem Testkonto (Sandbox) geprüft und klappt: 4,00 € bezahlt, zweimal 1,00 € Pfand erstattet, der Beleg zeigt beide Rückgaben. Noch nicht geprüft: Erstattung nach der Auszahlung und wie lange SumUp eine Erstattung annimmt.
 - Wie lange dauert die Gutschrift tatsächlich? „Einige Tage“ ist ein Erfahrungswert.
 - „Pfand spenden“: steuerliche Behandlung mit der Steuerberatung klären.
 - Verworfene Ideen (Stand Dezember 2026): QR-Aufkleber auf dem Becher, nummerierte Becher. Gründe stehen in ANNAHMEN.md; bei neuen Erkenntnissen wieder aufgreifen.
