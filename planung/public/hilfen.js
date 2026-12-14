@@ -39,14 +39,6 @@ const PL = (() => {
     box.appendChild(t);
     setTimeout(() => t.remove(), ms);
   }
-  // Rezeptzeilen als Mengentext für die Bar („4 cl Weißer Rum, 2 cl Limettensaft“)
-  function amountsText(items) {
-    return (items || []).filter((x) => x && x.name).map((x) => {
-      const ml = Math.max(0, Math.round(Number(x.amountMl) || 0));
-      const qty = !ml ? '' : ml % 10 === 0 ? `${ml / 10} cl ` : `${ml} ml `;
-      return `${qty}${x.name}${x.hand ? ' (von Hand)' : ''}`;
-    }).join(', ');
-  }
   function download(name, obj) {
     const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
@@ -56,5 +48,5 @@ const PL = (() => {
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
-  return { esc, html, raw, api, toast, amountsText, download };
+  return { esc, html, raw, api, toast, download };
 })();

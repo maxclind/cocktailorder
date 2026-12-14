@@ -4,7 +4,7 @@ Planen, bestellen, ausgeben: lokal betriebene Browser-Anwendung für Veranstaltu
 
 Erster Einsatz: Messestand von **verdigado eG** und **netzbegrünung e.V.** Die Anwendung lässt sich für weitere Organisationen und Veranstaltungen duplizieren.
 
-Die Software hieß bis Version 1.18.1 „Cocktailbestellung“. Repository (`cocktailorder`), Ordnernamen, der Raspberry-Pi-Dienst `cocktailbestellung.service`, Datenpfade und gespeicherte Schlüssel heißen weiter wie bisher, damit bestehende Installationen ohne Umbau weiterlaufen.
+Die Software hieß bis Version 1.20.0 „Cocktailbestellung“. Repository (`cocktailorder`), Ordnernamen, der Raspberry-Pi-Dienst `cocktailbestellung.service`, Datenpfade und gespeicherte Schlüssel heißen weiter wie bisher, damit bestehende Installationen ohne Umbau weiterlaufen.
 
 ## Schnellstart
 
@@ -79,7 +79,7 @@ Snacks, Speisen und Fanartikel werden wie Drinks angelegt (Art „Snack“, „S
 
 ## Planung: Rezepte und Kalkulation
 
-Die **Planung** ist ein eigenes Programm mit eigener Datenbank (`data/planung/planung.sqlite`): Start mit `planung.bat` bzw. `./planung.sh`, dann `http://127.0.0.1:8090/` (nur auf diesem Rechner). Sie läuft **nie gleichzeitig** mit dem Veranstaltungsserver; beide belegen beim Start dieselbe Sperre. Sie hält Rezepte und Zukaufware mit Kalkulation (Wareneinsatz, Netto, Kartengebühr, Deckungsbeitrag, Quote, Preisvorschlag). Zur Veranstaltung gehen Rezepte nur als Datei: **Veranstaltungspaket** herunterladen und in der Administration unter „Drinks & Kategorien“ importieren, solange die Veranstaltung ein Entwurf ist. Zurück liest die Planung die Datei „Veranstaltung exportieren“. Das Dateiformat steht in `vertrag/paket.js`. Details in der Hilfe („Planung: Rezepte und Kalkulation“) und in docs/ANNAHMEN.md.
+Die **Planung** ist ein eigenes Programm mit eigener Datenbank (`data/planung/planung.sqlite`): Start mit `planung.bat` bzw. `./planung.sh`, dann `http://127.0.0.1:8090/` (nur auf diesem Rechner). Sie läuft **nie gleichzeitig** mit dem Veranstaltungsserver; beide belegen beim Start dieselbe Sperre. Sie hält Rezepte und Zukaufware mit Kalkulation (Wareneinsatz, Netto, Kartengebühr, Deckungsbeitrag, Quote, Preisvorschlag). Zutaten haben eine Grundeinheit (ml, g, Stück), eigene Portionen wie „Sprühstoß“, mehrere Einkaufsquellen und einen Kalkulationspreis (aus einer Quelle oder von Hand); Preise lassen sich als CSV mit Vorschau importieren. Rezepte haben Zubereitung, Werkzeug und zwei Eiszeilen (im Glas, zum Mixen; nur für Bar und Kalkulation). Aus Allergenen, Zusatzstoff-Hinweisen (z. B. „chininhaltig“) und % vol der Zutaten rechnet die Planung, was Gäste sehen. Zur Veranstaltung gehen Rezepte nur als Datei: **Veranstaltungspaket** herunterladen und in der Administration unter „Drinks & Kategorien“ importieren, solange die Veranstaltung ein Entwurf ist. Zurück liest die Planung die Datei „Veranstaltung exportieren“. Das Dateiformat steht in `vertrag/paket.js`. Details in der Hilfe („Planung: Rezepte und Kalkulation“) und in docs/ANNAHMEN.md.
 
 ## Cocktailmaschine (vorbereitet)
 
@@ -125,7 +125,7 @@ node test/e2e.abholung.browser.js     # QR-Code „Bestellung am Handy verfolgen
 node test/e2e.maschine.browser.js     # Cocktailmaschine (nachgebaut): Auswahl, Warteschlange, Flaschenwechsel, Rangliste
 node test/e2e.warenkorb.browser.js    # Warenkorb: Drink und Snack in einer Bestellung
 node test/e2e.sumup.browser.js       # SumUp-Terminal (nachgebaute SumUp-API): koppeln und kassieren
-node test/e2e.planung.browser.js     # Planung (eigenes Programm): Rezept, Paket herunterladen, Import mit Vorschau
+node test/e2e.planung.browser.js     # Planung (eigenes Programm): CSV-Preise, Zutat mit Portion, Rezept, Paket, Import mit Vorschau
 ```
 
 Der Browser-Durchlauf deckt Einrichten, Sponsor-Vorschau, Öffnen, iPad-Bestellung, Bar, Monitor, Ausgabe, Handybestellung mit Live-Status, Ausverkauft, Netzabbruch beim Absenden ohne Doppelbestellung, Annahmepause, Auswertung und Duplizieren ab.

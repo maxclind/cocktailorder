@@ -1,6 +1,6 @@
 {
   "name": "thekenwerk",
-  "version": "1.18.0",
+  "version": "1.20.1",
   "private": true,
   "license": "GPL-3.0-or-later",
   "description": "Lokal betriebene Bestell-App für gesponserte Drinks am Messestand",
