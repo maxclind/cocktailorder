@@ -2,6 +2,15 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.22.0 – 2026-12-14
+Rabatte für bevorzugte Gruppen (Etappe 2 des Produktkatalog-Konzepts; Max 2026-12-14: „Rabatte bitte bauen“).
+- **Neue Grundentscheidung „Rabatte für bevorzugte Gruppen“** (braucht „Auch kostenpflichtige Artikel“ und „★ Bevorzugte Gruppen“). Aus = kein Rabatt, Einstellungen bleiben gespeichert.
+- **Rabatt in % je Gruppe**, wahlweise nur für bestimmte Artikelarten und nur für Artikel bestimmter Verkäufer (der Verkäufer trägt den Rabatt). Artikel lassen sich mit „Rabattfähig“ ausnehmen.
+- **Berechnung beim Bestellen** je Position, nur im Zeitfenster der Gruppe, nie auf Pfand oder kostenlose Artikel. Die Position speichert den gezahlten Preis und dazu Listenpreis, Rabatt, Prozentsatz, Bezeichnung und Gruppe. Spätere Änderungen wirken nicht zurück. Auch an der Theke, wenn die Gruppe gewählt ist.
+- **Gäste** mit Code oder Gruppenlink sehen den rabattierten Preis mit „statt“ und Grund, auch im Warenkorb und beim Bestätigen. Die Bar zeigt beim Betrag den Rabatt mit Grund („−25 % Mitglied: 1,50 € weniger“).
+- **Umsatz-Export** mit drei neuen Spalten am Ende: Listenpreis brutto, Rabatt brutto, Rabattgrund. **Summen** mit neuer letzter Spalte „Gewährte Rabatte brutto“. Beleg zeigt Listenpreis und Rabatt; die SumUp-Beschreibung beginnt mit „M-001 (−25 % Mitglied):“. DATEV bucht wie bisher den gezahlten Betrag. Auswertung: gewährte Rabatte je Gruppe.
+- **Prüfung:** Fehler bei Rabatt außerhalb 0–100 %, Hinweis, wenn kein Artikel zum Rabatt passt, und wenn der Preis nach Rabatt netto unter dem Einkaufspreis liegt (§ 10 Abs. 5 UStG, Steuerberatung).
+
 ## 1.21.0 – 2026-12-14
 Planung, Etappe 3: Warenkorb und Verbrauch (Max 2026-12-13: hin Kalkulation und Warenkorb, zurück Restmengen zählen und mit dem Warenkorb vergleichen, als Datei; Stückzahl von Hand mit Vorschlag aus Verkaufszahlen; Max 2026-12-14: „PR 25 mergen, dann Etappe 3“).
 - **Warenkorb in der Planung:** Unter „Veranstaltungspaket und Warenkorb“ je ausgewähltem Rezept eine **Stückzahl** eintragen. Die Planung rechnet den Bedarf je Zutat, Material (auch Mehrweg-Gläser, die mitmüssen) und Zukaufware, schlägt eine **Reserve** (Standard 10 %) und beim Eis einen **Eis-Zuschlag** für Schmelzen (Standard 20 %) auf und rundet auf **ganze Gebinde** auf („7 × 700 ml“, „12 × 2 kg“). Dazu die Einkaufskosten. Der Warenkorb geht mit ins Paket.

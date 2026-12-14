@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.21.0',
+    version: '1.22.0',
     topics: [
       {
         id: 'start',
@@ -44,6 +44,7 @@ In Bar und Administration oben rechts „Ansicht wechseln“. Auf Monitor und G�
 Ganz oben unter „Grunddaten & Einstieg“ legst du fest, welche Möglichkeiten die Veranstaltung braucht:
 - **Auch kostenpflichtige Artikel** (aus = alles kostenlos und gesponsert)
 - **★ Bevorzugte Gruppen** (Mitglieder, Ehrengäste, Zeitfenster)
+- **Rabatte für bevorzugte Gruppen** (z. B. 25 % für Vereinsmitglieder; nur mit kostenpflichtigen Artikeln und bevorzugten Gruppen)
 - **Freiwillige Spende**
 - **Mehrere Ausgabestationen** (z. B. Bar und Snacktheke)
 - **Rezepte mit CocktailBerry austauschen** (Zutaten mit Mengen in ml, Import und Export)
@@ -112,7 +113,15 @@ Mit dem Haken „In diesem Zeitfenster bestellen nur bevorzugte Gruppen“ oder 
 ## Mengen
 - **Drinks pro Bestellung:** z. B. 2, damit jemand einen Gast zum Gespräch einladen kann.
 - **Höchstzahl:** pro Person (persönliche Codes) bzw. pro Handy (Gruppenlink) für die ganze Veranstaltung.
-- **Auch während einer Annahmepause** bestellen.`,
+- **Auch während einer Annahmepause** bestellen.
+
+## Rabatt
+Mit der Grundentscheidung **Rabatte für bevorzugte Gruppen** hat jede Gruppe ein Feld **Rabatt in %** (z. B. 25 für Vereinsmitglieder, 0 = kein Rabatt). Dazu wählbar: nur bestimmte **Artikelarten** (z. B. nur Getränke) und nur Artikel bestimmter **Verkäufer**. Den Rabatt trägt der Verkäufer des Artikels, also nur Verkäufer ankreuzen, die zugestimmt haben.
+- Der Rabatt gilt nur, solange die Gruppe bevorzugt ist (im Zeitfenster), nur auf Artikel mit Preis und nie auf das **Pfand**. Einzelne Artikel lassen sich unter „Drinks & Kategorien“ mit **Rabattfähig** ausnehmen.
+- Gäste mit Code oder Gruppenlink sehen am Handy den rabattierten Preis („4,50 € statt 6,00 € (−25 % Mitglied)“). An der Theke gilt der Rabatt, sobald die Gruppe bei der Bestellung gewählt ist.
+- Der Server rechnet den Rabatt beim Bestellen je Position aus und schreibt ihn fest. Spätere Änderungen am Prozentsatz ändern bestehende Bestellungen nicht.
+- Umsatz ist der **gezahlte Preis**. Der Umsatz-Export zeigt zusätzlich Listenpreis, Rabatt und Rabattgrund, die Summen-Datei die gewährten Rabatte je Verkäufer und Steuersatz. DATEV bucht den gezahlten Betrag. Beleg und SumUp-Beschreibung nennen den Rabatt.
+- Die Prüfung warnt, wenn der Preis nach Rabatt netto unter dem Einkaufspreis liegt: Bei Mitgliedern kann dann die Mindestbemessungsgrundlage (§ 10 Abs. 5 UStG) greifen. Rabatte für Mitglieder bitte mit der Steuerberatung abstimmen, auch wegen der Gemeinnützigkeit.`,
       },
       {
         id: 'mitglieder',

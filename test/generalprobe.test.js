@@ -80,7 +80,7 @@ test('Erstattung kurz nach der SumUp-Zahlung bleibt erstattet', async (t) => {
   const sums = (await staff('GET', `/api/admin/events/${ev.id}/umsaetze-summen.csv`)).data;
   const row = sums.split(/\r?\n/).find((l) => l.includes(';7;'));
   assert.ok(row, sums);
-  assert.match(row, /;"0,00";.*;"2,50"$/, row);
+  assert.match(row, /;"0,00";.*;"2,50";"0,00"$/, row);
 });
 
 test('Mehrere Verkäufer: mit gemeinsamem SumUp-Konto am Terminal kassieren', async (t) => {
