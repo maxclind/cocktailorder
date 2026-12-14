@@ -2,6 +2,12 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.21.1 – 2026-12-14
+Befunde aus der Prüfung im SumUp-Sandbox-Konto (Max 2026-12-14):
+- **Abgleich nach einem Abbruch beim Kassieren findet Terminal-Zahlungen:** Der Server fragt dafür jetzt die Zahlungsliste des Händlerkontos (`/v2.1/merchants/…/transactions/history`) ab. Die bisher genutzte Liste (`/v0.1/me/transactions/history`) enthielt in der Sandbox keine einzige Terminal-Zahlung. Zahlungen, deren Terminal-Vorgang zu einer anderen Bestellung gehört, werden nie zugeordnet; Erstattungen in der Liste zählen nicht.
+- **Storniert, aber bezahlt:** Kommt eine Kartenzahlung erst nach dem Storno an, zeigt die Bar an der stornierten Bestellung „Storniert, aber bezahlt: Geld erstatten, dann festhalten“. Vorher stand dort nur „bezahlt“.
+- Bestätigt: Die Prüfung vor jeder Pfanderstattung (wie viel SumUp schon erstattet hat) rechnet mit den Daten der Sandbox richtig, auch bei zwei Teilerstattungen auf dieselbe Zahlung.
+
 ## 1.21.0 – 2026-12-14
 Planung, Etappe 3: Warenkorb und Verbrauch (Max 2026-12-13: hin Kalkulation und Warenkorb, zurück Restmengen zählen und mit dem Warenkorb vergleichen, als Datei; Stückzahl von Hand mit Vorschlag aus Verkaufszahlen; Max 2026-12-14: „PR 25 mergen, dann Etappe 3“).
 - **Warenkorb in der Planung:** Unter „Veranstaltungspaket und Warenkorb“ je ausgewähltem Rezept eine **Stückzahl** eintragen. Die Planung rechnet den Bedarf je Zutat, Material (auch Mehrweg-Gläser, die mitmüssen) und Zukaufware, schlägt eine **Reserve** (Standard 10 %) und beim Eis einen **Eis-Zuschlag** für Schmelzen (Standard 20 %) auf und rundet auf **ganze Gebinde** auf („7 × 700 ml“, „12 × 2 kg“). Dazu die Einkaufskosten. Der Warenkorb geht mit ins Paket.

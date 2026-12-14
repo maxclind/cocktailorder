@@ -81,6 +81,15 @@ test('unklarer Terminal-Start und unklare Erstattung werden bei SumUp geklärt',
   fake.st.history[0].timestamp = vor(4 * 60 * 1000 - 1000);
   await app.sumupAbgleich();
   assert.equal((await app.repo.getOrder(o.id)).payment.status, 'open');
+  // Erstattungen in der Liste (type REFUND) und Zahlungen, deren client_transaction_id zu einer anderen Bestellung gehört, zählen nicht
+  const fremd = await neu('t4');
+  await aendern(fremd.id, (pp) => { pp.clientTransactionId = 'ctx-fremd'; pp.attempts = [...(pp.attempts || []), { at: vor(60000), status: 'pending', method: 'sumup_cloud', clientTransactionId: 'ctx-fremd' }]; });
+  fake.st.history.push({ id: 'tid-f', transaction_code: 'TXF', client_transaction_id: 'ctx-fremd', amount: 5, status: 'SUCCESSFUL', type: 'PAYMENT', timestamp: vor(4 * 60 * 1000 - 1000) });
+  fake.st.history.push({ id: '12007333526', transaction_id: 'tid-x', transaction_code: 'TXR', amount: 5, status: 'REFUNDED', type: 'REFUND', timestamp: vor(4 * 60 * 1000 - 1000) });
+  await aendern(o.id, (pp) => { pp.terminalStart = { at: vor(4 * 60 * 1000), readerId: 'rdr_1', amountCents: 500, unclear: true }; });
+  await app.sumupAbgleich();
+  stored = await app.repo.getOrder(o.id);
+  assert.deepEqual([stored.payment.status, stored.payment.attempts.at(-1).status], ['open', 'terminal_no_payment']);
 
   // 3) Pfanderstattung: Antwort verloren, SumUp hat erstattet → nach dem Abgleich gebucht
   const paid = await neu('p1');
