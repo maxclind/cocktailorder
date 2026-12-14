@@ -64,6 +64,7 @@ Optionen: `--port 8080`, `--host 0.0.0.0`, `--data ./data`, `--admin-password �
 * **Zugang:** *persönliche Codes* aus den Mitgliederlisten (Link `…/m?mitglied=CODE`), eingeschränkt auf bestimmte Organisationen und optional nur mit Zusage, oder ein *Gruppenlink* `…/m?gruppe=CODE` für alle, z. B. eine BAG, die sich am Stand trifft.
 * **Wann:** ganze Veranstaltung oder ein Zeitfenster, optional *exklusiv* (dann bestellen am iPad und Handy nur bevorzugte Gruppen; andere sehen einen Hinweis, der Monitor kündigt es an). Zusätzlich eigene exklusive Zeitfenster. Die Theke kann immer bestellen.
 * **Mengen:** Drinks pro Bestellung (z. B. 2 für einen Gesprächsgast), Höchstzahl pro Person bzw. Handy, Bestellen während der Pause.
+* **Rabatt (ab 1.22.0):** mit der Grundentscheidung „Rabatte für bevorzugte Gruppen“ je Gruppe ein Rabatt in % (z. B. 25 % für Vereinsmitglieder), optional nur für bestimmte Artikelarten und Verkäufer. Gilt im Zeitfenster der Gruppe, nie auf Pfand, wird beim Bestellen festgeschrieben und erscheint in Umsatz-Export, Summen, Beleg und SumUp-Beschreibung.
 * **★ Mitgliederlisten** (für alle Veranstaltungen): Personen mit Organisation, Mitgliedsnummer und Code anlegen oder per CSV importieren (Abgleich Organisation + Mitgliedsnummer), Zusagen pro Veranstaltung, Export „Nur Zusagen mit Links“ für die Serienmail, Mailvorlagen mit Hinweis „nicht übertragbar“. Sperren oder „Neuer Code“ wirkt sofort.
 * Alte Einstellungen (Mitgliederbestellung, Ehrengäste) werden beim Start automatisch in Gruppen umgewandelt.
 

@@ -21,7 +21,7 @@
         ${s.taxId ? html`<p class="small muted">Steuernummer/USt-IdNr.: ${s.taxId}</p>` : ''}
         <table class="receipt-table">
           <thead><tr><th>Menge</th><th>Artikel</th><th class="num">Einzelpreis</th><th class="num">Betrag</th><th class="num">USt</th></tr></thead>
-          <tbody>${s.lines.map((l) => html`<tr><td>${l.quantity}×</td><td>${l.name}</td><td class="num">${money(l.unitCents)}</td><td class="num">${money(l.totalCents)}</td><td class="num">${pct(l.vatRate)}</td></tr>`)}</tbody>
+          <tbody>${s.lines.map((l) => html`<tr><td>${l.quantity}×</td><td>${l.name}${l.discountCents > 0 ? html`<div class="small muted">Listenpreis ${money(l.listPriceCents)}, ${l.discountLabel}</div>` : ''}</td><td class="num">${money(l.unitCents)}</td><td class="num">${money(l.totalCents)}</td><td class="num">${pct(l.vatRate)}</td></tr>`)}</tbody>
           <tfoot><tr><th colspan="3">Summe</th><th class="num">${money(s.totalCents)}</th><th></th></tr></tfoot>
         </table>
         ${s.vat.length ? html`<p class="small muted">${s.vat.map((v) => (v.vatRate == null ? `ohne Steuersatz: ${money(v.grossCents)}` : `enthält ${pct(v.vatRate)} USt ${money(v.vatCents)} auf netto ${money(v.netCents)}`)).join(' · ')}</p>` : ''}

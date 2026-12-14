@@ -13,7 +13,7 @@
     { id: 'perDrink', title: 'Sponsoren pro Drink festlegen', help: 'Jeder Drink bekommt eine oder mehrere Organisationen.' },
   ];
   // Leerer Drink (gleiche Felder wie emptyDrink im Server)
-  const newDrink = () => ({ id: `drk_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: '', categoryId: state.draft && state.draft.categories[0] ? state.draft.categories[0].id : null, shortDescription: '', ingredients: [], allergens: '', alcoholFree: false, alcoholNote: '', imageUrl: '', story: '', recipe: { amounts: '', steps: '', garnish: '', glass: '', items: [] }, status: 'hidden', soldOut: false, sponsorOrgIds: [], kind: 'drink', stationId: 'bar', stock: null, initialStock: null, priceCents: null, vatRate: null, sellerOrgId: null, maxPerOrder: null, allergenCodes: [], additiveCodes: [], depositCents: null, barcode: '', catalogId: null, catalogRev: null, costCents: null });
+  const newDrink = () => ({ id: `drk_${CB.uuid().replace(/-/g, '').slice(0, 12)}`, name: '', categoryId: state.draft && state.draft.categories[0] ? state.draft.categories[0].id : null, shortDescription: '', ingredients: [], allergens: '', alcoholFree: false, alcoholNote: '', imageUrl: '', story: '', recipe: { amounts: '', steps: '', garnish: '', glass: '', items: [] }, status: 'hidden', soldOut: false, sponsorOrgIds: [], kind: 'drink', stationId: 'bar', stock: null, initialStock: null, priceCents: null, vatRate: null, sellerOrgId: null, maxPerOrder: null, allergenCodes: [], additiveCodes: [], depositCents: null, barcode: '', catalogId: null, catalogRev: null, costCents: null, discountable: true });
   const CBY = window.CB_COCKTAILBERRY;
   // Rezeptzeilen geändert → Mengentext für die Bar neu erzeugen
   const syncRecipeText = (dr) => { if (dr.recipe && (dr.recipe.items || []).length) dr.recipe.amounts = CBY.amountsText(dr.recipe.items); };
@@ -26,7 +26,7 @@
   // Grundentscheidungen der Veranstaltung (Grunddaten, ganz oben). Spende nutzt settings.donation.enabled.
   const feat = (d = state.draft) => {
     const f0 = (d && d.settings && d.settings.features) || {};
-    return { paid: !!f0.paid, groups: !!f0.groups, stations: !!f0.stations, cocktailberry: !!f0.cocktailberry, machine: !!f0.machine, donation: !!(d && d.settings && d.settings.donation && d.settings.donation.enabled) };
+    return { paid: !!f0.paid, groups: !!f0.groups, stations: !!f0.stations, cocktailberry: !!f0.cocktailberry, machine: !!f0.machine, discounts: !!f0.discounts && !!f0.paid && !!f0.groups, donation: !!(d && d.settings && d.settings.donation && d.settings.donation.enabled) };
   };
   // Bereiche, die nur bei eingeschalteter Grundentscheidung in der Navigation stehen
   const SECTION_FEATURE = { groups: 'groups', donation: 'donation', machine: 'machine' };
@@ -360,6 +360,7 @@
           <label class="check"><input type="checkbox" data-bind="settings.donation.enabled" data-rerender ${d.settings.donation.enabled ? 'checked' : ''}> <span><strong>Freiwillige Spende</strong> <small class="muted">Spendenmöglichkeiten nach der Bestellung.</small></span></label>
           <label class="check"><input type="checkbox" data-bind="settings.features.cocktailberry" data-rerender ${d.settings.features.cocktailberry ? 'checked' : ''}> <span><strong>Rezepte mit CocktailBerry austauschen</strong> <small class="muted">Zutaten mit Mengen in ml, Import und Export für Cocktailmaschinen mit CocktailBerry.</small></span></label>
           <label class="check"><input type="checkbox" data-bind="settings.features.machine" data-rerender ${d.settings.features.machine ? 'checked' : ''}> <span><strong>Cocktailmaschine und Zutatenbestand</strong> <small class="muted">Warteschlange für eine CocktailBerry-Maschine (oder eine nachgebaute zum Testen), Größe und Stärke für Gäste, Bestand pro Zutat mit Hinweis „Flasche wechseln“.</small></span></label>
+          <label class="check"><input type="checkbox" data-bind="settings.features.discounts" data-rerender ${d.settings.features.discounts ? 'checked' : ''} ${d.settings.features.paid && d.settings.features.groups ? '' : 'disabled'}> <span><strong>Rabatte für bevorzugte Gruppen</strong> <small class="muted">z. B. 25 % für Vereinsmitglieder auf Artikel mit Preis. ${d.settings.features.paid && d.settings.features.groups ? 'Rabatt je Gruppe unter „★ Bevorzugte Gruppen“.' : 'Braucht „Auch kostenpflichtige Artikel“ und „★ Bevorzugte Gruppen“.'}</small></span></label>
           <label class="check"><input type="checkbox" data-bind="settings.features.stations" data-rerender ${d.settings.features.stations ? 'checked' : ''}> <span><strong>Mehrere Ausgabestationen</strong> <small class="muted">z. B. Bar und Snacktheke, mit Stationsfilter an der Bar.</small></span></label>
         </div>
       </section>
@@ -562,6 +563,7 @@
             ${fe.paid ? f('Barcode (freiwillig)', text(`drinks.#${dr.id}.barcode`, 'maxlength="40" inputmode="numeric" placeholder="z. B. EAN vom Etikett"'), 'Für den Barcode-Scanner an der Theke: Scannen legt den Artikel in die Thekenbestellung.') : ''}
             ${fe.stations ? f('Station', select(`drinks.#${dr.id}.stationId`, stationOpts, { empty: false }), 'Wo der Artikel zubereitet bzw. ausgegeben wird.') : ''}
             ${fe.machine && (dr.kind || 'drink') === 'drink' ? html`<div class="f"><label class="check"><input type="checkbox" data-bind="drinks.#${dr.id}.viaMachine" ${dr.viaMachine !== false ? 'checked' : ''}> Mixt die Maschine</label><small>Nur mit Zutaten und Mengen. Aus: die Bar mixt von Hand.</small></div>` : ''}
+            ${fe.discounts && dr.priceCents > 0 ? html`<div class="f">${check(`drinks.#${dr.id}.discountable`, 'Rabattfähig')}<small>Gruppenrabatte gelten für diesen Artikel. Aus z. B. für Artikel mit fester Preisbindung.</small></div>` : ''}
             ${f('Höchstens pro Bestellung', num(`drinks.#${dr.id}.maxPerOrder`, 'min="1" placeholder="ohne Grenze"'))}
             ${f('Startbestand für neue Veranstaltungen', num(`drinks.#${dr.id}.initialStock`, 'min="0" placeholder="unbegrenzt"'), 'Wird beim Duplizieren als Bestand gesetzt.')}
             ${dr.kind === 'merch' ? '' : html`<div class="f wide"><span>Allergene (LMIV, zusätzlich zum Freitext)${['snack', 'food'].includes(dr.kind) ? ' · Pflicht bei Speisen' : ''}</span><div class="row" style="flex-wrap:wrap;gap:.2rem .9rem">${ALLERGENS.map((a) => html`<label class="check"><input type="checkbox" data-allergen="${dr.id}" value="${a.id}" ${(dr.allergenCodes || []).includes(a.id) ? 'checked' : ''}> ${a.name}</label>`)}</div></div>`}
@@ -730,6 +732,21 @@
     return { total: list.length, confirmed: list.filter((m) => m.eventRsvp === 'confirmed').length };
   }
 
+  // Rabatt einer bevorzugten Gruppe (Grundentscheidung „Rabatte für bevorzugte Gruppen“)
+  function groupDiscountFields(g, p) {
+    const d = state.draft;
+    const kinds = g.discountKinds || [];
+    const sellers = g.discountSellerOrgIds || [];
+    const pct = Number(g.discountPercent) || 0;
+    const hits = pct > 0 ? d.drinks.filter((x) => x.status === 'published' && x.priceCents > 0 && x.discountable !== false && (!kinds.length || kinds.includes(x.kind || 'drink')) && (!sellers.length || sellers.includes(x.sellerOrgId))) : [];
+    const ex = hits[0];
+    return html`<div class="f wide"><span>Rabatt</span><small>Gilt nur für Artikel mit Preis, nie für Pfand oder gesponserte Artikel. Den Rabatt trägt der Verkäufer des Artikels.</small></div>
+      ${f('Rabatt in %', num(`${p}.discountPercent`, 'min="0" max="100" step="0.5" placeholder="0 = kein Rabatt" data-rerender'), ex ? `Beispiel: ${ex.name} ${euroIn(ex.priceCents)} € → ${euroIn(ex.priceCents - Math.round((ex.priceCents * pct) / 100))} €. Gilt für ${hits.length} Artikel.` : pct > 0 ? 'Gilt zurzeit für keinen veröffentlichten Artikel mit Preis.' : '')}
+      <div class="f wide"><span>Nur für diese Artikelarten</span><div class="row" style="flex-wrap:wrap;gap:.25rem 1rem">${KINDS.map((k) => html`<label class="check"><input type="checkbox" data-groupdisc="${g.id}" data-field="discountKinds" value="${k.id}" ${kinds.includes(k.id) ? 'checked' : ''}> ${k.label}</label>`)}</div><small>Nichts angehakt = alle Arten.</small></div>
+      <div class="f wide"><span>Nur für Artikel dieser Verkäufer</span><div class="row" style="flex-wrap:wrap;gap:.25rem 1rem">${d.organizations.map((o) => html`<label class="check"><input type="checkbox" data-groupdisc="${g.id}" data-field="discountSellerOrgIds" value="${o.id}" ${sellers.includes(o.id) ? 'checked' : ''}> ${o.name || '(ohne Namen)'}</label>`)}</div><small>Nichts angehakt = alle. Gewährt z. B. netzbegrünung den Mitgliedern Rabatt, nur netzbegrünung anhaken, sonst trägt ihn auch verdigado.</small></div>
+      <p class="small muted wide" style="grid-column:1/-1;margin:0">Steuerlich: Rabatte für Vereinsmitglieder vor dem ersten Einsatz mit der Steuerberatung klären (Mindestbemessungsgrundlage, Gemeinnützigkeit). Die Prüfung warnt, wenn der rabattierte Netto-Preis unter dem Wareneinsatz liegt.</p>`;
+  }
+
   function viewGroups() {
     const d = state.draft;
     d.settings.priorityGroups = d.settings.priorityGroups || [];
@@ -774,6 +791,7 @@
             ${f('Drinks pro Bestellung', num(`${p}.drinksPerOrder`, 'min="1" max="4"'), '2 = man kann einen Gast zum Gespräch auf einen Drink einladen.')}
             ${f(g.access === 'link' ? 'Höchstzahl pro Handy' : 'Höchstzahl pro Person', num(`${p}.maxDrinksPerEvent`, 'min="1" placeholder="unbegrenzt"'), 'Für die ganze Veranstaltung. Leer = unbegrenzt, Stornos zählen nicht.')}
             <div class="f wide">${check(`${p}.allowWhenPaused`, 'Auch während einer Annahmepause bestellen')}</div>
+            ${feat().discounts ? groupDiscountFields(g, p) : ''}
             ${f('Begrüßung am Handy', area(`${p}.welcomeText`, 'rows="2" maxlength="300"'), '', true)}
           </div>
         </div>`;
@@ -1371,7 +1389,7 @@ Bis bald am Stand!`;
         <div class="card kpi"><div class="v">${st.byStatus.cancelled}</div><div class="l">storniert</div></div>
         <div class="card kpi"><div class="v">${fmtDur(st.medianSecondsToReady)}</div><div class="l">Median Bestellung → abholbereit</div></div>
         <div class="card kpi"><div class="v">${fmtDur(st.medianSecondsReadyToPickup)}</div><div class="l">Median abholbereit → ausgegeben</div></div>
-        ${(st.byPriorityGroup || []).map((g) => html`<div class="card kpi"><div class="v">${g.orders}</div><div class="l">★ ${g.name} (${g.drinks} Drinks)</div></div>`)}
+        ${(st.byPriorityGroup || []).map((g) => html`<div class="card kpi"><div class="v">${g.orders}</div><div class="l">★ ${g.name} (${g.drinks} Drinks${g.discountCents ? `, Rabatte ${eur(g.discountCents)}` : ''})</div></div>`)}
         ${Object.keys(st.byKind || {}).filter((k) => k !== 'drink').map((k) => html`<div class="card kpi"><div class="v">${st.byKind[k]}</div><div class="l">${({ snack: 'Snacks', food: 'Speisen', merch: 'Fanartikel' })[k] || k}</div></div>`)}
         ${(feat(d).paid ? st.revenueBySeller || [] : []).map((r) => html`<div class="card kpi"><div class="v">${new Intl.NumberFormat('de-DE', { style: 'currency', currency: (d.settings && d.settings.currency) || 'EUR' }).format(r.paidCents / 100)}</div><div class="l">Einnahmen ${r.name || 'ohne Verkäufer'}${r.openCents ? ` · offen ${new Intl.NumberFormat('de-DE', { style: 'currency', currency: (d.settings && d.settings.currency) || 'EUR' }).format(r.openCents / 100)}` : ''}</div></div>`)}
         ${st.costs ? html`<div class="card kpi"><div class="v">${eur(st.costs.costCents)}</div><div class="l">Wareneinsatz laut Kalkulation${st.costs.freeCostCents ? `, davon kostenlos/gesponsert ${eur(st.costs.freeCostCents)}` : ''}</div></div>` : ''}
@@ -1581,6 +1599,16 @@ Bis bald am Stand!`;
         if (el.checked) set.add(el.value); else set.delete(el.value);
         dr.allergenCodes = [...set];
         changed();
+      }
+      return;
+    }
+    if (el.dataset.groupdisc) {
+      const g = state.draft.settings.priorityGroups.find((x) => x.id === el.dataset.groupdisc);
+      if (g) {
+        const set = new Set(g[el.dataset.field] || []);
+        if (el.checked) set.add(el.value); else set.delete(el.value);
+        g[el.dataset.field] = [...set];
+        changed({ rerender: true });
       }
       return;
     }

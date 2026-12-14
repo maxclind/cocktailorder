@@ -237,7 +237,7 @@
 
   // Preisangabe (Endpreis inkl. MwSt.) und Menge
   function priceLine(d) {
-    const parts = [d.priceText, d.volume, d.depositText].filter(Boolean);
+    const parts = [priceTextOf(d), d.volume, d.depositText].filter(Boolean);
     return parts.length ? html`<div class="drink-price">${parts.join(' · ')}</div>` : '';
   }
   // Pflichthinweise über der Karte: nur Kartenzahlung, Jugendschutz
@@ -454,7 +454,17 @@
     return '';
   }
   const money = (cents) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: ev().currency || 'EUR' }).format((cents || 0) / 100);
-  const cartTotal = () => state.cart.reduce((n, x) => n + ((drinkById(x.id) || {}).priceCents || 0) + ((drinkById(x.id) || {}).depositCents || 0), 0);
+  // Rabatt der bevorzugten Gruppe (nur im Zeitfenster; der Server rechnet beim Bestellen genauso)
+  const discountOf = (d) => {
+    if (!d || !d.priceCents || !privileged()) return null;
+    const dc = accGroup().discount;
+    const cents = dc && dc.prices ? dc.prices[d.id] : null;
+    return cents == null || cents >= d.priceCents ? null : { cents, label: dc.label };
+  };
+  const payPrice = (d) => { const r = discountOf(d); return r ? r.cents : ((d && d.priceCents) || 0); };
+  // Preistext mit Rabatt: „4,50 € statt 6,00 € (−25 % Mitglied)“
+  const priceTextOf = (d) => { const r = discountOf(d); return r ? `${money(r.cents)} statt ${d.priceText} (${r.label})` : d.priceText; };
+  const cartTotal = () => state.cart.reduce((n, x) => { const d = drinkById(x.id) || {}; return n + payPrice(d) + (d.depositCents || 0); }, 0);
   function choiceLabelOf(d, c) {
     if (!c) return '';
     const o = choiceOptions(d);
@@ -486,7 +496,7 @@
         const d = drinkById(x.id);
         if (!d) return '';
         const label = choiceLabelOf(d, x.choice);
-        return html`<li class="cart-line"><div><strong>${d.name}</strong>${label ? html` <span class="choice-text">${label}</span>` : ''}${d.soldOut ? html` <span class="pill pill-danger">ausverkauft</span>` : ''}<div class="small muted">${d.priceText || d.depositText ? [d.priceText, d.volume, d.depositText].filter(Boolean).join(' · ') : d.sponsorLine}</div></div>
+        return html`<li class="cart-line"><div><strong>${d.name}</strong>${label ? html` <span class="choice-text">${label}</span>` : ''}${d.soldOut ? html` <span class="pill pill-danger">ausverkauft</span>` : ''}<div class="small muted">${d.priceText || d.depositText ? [priceTextOf(d), d.volume, d.depositText].filter(Boolean).join(' · ') : d.sponsorLine}</div></div>
           <button type="button" class="btn btn-sm btn-ghost" data-act="cart-remove" data-index="${i}" aria-label="${d.name} entfernen">Entfernen</button></li>`;
       })}</ul>
       ${total ? html`<p class="cart-total">Zu zahlen: <strong>${money(total)}</strong><br><span class="small muted">Bezahlt wird an der Theke, nur mit Karte oder Handy.</span>${state.cart.some((x) => (drinkById(x.id) || {}).depositCents > 0) ? html`<br><span class="small muted deposit-hint">♻️ Pfand gibt es nur auf die Karte zurück, mit der bezahlt wurde. Die Gutschrift kann einige Tage dauern.</span>` : ''}</p>` : ''}
@@ -573,7 +583,7 @@
       <p style="font-size:1.6rem;font-weight:800;margin:.25rem 0">${d.name}</p>
       ${choiceLabel(d) ? html`<p class="choice-text" style="font-size:1.2rem;margin:0 0 .5rem">${choiceLabel(d)}</p>` : ''}
       ${sponsorBlock(d, { big: true })}
-      ${d.priceText || d.depositText ? html`<p class="cart-total">Zu zahlen: <strong>${d.priceCents ? money((d.priceCents || 0) + (d.depositCents || 0)) : d.depositText}</strong>${d.priceCents && d.depositCents ? html` <span class="small muted">(${d.priceText} + ${money(d.depositCents)} Pfand)</span>` : ''}${d.volume ? html` <span class="small muted">· ${d.volume}</span>` : ''}<br><span class="small muted">Bezahlt wird an der Theke, nur mit Karte oder Handy.</span>${d.depositCents > 0 ? html`<br><span class="small muted deposit-hint">♻️ Pfand gibt es nur auf die Karte zurück, mit der bezahlt wurde. Die Gutschrift kann einige Tage dauern.</span>` : ''}</p>` : ''}
+      ${d.priceText || d.depositText ? html`<p class="cart-total">Zu zahlen: <strong>${d.priceCents ? money(payPrice(d) + (d.depositCents || 0)) : d.depositText}</strong>${d.priceCents && d.depositCents ? html` <span class="small muted">(${money(payPrice(d))} + ${money(d.depositCents)} Pfand)</span>` : ''}${discountOf(d) ? html` <span class="small muted discount-hint">statt ${d.priceText}, ${discountOf(d).label}</span>` : ''}${d.volume ? html` <span class="small muted">· ${d.volume}</span>` : ''}<br><span class="small muted">Bezahlt wird an der Theke, nur mit Karte oder Handy.</span>${d.depositCents > 0 ? html`<br><span class="small muted deposit-hint">♻️ Pfand gibt es nur auf die Karte zurück, mit der bezahlt wurde. Die Gutschrift kann einige Tage dauern.</span>` : ''}</p>` : ''}
       ${privileged() ? html`<p class="member-note">★ ${accGroup().name}: Wir bereiten deine Bestellung bevorzugt zu.</p>${renderExtraDrinks(d)}` : ''}
       <form id="orderForm" class="stack" style="margin-top:1.25rem" autocomplete="off">
         <div class="field">

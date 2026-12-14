@@ -165,10 +165,13 @@
       <div class="row"><input type="text" maxlength="200" data-refund-reason="${o.id}" value="${state.reasons[`r:${o.id}`] || ''}" placeholder="Grund, z. B. falscher Betrag" aria-label="Grund der Erstattung"><button class="btn btn-sm btn-danger" data-do="refund" data-id="${o.id}" ${dis}>Erstattung speichern</button><button class="btn btn-sm" data-do="refund-abort">Abbrechen</button></div></div>` : '';
     const dep = depositInfo(o);
     const hold = held(p);
+    // Rabatt der bevorzugten Gruppe (beim Bestellen festgeschrieben)
+    const disc = o.lines.reduce((n, l) => n + (l.discountCents > 0 ? l.discountCents * (l.quantity || 1) : 0), 0);
+    const discLabel = disc ? (o.lines.find((l) => l.discountCents > 0) || {}).discountLabel : '';
     if (hold) after.push(html`<button class="btn btn-sm btn-ghost" data-orderinfo="${o.id}">🕓 ${hold} Becher zurück, Erstattung später prüfen</button>`);
     if (dep.units && p.status === 'paid' && (dep.openUnits - hold > 0 || !hold)) after.push(html`<button class="btn btn-sm" data-orderinfo="${o.id}" ${dis}>♻️ Pfand ${dep.openUnits ? `zurück (${dep.openUnits - hold} offen)` : 'erledigt'}</button>`);
     if (o.receiptToken && (p.status === 'paid' || p.status === 'refunded')) after.push(html`<button class="btn btn-sm btn-ghost" data-orderinfo="${o.id}" data-showreceipt="1">🧾 Beleg</button>`);
-    return html`<div class="row pay-row ${open ? 'pay-open' : ''}"><strong>${money(p.amountCents, p.currency)}</strong>${dep.units ? html`<span class="small muted">inkl. Pfand ${money(dep.cents, p.currency)}</span>` : ''}<span class="pill ${open ? 'pill-warn' : ''}">${PAY_LABEL[p.status] || p.status}</span>${methodLabel ? html`<span class="small muted">${methodLabel}</span>` : ''}${p.status === 'refunded' && p.refundReason ? html`<span class="small muted">${p.refundReason}</span>` : ''}<span class="spacer"></span>${terminal}${cardBtn}${after}</div>
+    return html`<div class="row pay-row ${open ? 'pay-open' : ''}"><strong>${money(p.amountCents, p.currency)}</strong>${dep.units ? html`<span class="small muted">inkl. Pfand ${money(dep.cents, p.currency)}</span>` : ''}${disc ? html`<span class="small muted discount-note">${discLabel}: ${money(disc, p.currency)} weniger</span>` : ''}<span class="pill ${open ? 'pill-warn' : ''}">${PAY_LABEL[p.status] || p.status}</span>${methodLabel ? html`<span class="small muted">${methodLabel}</span>` : ''}${p.status === 'refunded' && p.refundReason ? html`<span class="small muted">${p.refundReason}</span>` : ''}<span class="spacer"></span>${terminal}${cardBtn}${after}</div>
       ${!active && p.status === 'paid' ? html`<div class="small pay-error">Storniert, aber bezahlt: Geld ${p.method === 'sumup_cloud' ? 'im SumUp-Konto' : 'am Kartengerät'} erstatten, dann „Geld erstattet? Festhalten …“ tippen.</div>` : ''}
       ${terminalNote ? html`<div class="small pay-error">${terminalNote}</div>` : ''}
       ${open && active ? html`<div class="small muted">Nur Kartenzahlung, kein Bargeld annehmen.</div>` : ''}
@@ -218,7 +221,7 @@
       <h2>Bestellung ${o.number}</h2>
       <p class="muted">${statusLabel(o.status)} · ${fmtTime(o.createdAt)}${o.callName ? ` · ${o.callName}` : ''}</p>
       ${o.otherEvent ? html`<p class="pill pill-warn">Späte Rückgabe: Bestellung aus der beendeten Veranstaltung „${o.otherEvent.name}“</p>` : ''}
-      <ul>${o.lines.map((l) => html`<li>${l.name}${l.unitPriceCents > 0 ? ` · ${money(l.unitPriceCents, cur)}` : ''}${l.depositCents > 0 ? ` · Pfand ${money(l.depositCents, cur)}` : ''}</li>`)}</ul>
+      <ul>${o.lines.map((l) => html`<li>${l.name}${l.unitPriceCents > 0 ? ` · ${money(l.unitPriceCents, cur)}` : ''}${l.discountCents > 0 ? ` (statt ${money(l.listPriceCents, cur)}, ${l.discountLabel})` : ''}${l.depositCents > 0 ? ` · Pfand ${money(l.depositCents, cur)}` : ''}</li>`)}</ul>
       ${p.amountCents ? html`<p><strong>${money(p.amountCents, cur)}</strong> · ${PAY_LABEL[p.status] || p.status}${p.transactionCode ? ` · SumUp ${p.transactionCode}` : ''}</p>` : html`<p class="muted">Kostenlose Bestellung.</p>`}
       ${swapMax(o) && (['open', 'failed'].includes(p.status) || (p.status === 'free' && swapUnits(o))) ? html`<div class="card stack">
         <strong>♻️ Becher getauscht</strong>

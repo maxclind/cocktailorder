@@ -122,11 +122,11 @@ test('Nur Kartenzahlung: Karte statt Bargeld, Erstattung und Storno mit Grund, L
 
   // Summen je Verkäufer und Steuersatz: Erstattetes zählt nicht zum Umsatz
   const sums = (await staff('GET', `/api/admin/events/${ev.id}/umsaetze-summen.csv`)).data.replace(/^﻿/, '').split('\r\n');
-  assert.equal(sums[0], 'Verkäufer;Steuersatz %;Menge;Brutto;Netto;Umsatzsteuer;Erstattet brutto (nicht im Umsatz)');
+  assert.equal(sums[0], 'Verkäufer;Steuersatz %;Menge;Brutto;Netto;Umsatzsteuer;Erstattet brutto (nicht im Umsatz);Gewährte Rabatte brutto');
   const a = sums.find((l) => l.startsWith(`${orgA.name};19;`));
-  assert.equal(a, `${orgA.name};19;1;"3,50";"2,94";"0,56";"3,50"`);
+  assert.equal(a, `${orgA.name};19;1;"3,50";"2,94";"0,56";"3,50";"0,00"`);
   const b = sums.find((l) => l.startsWith(`${orgB.name};nicht angegeben;`));
-  assert.equal(b, `${orgB.name};nicht angegeben;1;"3,00";;;"3,00"`);
+  assert.equal(b, `${orgB.name};nicht angegeben;1;"3,00";;;"3,00";"0,00"`);
 
   // Löschsperre: Veranstaltung mit Verkäufen bleibt erhalten
   assert.equal((await staff('POST', `/api/admin/events/${ev.id}/close`, {})).status, 200);

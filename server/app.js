@@ -497,6 +497,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const seq = await repo.nextSequence(ev.id, seqKey);
     const prefix = test ? `T${basePrefix}` : basePrefix || ev.settings.orderPrefix;
     const now = D.nowIso();
+    const discounts = drinks.map((drink) => D.discountFor(ev, group, drink));
     const order = {
       id: D.newId('ord'),
       eventId: ev.id,
@@ -524,7 +525,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       cancelReason: '',
       claimedBy: '',
       history: [{ status: 'new', at: now, by: channel }],
-      payment: newPayment(ev, drinks),
+      payment: newPayment(ev, drinks, discounts),
       receiptToken: drinks.some((d) => D.hasCharge(d, ev)) ? crypto.randomBytes(18).toString('base64url') : null, // Beleg-Adresse /beleg/<token>
       lines: drinks.map((drink, i) => ({
         lineId: D.newId('lin'),
@@ -540,7 +541,9 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         ingredients: [...drink.ingredients],
         sponsors: snapshots[i],
         sponsorText: snapshots[i].length ? D.sponsorLine(ev, D.kindOf(drink) !== 'drink' ? 'confirmSponsorLineSnack' : 'confirmSponsorLine', drink.name, snapshots[i].map((s) => s.name), callName) : D.isPaidItem(drink, ev) ? D.fillTemplate(({ ...D.DEFAULT_TEXTS, ...(ev.settings.texts || {}) }).priceLine, { artikel: drink.name, drink: drink.name, preis: D.formatPrice(drink.priceCents, ev.settings.currency || 'EUR') }) : '',
-        unitPriceCents: D.isPaidItem(drink, ev) ? drink.priceCents : 0,
+        unitPriceCents: D.isPaidItem(drink, ev) ? drink.priceCents - (discounts[i] ? discounts[i].cents : 0) : 0,
+        // Rabatt der bevorzugten Gruppe, beim Bestellen festgeschrieben (D.discountFor)
+        ...(discounts[i] ? { listPriceCents: drink.priceCents, discountCents: discounts[i].cents, discountPercent: discounts[i].percent, discountLabel: discounts[i].label, discountGroupId: group.id } : {}),
         vatRate: D.isPaidItem(drink, ev) ? (drink.vatRate == null ? null : Number(drink.vatRate)) : null,
         depositCents: D.depositOf(drink, ev),
         depositVatRate: D.depositOf(drink, ev) ? D.depositVatRate(drink) : null,
@@ -569,8 +572,8 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
   }
 
   // Bezahlstatus einer neuen Bestellung (Bezahlung selbst ist vorbereitet, nicht gebaut)
-  function newPayment(ev, items) {
-    const amountCents = items.reduce((n, d) => n + (D.isPaidItem(d, ev) ? d.priceCents : 0) + D.depositOf(d, ev), 0);
+  function newPayment(ev, items, discounts = []) {
+    const amountCents = items.reduce((n, d, i) => n + (D.isPaidItem(d, ev) ? d.priceCents - (discounts[i] ? discounts[i].cents : 0) : 0) + D.depositOf(d, ev), 0);
     return {
       status: amountCents > 0 ? 'open' : 'free',
       amountCents,
@@ -648,6 +651,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         const dep = d.depositCents === '' || d.depositCents == null ? null : Math.round(Number(d.depositCents));
         d.depositCents = Number.isFinite(dep) && dep > 0 ? Math.min(dep, 10000) : null;
         d.barcode = String(d.barcode || '').replace(/\s/g, '').slice(0, 40);
+        d.discountable = d.discountable !== false;
         d.costCents = U.costCentsOf(d.costCents);
         d.catalogId = /^prd_[a-z0-9]{4,24}$/i.test(d.catalogId || '') ? d.catalogId : null;
         d.catalogRev = d.catalogId && Number.isInteger(d.catalogRev) ? d.catalogRev : null;
@@ -704,6 +708,9 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
           drinksPerOrder: Math.max(1, Math.min(4, Math.floor(Number(g.drinksPerOrder) || 1))),
           maxDrinksPerEvent: Number(g.maxDrinksPerEvent) > 0 ? Math.floor(Number(g.maxDrinksPerEvent)) : null,
           allowWhenPaused: !!g.allowWhenPaused,
+          discountPercent: Number(g.discountPercent) > 0 ? Math.min(100, Math.round(Number(g.discountPercent) * 10) / 10) : 0,
+          discountKinds: (Array.isArray(g.discountKinds) ? g.discountKinds : []).filter((k) => D.ITEM_KINDS.includes(k)),
+          discountSellerOrgIds: (Array.isArray(g.discountSellerOrgIds) ? g.discountSellerOrgIds : []).map(String).slice(0, 20),
           welcomeText: String(g.welcomeText || '').slice(0, 300),
         };
       });
@@ -952,6 +959,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const { group } = linkGroupForGuest(ev, body.code);
     const clientId = String(body.clientId || '').slice(0, 64) || null;
     const info = D.publicGroupInfo(group);
+    info.discount = D.groupDiscountInfo(ev, group);
     info.left = await quotaLeft(ev, group, clientId ? { clientId, groupId: group.id } : null);
     send(res, 200, { ok: true, group: info, serverTime: D.nowIso() });
   });
@@ -986,6 +994,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     person.lastSeenAt = D.nowIso();
     await repo.updateMember(person);
     const info = D.publicGroupInfo(group);
+    info.discount = D.groupDiscountInfo(ev, group);
     info.left = await quotaLeft(ev, group, { memberId: person.id });
     send(res, 200, { ok: true, member: { firstName: D.firstName(person.name), organization: person.organization || '', drinksPerOrder: info.drinksPerOrder, left: info.left }, group: info, serverTime: D.nowIso() });
   });
@@ -2525,15 +2534,15 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     requireStaff(req, 'admin');
     const ev = await getEventOr404(params.id);
     const rows = D.salesRows(ev, await repo.listOrders({ eventId: ev.id }));
-    const header = ['Datum', 'Uhrzeit', 'Bestellnummer', 'Verkäufer', 'Artikel', 'Art', 'Menge', 'Einzelpreis brutto', 'Steuersatz %', 'Brutto', 'Netto', 'Umsatzsteuer', 'Zahlstatus', 'Zahlart', 'SumUp-Transaktionscode', 'SumUp-Transaktions-ID', 'SumUp-Client-Transaktions-ID', 'Erstattet am', 'Erstattungsgrund', 'Bestellung storniert', 'Stornogrund'];
-    sendCsv(res, `umsaetze-${ev.slug}.csv`, header, rows.map((r) => [...localStamp(r.paidAt), r.number, r.seller, r.item, (D.ITEM_KIND_INFO[r.kind] || D.ITEM_KIND_INFO.drink).label, r.quantity, centsDe(r.unitPriceCents), r.vatRate == null ? '' : r.vatRate, centsDe(r.grossCents), centsDe(r.netCents), centsDe(r.vatCents), r.paymentStatus === 'refunded' ? 'erstattet' : 'bezahlt', r.method, r.transactionCode, r.transactionId, r.clientTransactionId, localStamp(r.refundedAt).join(' ').trim(), r.refundReason, r.cancelled ? 'ja' : 'nein', r.cancelReason]));
+    const header = ['Datum', 'Uhrzeit', 'Bestellnummer', 'Verkäufer', 'Artikel', 'Art', 'Menge', 'Einzelpreis brutto', 'Steuersatz %', 'Brutto', 'Netto', 'Umsatzsteuer', 'Zahlstatus', 'Zahlart', 'SumUp-Transaktionscode', 'SumUp-Transaktions-ID', 'SumUp-Client-Transaktions-ID', 'Erstattet am', 'Erstattungsgrund', 'Bestellung storniert', 'Stornogrund', 'Listenpreis brutto', 'Rabatt brutto', 'Rabattgrund'];
+    sendCsv(res, `umsaetze-${ev.slug}.csv`, header, rows.map((r) => [...localStamp(r.paidAt), r.number, r.seller, r.item, (D.ITEM_KIND_INFO[r.kind] || D.ITEM_KIND_INFO.drink).label, r.quantity, centsDe(r.unitPriceCents), r.vatRate == null ? '' : r.vatRate, centsDe(r.grossCents), centsDe(r.netCents), centsDe(r.vatCents), r.paymentStatus === 'refunded' ? 'erstattet' : 'bezahlt', r.method, r.transactionCode, r.transactionId, r.clientTransactionId, localStamp(r.refundedAt).join(' ').trim(), r.refundReason, r.cancelled ? 'ja' : 'nein', r.cancelReason, r.discountCents ? centsDe(r.listPriceCents) : '', r.discountCents ? centsDe(r.discountCents) : '', r.discountLabel || '']));
   });
   route('GET', '/api/admin/events/:id/umsaetze-summen.csv', async (req, res, { params }) => {
     requireStaff(req, 'admin');
     const ev = await getEventOr404(params.id);
     const totals = D.salesTotals(D.salesRows(ev, await repo.listOrders({ eventId: ev.id })));
-    const header = ['Verkäufer', 'Steuersatz %', 'Menge', 'Brutto', 'Netto', 'Umsatzsteuer', 'Erstattet brutto (nicht im Umsatz)'];
-    sendCsv(res, `umsaetze-summen-${ev.slug}.csv`, header, totals.map((t) => [t.seller, t.vatRate == null ? 'nicht angegeben' : t.vatRate, t.quantity, centsDe(t.grossCents), t.vatRate == null ? '' : centsDe(t.netCents), t.vatRate == null ? '' : centsDe(t.vatCents), centsDe(t.refundedCents)]));
+    const header = ['Verkäufer', 'Steuersatz %', 'Menge', 'Brutto', 'Netto', 'Umsatzsteuer', 'Erstattet brutto (nicht im Umsatz)', 'Gewährte Rabatte brutto'];
+    sendCsv(res, `umsaetze-summen-${ev.slug}.csv`, header, totals.map((t) => [t.seller, t.vatRate == null ? 'nicht angegeben' : t.vatRate, t.quantity, centsDe(t.grossCents), t.vatRate == null ? '' : centsDe(t.netCents), t.vatRate == null ? '' : centsDe(t.vatCents), centsDe(t.refundedCents), centsDe(t.discountCents)]));
   });
 
   // DATEV-Buchungsstapel je Verkäufer (eigener Mandant)

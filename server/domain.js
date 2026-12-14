@@ -73,6 +73,10 @@ const GROUP_DEFAULTS = {
   drinksPerOrder: 1, // z. B. 2: ein Drink für einen Gast am Stand
   maxDrinksPerEvent: null, // pro Person (personal) bzw. pro Handy (link), null = unbegrenzt
   allowWhenPaused: false,
+  // Rabatt (nur mit Grundentscheidung „Rabatte für bevorzugte Gruppen“ und kostenpflichtigen Artikeln)
+  discountPercent: 0, // z. B. 25; 0 = kein Rabatt
+  discountKinds: [], // Artikelarten, leer = alle
+  discountSellerOrgIds: [], // nur Artikel dieser Verkäufer, leer = alle (der Verkäufer trägt den Rabatt)
   welcomeText: 'Schön, dass du da bist! Du bestellst bequem am Handy und wirst an der Bar bevorzugt.',
 };
 const GROUP_ACCESS = ['personal', 'link'];
@@ -154,11 +158,11 @@ function purgeOrderPersonalData(order) {
 // Grundentscheidungen pro Veranstaltung (Admin → Grunddaten, ganz oben). Ausgeschaltete Bereiche
 // behalten ihre Daten, wirken aber nicht und sind in der Oberfläche ausgeblendet.
 // donation nutzt den vorhandenen Schalter settings.donation.enabled.
-const FEATURE_KEYS = ['paid', 'groups', 'stations', 'cocktailberry', 'machine'];
+const FEATURE_KEYS = ['paid', 'groups', 'stations', 'cocktailberry', 'machine', 'discounts'];
 function features(event) {
   const s = (event && event.settings) || {};
   const f = s.features || {};
-  return { paid: !!f.paid, groups: !!f.groups, stations: !!f.stations, cocktailberry: !!f.cocktailberry, machine: !!f.machine, donation: !!(s.donation && s.donation.enabled) };
+  return { paid: !!f.paid, groups: !!f.groups, stations: !!f.stations, cocktailberry: !!f.cocktailberry, machine: !!f.machine, discounts: !!f.discounts && !!f.paid && !!f.groups, donation: !!(s.donation && s.donation.enabled) };
 }
 
 // Ältere Veranstaltungen ohne settings.features: aus dem bisherigen Stand ableiten, damit nichts verschwindet.
@@ -172,6 +176,7 @@ function migrateFeatures(event) {
     stations: Array.isArray(s.stations) && s.stations.length > 1,
     cocktailberry: (event.drinks || []).some((d) => d.recipe && Array.isArray(d.recipe.items) && d.recipe.items.length > 0),
     machine: false,
+    discounts: false,
   };
   return true;
 }
@@ -246,7 +251,7 @@ function migrateItems(event) {
       delete d.station;
       changed = true;
     }
-    for (const [k, v] of [['vatRate', null], ['sellerOrgId', null], ['maxPerOrder', null], ['initialStock', null], ['allergenCodes', []], ['additiveCodes', []], ['depositCents', null], ['barcode', ''], ['catalogId', null], ['catalogRev', null], ['costCents', null]]) {
+    for (const [k, v] of [['vatRate', null], ['sellerOrgId', null], ['maxPerOrder', null], ['initialStock', null], ['allergenCodes', []], ['additiveCodes', []], ['depositCents', null], ['barcode', ''], ['catalogId', null], ['catalogRev', null], ['costCents', null], ['discountable', true]]) {
       if (!(k in d)) { d[k] = v; changed = true; }
     }
   }
@@ -389,6 +394,35 @@ const GROUP_LINK_WELCOME = 'Während eures Treffens bestellt ihr bequem am Handy
 const GROUP_LINK_WELCOME_EVENT = 'Schön, dass ihr da seid! Ihr bestellt bequem am Handy und werdet an der Bar bevorzugt.';
 
 // Für Gäste sichtbare Angaben einer Gruppe (ohne Code).
+// ---------------------------------------------------------------------------
+// Rabatte für bevorzugte Gruppen (Etappe 2 des Katalog-Konzepts). Der Server rechnet beim Anlegen der
+// Bestellung je Position und vor der Steuer; der rabattierte Preis wird als unitPriceCents eingefroren,
+// listPriceCents und discountCents stehen daneben. Nie auf Pfand, nie auf kostenlose Artikel.
+const discountPercentOf = (g) => { const n = Number(g && g.discountPercent); return Number.isFinite(n) && n > 0 ? Math.min(100, Math.round(n * 10) / 10) : 0; };
+
+function discountFor(event, group, item) {
+  if (!group || !item || !features(event).discounts || !groupOn(event, group)) return null;
+  const percent = discountPercentOf(group);
+  if (!percent || !isPaidItem(item, event) || item.discountable === false) return null;
+  const kinds = Array.isArray(group.discountKinds) ? group.discountKinds : [];
+  const sellers = Array.isArray(group.discountSellerOrgIds) ? group.discountSellerOrgIds : [];
+  if (kinds.length && !kinds.includes(kindOf(item))) return null;
+  if (sellers.length && !sellers.includes(item.sellerOrgId)) return null;
+  const cents = Math.min(item.priceCents, Math.round((item.priceCents * percent) / 100));
+  return { percent, cents, label: `−${String(percent).replace('.', ',')} % ${group.label || group.name || 'Rabatt'}`.trim() };
+}
+
+// Für Gäste: Rabatt der Gruppe mit den Artikeln, für die er gilt (Anzeige am Handy).
+function groupDiscountInfo(event, group) {
+  if (!group || !features(event).discounts || !discountPercentOf(group)) return null;
+  const items = {};
+  for (const d of event.drinks || []) {
+    const x = discountFor(event, group, d);
+    if (x) items[d.id] = d.priceCents - x.cents;
+  }
+  return Object.keys(items).length ? { percent: discountPercentOf(group), label: `−${String(discountPercentOf(group)).replace('.', ',')} % ${group.label || ''}`.trim(), prices: items } : null;
+}
+
 function publicGroupInfo(g, now = Date.now()) {
   const iso = (v) => (Number.isFinite(parseLocalDateTime(v)) ? new Date(parseLocalDateTime(v)).toISOString() : null);
   return {
@@ -770,6 +804,7 @@ function emptyDrink() {
     catalogId: null, // Rezept in der Planung, aus dem der Artikel stammt
     catalogRev: null, // Stand des Rezepts bei der letzten Übernahme
     costCents: null, // Wareneinsatz je Stück in Cent (aus der Übernahme oder von Hand), null = unbekannt
+    discountable: true, // Gruppenrabatte gelten für diesen Artikel (nur mit Grundentscheidung „Rabatte“)
   };
 }
 
@@ -1047,6 +1082,17 @@ function validateEvent(event) {
     if (!String(g.name || '').trim()) issues.push(issue(`${p}.name`, 'Eine bevorzugte Gruppe hat keinen Namen.'));
     if (!/^[A-Z]{1,2}$/.test(g.numberPrefix || '')) issues.push(issue(`${p}.numberPrefix`, `Gruppe ${label}: Das Nummernpräfix muss aus 1 bis 2 Großbuchstaben bestehen.`));
     else if (g.numberPrefix === (s.orderPrefix || '') || g.numberPrefix === 'T') issues.push(issue(`${p}.numberPrefix`, `Gruppe ${label}: Das Präfix muss sich von dem der normalen Bestellungen und von „T“ (Test) unterscheiden.`));
+    if (g.discountPercent != null && g.discountPercent !== '' && !(Number(g.discountPercent) >= 0 && Number(g.discountPercent) <= 100)) issues.push(issue(`${p}.discountPercent`, `Gruppe ${label}: Der Rabatt muss zwischen 0 und 100 % liegen.`));
+    if (features(event).discounts && discountPercentOf(g) > 0) {
+      const hit = (event.drinks || []).filter((d) => d.status === 'published' && discountFor(event, g, d));
+      if (!hit.length) issues.push(issue(`${p}.discountPercent`, `Gruppe ${label}: Der Rabatt gilt für keinen veröffentlichten Artikel mit Preis (Artikelarten, Verkäufer und „rabattfähig“ prüfen).`, 'warning'));
+      for (const d of hit) {
+        const x = discountFor(event, g, d);
+        if (d.costCents == null || d.vatRate == null) continue;
+        const net = Math.round(((d.priceCents - x.cents) * 100) / (100 + Number(d.vatRate)));
+        if (net < d.costCents) issues.push(issue(`drinks.${d.id}.priceCents`, `Artikel „${d.name}“: Mit ${x.label} liegt der Netto-Preis (${formatPrice(net)}) unter dem Wareneinsatz (${formatPrice(d.costCents)}). Bei Rabatten für Mitglieder kann das Finanzamt dann den Wareneinsatz als Bemessungsgrundlage ansetzen (§ 10 Abs. 5 UStG). Bitte mit der Steuerberatung klären.`, 'warning'));
+      }
+    }
     if (!(Number(g.drinksPerOrder) >= 1 && Number(g.drinksPerOrder) <= 4)) issues.push(issue(`${p}.drinksPerOrder`, `Gruppe ${label}: Drinks pro Bestellung muss zwischen 1 und 4 liegen.`));
     if (g.maxDrinksPerEvent != null && g.maxDrinksPerEvent !== '' && !(Number(g.maxDrinksPerEvent) >= 1)) issues.push(issue(`${p}.maxDrinksPerEvent`, `Gruppe ${label}: Die Höchstzahl muss leer (unbegrenzt) oder mindestens 1 sein.`));
     if (g.window === 'time') {
@@ -1325,10 +1371,12 @@ function computeStats(event, orders, offerClicks, donationClicks) {
     if (o.callName) named.withName++; else named.withoutName++;
     const gid = o.priorityGroupId || o.guestGroupId || (o.member ? 'members' : null);
     if (gid) {
-      if (!byGroup.has(gid)) byGroup.set(gid, { groupId: gid, name: o.priorityGroupName || o.guestGroupName || 'Mitglieder', orders: 0, drinks: 0 });
+      if (!byGroup.has(gid)) byGroup.set(gid, { groupId: gid, name: o.priorityGroupName || o.guestGroupName || 'Mitglieder', orders: 0, drinks: 0, discountCents: 0 });
       const g = byGroup.get(gid);
       g.orders++;
       g.drinks += o.lines.length;
+      // Gewährte Rabatte nur aus bezahlten Bestellungen (offene und erlassene sind kein Umsatz)
+      if (o.payment && o.payment.status === 'paid') g.discountCents += o.lines.reduce((n, l) => n + (l.discountCents || 0) * (l.quantity || 1), 0);
     }
     if (o.member) {
       memberOrders++;
@@ -1463,7 +1511,7 @@ function salesRows(event, orders) {
     };
     for (const l of o.lines) {
       const qty = l.quantity || 1;
-      if (l.unitPriceCents > 0) row(l, l.name, l.kind || 'drink', qty, l.unitPriceCents, l.vatRate);
+      if (l.unitPriceCents > 0) row(l, l.name, l.kind || 'drink', qty, l.unitPriceCents, l.vatRate, l.discountCents > 0 ? { listPriceCents: l.listPriceCents, discountCents: l.discountCents * qty, discountLabel: l.discountLabel || '' } : {});
       if (l.depositCents > 0) row(l, `Pfand ${l.name}`, 'deposit', qty, l.depositCents, l.depositVatRate);
     }
     const lineById = new Map(o.lines.map((l) => [l.lineId, l]));
@@ -1483,10 +1531,11 @@ function salesTotals(rows) {
   const m = new Map();
   for (const r of rows) {
     const k = `${r.sellerOrgId || ''}|${r.vatRate == null ? '' : r.vatRate}`;
-    if (!m.has(k)) m.set(k, { seller: r.seller, vatRate: r.vatRate, quantity: 0, grossCents: 0, netCents: 0, vatCents: 0, refundedCents: 0 });
+    if (!m.has(k)) m.set(k, { seller: r.seller, vatRate: r.vatRate, quantity: 0, grossCents: 0, netCents: 0, vatCents: 0, refundedCents: 0, discountCents: 0 });
     const t = m.get(k);
     if (r.paymentStatus === 'refunded') { t.refundedCents += r.grossCents; continue; }
     t.quantity += r.quantity;
+    t.discountCents += r.discountCents || 0;
     t.grossCents += r.grossCents;
     if (r.netCents != null) { t.netCents += r.netCents; t.vatCents += r.vatCents; }
   }
@@ -1510,7 +1559,8 @@ function checkoutDescription(order, max = 100) {
     if (!groups.has(k)) groups.set(k, { name: 'Pfand', cents: l.depositCents, qty: 0 });
     groups.get(k).qty += l.quantity || 1;
   }
-  let out = `${order.number}:`;
+  const disc = (order.lines || []).find((l) => l.discountCents > 0);
+  let out = disc ? `${order.number} (${disc.discountLabel || 'Rabatt'}):` : `${order.number}:`;
   let first = true;
   for (const g of groups.values()) {
     const part = `${first ? ' ' : '; '}${g.qty}× ${g.name} ${(g.cents / 100).toFixed(2).replace('.', ',')}`;
@@ -1551,9 +1601,9 @@ function receiptView(event, order) {
     }
     return bySeller.get(id);
   };
-  const add = (sl, name, qty, unit, rate) => {
+  const add = (sl, name, qty, unit, rate, extra = {}) => {
     const total = unit * qty;
-    sl.lines.push({ name, quantity: qty, unitCents: unit, totalCents: total, vatRate: rate == null ? null : Number(rate) });
+    sl.lines.push({ name, quantity: qty, unitCents: unit, totalCents: total, vatRate: rate == null ? null : Number(rate), ...extra });
     sl.totalCents += total;
     if (total) {
       const k = rate == null ? '' : String(Number(rate));
@@ -1565,7 +1615,7 @@ function receiptView(event, order) {
   const free = [];
   for (const l of order.lines || []) {
     const qty = l.quantity || 1;
-    if (l.unitPriceCents > 0) add(seller(l.sellerOrgId || ''), l.name, qty, l.unitPriceCents, l.vatRate);
+    if (l.unitPriceCents > 0) add(seller(l.sellerOrgId || ''), l.name, qty, l.unitPriceCents, l.vatRate, l.discountCents > 0 ? { listPriceCents: l.listPriceCents, discountCents: l.discountCents, discountLabel: l.discountLabel || '' } : {});
     else free.push({ name: l.name, quantity: qty, sponsors: (l.sponsors || []).map((x) => x.name).filter(Boolean) });
     if (l.depositCents > 0) add(seller(l.sellerOrgId || ''), `Pfand ${l.name}`, qty, l.depositCents, l.depositVatRate);
   }
@@ -1683,6 +1733,9 @@ function hasRecordedSales(orders) {
 }
 
 module.exports = {
+  discountFor,
+  groupDiscountInfo,
+  discountPercentOf,
   uniqueSlug,
   slugFromName,
   DEFAULT_DONATION,
