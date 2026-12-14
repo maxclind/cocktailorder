@@ -1,5 +1,5 @@
 @echo off
-REM Startet die Cocktailbestellung auf diesem Windows-Rechner.
+REM Startet Thekenwerk auf diesem Windows-Rechner.
 REM Beim allerersten Start wird die Beispielveranstaltung angelegt.
 REM Der Waechter startet den Server neu, wenn er abstuerzt oder haengt (server\waechter.js).
 cd /d "%~dp0"

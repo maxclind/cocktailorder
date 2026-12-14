@@ -2500,7 +2500,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     requireStaff(req, 'admin');
     const ev = await getEventOr404(params.id);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="cocktailberry-${ev.slug}.json"` });
-    res.end(JSON.stringify(CBY.exportData(ev.drinks, { source: `Cocktailbestellung: ${ev.name}` }), null, 2));
+    res.end(JSON.stringify(CBY.exportData(ev.drinks, { source: `Thekenwerk: ${ev.name}` }), null, 2));
   });
 
   // Umsätze für die Buchhaltung: eine Zeile je Position (Einzelaufzeichnung) bzw. Summen je

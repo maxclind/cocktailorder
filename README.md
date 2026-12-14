@@ -1,8 +1,10 @@
-# Cocktailbestellung
+# Thekenwerk
 
-Lokal betriebene Browser-Anwendung für die kostenlose Ausgabe von Cocktails und Longdrinks auf Veranstaltungen. Gäste bestellen in der Schlange auf einem iPad oder per QR-Code am eigenen Handy. Das Barteam mixt und gibt aus, ein Monitor zeigt die Abholnummern. Auf Karte, Bestätigung und Barkarte steht immer, **wer den Drink ausgibt**.
+Planen, bestellen, ausgeben: lokal betriebene Browser-Anwendung für Veranstaltungen mit kostenlosen, gesponserten Drinks oder mit Verkauf (Snacks, Speisen, Fanartikel, Kartenzahlung). Vorher wird mit Rezepten und Einkauf geplant (eigenes Programm, siehe Planung). Gäste bestellen in der Schlange auf einem iPad oder per QR-Code am eigenen Handy. Das Barteam mixt und gibt aus, ein Monitor zeigt die Abholnummern. Auf Karte, Bestätigung und Barkarte steht immer, **wer den Drink ausgibt**.
 
 Erster Einsatz: Messestand von **verdigado eG** und **netzbegrünung e.V.** Die Anwendung lässt sich für weitere Organisationen und Veranstaltungen duplizieren.
+
+Die Software hieß bis Version 1.20.0 „Cocktailbestellung“. Repository (`cocktailorder`), Ordnernamen, der Raspberry-Pi-Dienst `cocktailbestellung.service`, Datenpfade und gespeicherte Schlüssel heißen weiter wie bisher, damit bestehende Installationen ohne Umbau weiterlaufen.
 
 ## Schnellstart
 

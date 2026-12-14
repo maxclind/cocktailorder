@@ -195,7 +195,7 @@ function starteKnoten(config, { log = console.log, args = process.argv.slice(2) 
       return sende(res, 404, { error: 'Nicht gefunden' });
     }
     res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8', 'Retry-After': '5', 'Cache-Control': 'no-store' });
-    res.end('<!doctype html><meta charset="utf-8"><title>Ersatzserver</title><p style="font:18px system-ui;padding:2em">Dies ist der Ersatzserver der Cocktailbestellung in Bereitschaft. Er übernimmt von selbst, wenn der Hauptserver ausfällt.</p>');
+    res.end('<!doctype html><meta charset="utf-8"><title>Ersatzserver</title><p style="font:18px system-ui;padding:2em">Dies ist der Ersatzserver von Thekenwerk in Bereitschaft. Er übernimmt von selbst, wenn der Hauptserver ausfällt.</p>');
   }
 
   async function bereitSchritt() {
