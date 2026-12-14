@@ -1920,9 +1920,11 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     if (!sofort && jung) return null;
     let liste;
     try { liste = await sumup.recentTransactions(sumAcc(ev, order), new Date(at - 5000).toISOString()); } catch { return null; }
-    const benutzt = new Set((await repo.listOrders({ eventId: ev.id })).flatMap((o) => (o.payment ? [o.payment.transactionId, o.payment.transactionCode] : [])).filter(Boolean));
+    // Zahlungen, die schon einer anderen Bestellung gehören (auch über deren Terminal-Vorgänge), kommen nicht in Frage
+    const andere = (await repo.listOrders({ eventId: ev.id })).filter((o) => o.id !== order.id && o.payment);
+    const benutzt = new Set(andere.flatMap((o) => [o.payment.transactionId, o.payment.transactionCode, o.payment.clientTransactionId, ...(o.payment.attempts || []).map((a) => a.clientTransactionId)]).filter(Boolean));
     const passend = liste.filter((t) => t.status === 'SUCCESSFUL' && t.amountCents === ts.amountCents && Date.parse(t.timestamp) >= at - 5000 && Date.parse(t.timestamp) <= at + PAY_LATE_MS
-      && !benutzt.has(t.transactionId) && !benutzt.has(t.transactionCode));
+      && !benutzt.has(t.transactionId) && !benutzt.has(t.transactionCode) && !benutzt.has(t.clientTransactionId));
     return setPayment(order.id, (pp) => {
       if (!pp.terminalStart || pp.terminalStart.at !== ts.at || D.PAYMENT_DONE.includes(pp.status)) return false;
       if (passend.length === 1) {
