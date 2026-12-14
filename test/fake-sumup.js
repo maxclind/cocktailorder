@@ -38,7 +38,7 @@ function fakeSumUp() {
         return send(204);
       }
       if (req.method === 'POST' && /\/readers\/[\w-]+\/terminate$/.test(u.pathname)) { st.terminated++; return send(202); }
-      if (req.method === 'GET' && u.pathname === '/v0.1/me/transactions/history') {
+      if (req.method === 'GET' && /^\/v2\.1\/merchants\/[^/]+\/transactions\/history$/.test(u.pathname)) {
         const seit = Date.parse(u.searchParams.get('oldest_time') || 0);
         return send(200, { items: st.history.filter((t) => Date.parse(t.timestamp) >= seit) });
       }

@@ -124,9 +124,11 @@ function createSumUp({ apiUrl = 'https://api.sumup.com', apiKey = '', merchantCo
     },
     // Erfolgreiche Zahlungen seit einem Zeitpunkt (für den Abgleich nach einem Ausfall mitten im Terminal-Aufruf)
     async recentTransactions(acc, sinceIso) {
-      const d = await call(acc, 'GET', `/v0.1/me/transactions/history?oldest_time=${encodeURIComponent(sinceIso)}&statuses[]=SUCCESSFUL&limit=100&order=ascending`);
+      // v2.1 je Händlerkonto: Nur diese Liste enthält Terminal-Zahlungen (Sandbox-Prüfung 2026-12-14; v0.1/me zeigte keine).
+      // Erstattungen stehen als eigene Einträge (type REFUND) darin und werden unten aussortiert.
+      const d = await call(acc, 'GET', `/v2.1/merchants/${encodeURIComponent(acc.merchantCode)}/transactions/history?oldest_time=${encodeURIComponent(sinceIso)}&statuses[]=SUCCESSFUL&limit=100&order=ascending`);
       return ((d && d.items) || []).map((t) => ({
-        transactionId: t.id || '', transactionCode: t.transaction_code || '', status: String(t.status || '').toUpperCase(),
+        transactionId: t.id || '', transactionCode: t.transaction_code || '', clientTransactionId: t.client_transaction_id || '', status: String(t.status || '').toUpperCase(),
         amountCents: Math.round((Number(t.amount) || 0) * 100), timestamp: t.timestamp || '', type: String(t.type || 'PAYMENT').toUpperCase(),
       })).filter((t) => t.type === 'PAYMENT');
     },
