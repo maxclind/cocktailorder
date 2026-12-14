@@ -30,7 +30,7 @@
   const isVirgin = (items) => normalizeItems(items).length > 0 && normalizeItems(items).every((x) => x.alcohol === 0);
 
   // Export: Drinks mit strukturierten Rezeptzeilen → CocktailBerry-Form
-  function exportData(drinks, { source = 'Cocktailbestellung', now = new Date().toISOString() } = {}) {
+  function exportData(drinks, { source = 'Thekenwerk', now = new Date().toISOString() } = {}) {
     const ingredients = [];
     const byKey = new Map();
     const ingredientFor = (x) => {

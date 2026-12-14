@@ -11,6 +11,9 @@ Planung, Etappe 3: Warenkorb und Verbrauch (Max 2026-12-13: hin Kalkulation und 
 - Neue Datei im Vertrag: `vertrag/verbrauch.js` (Verbrauchsdatei, Format 1). Das Paket bleibt Format 1; der Warenkorb war dort schon vorgesehen.
 - Fehler behoben: Die Zusatzstoff-Hinweise eines Artikels werden beim Speichern der Veranstaltung jetzt auch geprüft (unbekannte Kennungen fallen weg).
 
+## 1.20.1 – 2026-12-14
+- **Neuer Name: Thekenwerk** (Max 2026-12-13), weil die Software nicht mehr nur Cocktails ausgibt. Geändert sind sichtbare Titel (Übersicht, Administration, Hilfe, Planung), die Meldung im Serverfenster, die Seite des Ersatzservers in Bereitschaft, die Quelle im CocktailBerry-Export und die Doku. Repository, Ordner, Raspberry-Pi-Dienst, Datenpfade und gespeicherte Schlüssel bleiben unverändert; bestehende Installationen laufen ohne Umbau weiter.
+
 ## 1.20.0 – 2026-12-13
 Planung, Etappe 2: Zutaten und Gebinde (Max 2026-12-13: Einheiten ml, g und Stück mit Umrechnung; mehrere Einkaufsquellen je Zutat; Preis aus Recherche per Importdatei oder einmal fest gesetzt). Nur das Planungsprogramm ändert sich; der Veranstaltungsserver und das Format des Veranstaltungspakets bleiben gleich.
 - **Grundeinheit je Zutat:** ml, g oder Stück. Gebinde, Portionen und Rezeptzeilen werden darin gerechnet (cl und l zu ml, kg zu g).

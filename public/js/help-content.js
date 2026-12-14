@@ -13,7 +13,7 @@
         title: 'Erste Schritte und Ansichten',
         sections: ['events'],
         covers: [],
-        text: `Die App läuft auf einem Laptop oder Raspberry Pi am Stand. Alle Geräte (iPads, Monitor, Handys im Stand-WLAN) öffnen sie im Browser, Internet ist nicht nötig.
+        text: `Thekenwerk (bis Version 1.20.0 „Cocktailbestellung“) läuft auf einem Laptop oder Raspberry Pi am Stand. Alle Geräte (iPads, Monitor, Handys im Stand-WLAN) öffnen sie im Browser, Internet ist nicht nötig.
 
 ## Starten
 - Windows: **start.bat** doppelklicken, das Fenster offen lassen. Beim ersten Start erscheinen Admin- und Bar-Passwort einmalig im Fenster.
