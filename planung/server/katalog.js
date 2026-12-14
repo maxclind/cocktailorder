@@ -399,7 +399,98 @@ function rezeptFuerVeranstaltung(recipe, ingredients) {
   return { amounts, steps, garnish: r.garnish, glass: r.gefaess || r.glass, items };
 }
 
-function paketAus(products, ingredients, { feePercent, veranstaltung = '' } = {}) {
+// Bedarf je Stück eines Rezepts: Map id → { id, name, art, einheit, menge, ing } in der Grundeinheit.
+// Rezeptzeilen, Eis (mit Zuschlag für Schmelzen in der Kühlbox), Gefäß (1 Stück, auch Mehrweg: es muss mit);
+// Zukaufware ohne Rezeptzeilen ist selbst 1 Stück. ohneAlkohol = Zeilen mit Alkohol weglassen (Variante ohne Alkohol).
+function bedarfJeStueck(p, byName, { eisZuschlagProzent = 0, ohneAlkohol = false } = {}, warnungen = []) {
+  const r = normalizeRecipe(p.recipe);
+  const out = new Map();
+  const add = (ing, m, art) => {
+    const cur = out.get(ing.id) || { id: ing.id, name: ing.name, art: art || ing.art, einheit: ing.einheit, menge: 0, ing };
+    cur.menge += m;
+    out.set(ing.id, cur);
+  };
+  const zeile = (it, faktor = 1) => {
+    const ing = byName.get(norm(it.name));
+    if (!ing) { warnungen.push(`${p.name}: „${it.name}“ steht nicht in der Zutatenliste und fehlt im Warenkorb.`); return; }
+    const m = Z.inGrundeinheit(it.menge, it.einheit, ing);
+    if (m.fehler) { warnungen.push(`${p.name}: ${it.name}: ${m.fehler}.`); return; }
+    if (m.menge > 0) add(ing, m.menge * faktor);
+  };
+  const items = r.items.filter((it) => it.menge > 0);
+  if (!items.length && !r.eisGlas && !r.eisMixen) {
+    out.set(p.id, { id: p.id, name: p.name, art: 'artikel', einheit: 'stueck', menge: 1, ing: null });
+  } else {
+    for (const it of items) {
+      const ing = byName.get(norm(it.name));
+      const vol = ing && ing.alkoholVol != null ? ing.alkoholVol : it.alcohol;
+      if (ohneAlkohol && vol > 0) continue;
+      zeile(it);
+    }
+    for (const e of [r.eisGlas, r.eisMixen].filter(Boolean)) zeile(e, 1 + (Number(eisZuschlagProzent) || 0) / 100);
+  }
+  if (r.gefaess) {
+    const g = byName.get(norm(r.gefaess));
+    if (!g) warnungen.push(`${p.name}: Gefäß „${r.gefaess}“ steht nicht in der Materialliste.`);
+    else if (g.einheit === 'stueck') add(g, 1);
+  }
+  return out;
+}
+
+// Warenkorb für eine Veranstaltung: geplante Stückzahl je Rezept → Bedarf je Zutat, mit Reserve, auf ganze
+// Gebinde aufgerundet (Gebinde aus dem Kalkulationspreis). Liefert { zeilen, warnungen, summeCents }.
+// zeilen in der Form des Vertrags (vertrag/paket.js) plus kostenCents, preisFehlt (nur für die Anzeige).
+function warenkorbAus(products, ingredients, { stueck = {}, reserveProzent = 0, eisZuschlagProzent = 0 } = {}) {
+  const byName = new Map((ingredients || []).map((i) => { const n = Z.normalizeIngredient(i); return [norm(n.name), n]; }));
+  const warnungen = [];
+  const summe = new Map();
+  for (const p of products) {
+    const n = Math.max(0, Math.floor(Number(stueck[p.id]) || 0));
+    if (!n) { warnungen.push(`${p.name}: keine Stückzahl, nicht im Warenkorb.`); continue; }
+    for (const b of bedarfJeStueck(p, byName, { eisZuschlagProzent }, warnungen).values()) {
+      const cur = summe.get(b.id) || { ...b, menge: 0, preis: b.ing ? Z.kalkPreis(b.ing) : p.purchaseCents != null ? { gebinde: 1, preisCents: p.purchaseCents } : null };
+      cur.menge += b.menge * n;
+      summe.set(b.id, cur);
+    }
+  }
+  let summeCents = 0;
+  const zeilen = [...summe.values()].sort((a, b) => (a.art === b.art ? a.name.localeCompare(b.name, 'de') : ['zutat', 'material', 'artikel'].indexOf(a.art) - ['zutat', 'material', 'artikel'].indexOf(b.art))).map((z) => {
+    const bedarf = Math.round(z.menge * 1000) / 1000;
+    const ziel = bedarf * (1 + (Number(reserveProzent) || 0) / 100);
+    const gebinde = z.art === 'artikel' ? null : z.preis && z.preis.gebinde > 0 ? z.preis.gebinde : null;
+    const gebindeAnzahl = gebinde ? Math.ceil(ziel / gebinde - 1e-9) : null;
+    const menge = gebinde ? Math.round(gebindeAnzahl * gebinde * 1000) / 1000 : Math.ceil(ziel - 1e-9);
+    const kostenCents = z.preis ? Math.round((menge * z.preis.preisCents) / z.preis.gebinde) : null;
+    if (kostenCents != null && !(z.ing && z.ing.mehrweg)) summeCents += kostenCents;
+    return { id: z.id, name: z.name, art: z.art, einheit: z.einheit, gebinde, gebindeAnzahl, menge, bedarf, kostenCents, mehrweg: !!(z.ing && z.ing.mehrweg), preisFehlt: !z.preis };
+  });
+  return { zeilen, warnungen, summeCents };
+}
+
+// Soll-Verbrauch aus den Verkäufen einer Verbrauchsdatei mit den heutigen Rezepten, verglichen mit dem
+// gezählten Verbrauch je Warenkorb-Zeile. Ohne Eis-Zuschlag (der ist Schmelzen, kein Verbrauch im Glas).
+function verbrauchAuswerten(abschluss, products, ingredients) {
+  const byName = new Map((ingredients || []).map((i) => { const n = Z.normalizeIngredient(i); return [norm(n.name), n]; }));
+  const soll = new Map();
+  const unbekannt = [];
+  for (const v of abschluss.verkauft || []) {
+    const p = v.catalogId ? products.find((x) => x.id === v.catalogId) : null;
+    if (!p) { if (v.anzahl) unbekannt.push(v.name); continue; }
+    const mit = bedarfJeStueck(p, byName, {});
+    const ohne = v.ohneAlkohol ? bedarfJeStueck(p, byName, { ohneAlkohol: true }) : null;
+    for (const b of mit.values()) soll.set(b.id, (soll.get(b.id) || 0) + b.menge * (v.anzahl - v.ohneAlkohol));
+    if (ohne) for (const b of ohne.values()) soll.set(b.id, (soll.get(b.id) || 0) + b.menge * v.ohneAlkohol);
+  }
+  const zeilen = (abschluss.warenkorb || []).map((z) => {
+    const s = soll.has(z.id) ? Math.round(soll.get(z.id) * 1000) / 1000 : null;
+    const ist = z.verbrauch;
+    const differenz = s != null && ist != null ? Math.round((ist - s) * 1000) / 1000 : null;
+    return { ...z, soll: s, differenz, differenzProzent: differenz != null && s > 0 ? Math.round((differenz / s) * 1000) / 10 : null };
+  });
+  return { zeilen, unbekannt, verkauftGesamt: (abschluss.verkauft || []).reduce((a, v) => a + v.anzahl, 0) };
+}
+
+function paketAus(products, ingredients, { feePercent, veranstaltung = '', warenkorb = null } = {}) {
   return {
     typ: V.TYP,
     formatVersion: V.FORMAT_VERSION,
@@ -425,12 +516,13 @@ function paketAus(products, ingredients, { feePercent, veranstaltung = '' } = {}
         vorschlaege: pick(p, V.VORSCHLAG_FELDER),
       };
     }),
-    warenkorb: [],
+    // Warenkorb in der Form des Vertrags (ohne Kosten, die bleiben in der Planung)
+    warenkorb: (warenkorb ? warenkorb.zeilen : []).map((z) => ({ id: z.id, name: z.name, art: z.art, einheit: z.einheit, gebinde: z.gebinde, gebindeAnzahl: z.gebindeAnzahl, menge: z.menge, bedarf: z.bedarf })),
   };
 }
 
 module.exports = {
   TEMPLATE_FIELDS, FIELD_LABELS, DEFAULT_FEE_PERCENT, ZUBEREITUNGEN,
   emptyProduct, normalizeProduct, validateProduct, normalizeIngredients, normalizeRecipe,
-  costOf, gastInfo, calc, productView, productFromItem, importEventExport, paketAus, rezeptFuerVeranstaltung, mengenTextAus,
+  costOf, gastInfo, warenkorbAus, verbrauchAuswerten, calc, productView, productFromItem, importEventExport, paketAus, rezeptFuerVeranstaltung, mengenTextAus,
 };

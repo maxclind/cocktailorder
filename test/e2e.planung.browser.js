@@ -1,6 +1,7 @@
 'use strict';
 // Browser-Durchlauf Planung als eigenes Programm (1.18.0, Variante B):
-// Planung: CSV-Preisimport, Zutat mit Portion und Quelle, Rezept mit Kalkulation, Exportdatei einer Veranstaltung einlesen, Paket herunterladen.
+// Planung: CSV-Preisimport, Zutat mit Portion und Quelle, Rezept mit Eis und Kalkulation, Exportdatei einer Veranstaltung einlesen,
+// Warenkorb mit Stückzahlen, Paket herunterladen; nach der Veranstaltung Reste zählen und Verbrauch einlesen.
 // Veranstaltung (Entwurf): Paket importieren mit Vorschau, übernehmen; zweiter Import ändert nichts;
 // eröffnete Veranstaltung: kein Import.
 //   node test/e2e.planung.browser.js [screenshot-ordner]
@@ -190,14 +191,29 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await plan.fill('#paketEvent', 'Messe Mai');
     await plan.locator('#paketEvent').dispatchEvent('change');
     await plan.waitForSelector('button:has-text("Paket mit 2 Rezepten herunterladen")');
+    // Warenkorb: Stückzahlen, Reserve 10 %, Eis-Zuschlag 20 % → ganze Gebinde
+    const mojitoId = await plan.locator('.list-item:has(h3:text-is("Mojito")) [data-pick]').getAttribute('data-pick');
+    await plan.fill(`[data-stueck="${mojitoId}"]`, '100');
+    await plan.waitForSelector('[data-warenkorb] td:text-is("Weißer Rum")');
+    const wkText = await plan.locator('[data-warenkorb]').innerText();
+    // 100 × 4 cl = 4 l, + 10 % = 4,4 l → 7 Flaschen à 0,7 l; Eis 100 × 180 g = 18 kg, + 20 % + 10 % = 23,76 kg → 12 Säcke à 2 kg
+    assert.match(wkText, /Weißer Rum\s+Zutat\s+4 l\s+7 × 700 ml/);
+    assert.match(wkText, /Crushed Ice\s+Material\s+21,6 kg\s+12 × 2 kg/);
+    assert.match(wkText, /Becher 0,3 l\s+Material\s+100 Stück\s+2 × 100 Stück/);
+    assert.match(wkText, /Einkauf gesamt/);
+    await plan.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
     await plan.evaluate(() => window.scrollTo(0, 0));
     await shot(plan, '131-planung-paket');
+    await plan.locator('[data-warenkorb]').scrollIntoViewIfNeeded();
+    await shot(plan, '150-planung-warenkorb');
+    step('Warenkorb: 100 Mojito → 7 Flaschen Rum, 12 Säcke Crushed Ice, 2 × 100 Becher');
     const [dl] = await Promise.all([plan.waitForEvent('download'), plan.click('[data-act="paket-download"]')]);
     assert.match(dl.suggestedFilename(), /^veranstaltungspaket-messe-mai-\d{4}-\d{2}-\d{2}\.json$/);
     const paketPath = path.join(dir, dl.suggestedFilename());
     await dl.saveAs(paketPath);
     const paket = JSON.parse(fs.readFileSync(paketPath, 'utf8'));
     assert.equal(paket.typ, 'veranstaltungspaket');
+    assert.ok(paket.warenkorb.some((z) => z.name === 'Weißer Rum' && z.menge === 4900), 'Warenkorb im Paket');
     assert.equal(paket.artikel.length, 2);
     step('Veranstaltungspaket mit 2 Rezepten heruntergeladen');
 
@@ -246,6 +262,40 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await admin.waitForSelector('text=nur importieren, solange die Veranstaltung ein Entwurf ist');
     assert.equal(await admin.locator('#planPaketFile').count(), 0);
     step('Eröffnete Veranstaltung: kein Import');
+
+    // Nach der Veranstaltung: Reste zählen, Verbrauch herunterladen, in der Planung einlesen
+    saved = await app.repo.getEvent(ev.id);
+    const mojitoArtikel = saved.drinks.find((d) => d.name === 'Mojito');
+    await app.repo.insertOrder({ id: 'ord_e2ewk0001', eventId: ev.id, number: 'A-900', seq: 900, status: 'picked_up', channel: 'ipad', createdAt: new Date().toISOString(), lines: [{ itemId: mojitoArtikel.id, name: 'Mojito', kind: 'drink', quantity: 80, sponsors: [] }] });
+    saved.status = 'closed';
+    await app.repo.saveEvent(saved);
+    await admin.reload();
+    await admin.waitForSelector('nav');
+    await admin.click('nav >> text=Auswertung & Export');
+    await admin.waitForSelector('text=🧺 Warenkorb und Restbestand');
+    const rumId = paket.warenkorb.find((z) => z.name === 'Weißer Rum').id;
+    await admin.fill(`[data-rest="${rumId}"]`, '2,5');
+    await admin.click('[data-act="rest-save"]');
+    await admin.waitForSelector('.toast:has-text("Zählung gespeichert")');
+    assert.match(await admin.locator('tr:has([data-rest="' + rumId + '"])').innerText(), /3,15 l/);
+    await admin.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+    await admin.locator('text=🧺 Warenkorb und Restbestand').scrollIntoViewIfNeeded();
+    await shot(admin, '151-veranstaltung-restbestand');
+    const verbrauch = await admin.evaluate(async (id) => (await fetch(`/api/admin/events/${id}/verbrauch.json`)).text(), ev.id);
+    assert.equal(JSON.parse(verbrauch).typ, 'verbrauchsabschluss');
+    step('Beendete Veranstaltung: Rest 2,5 Flaschen Rum gezählt → Verbrauch 3,15 l, Verbrauchsdatei heruntergeladen');
+
+    await plan.setInputFiles('#verbrauchFile', { name: 'verbrauch.json', mimeType: 'application/json', buffer: Buffer.from(verbrauch) });
+    await plan.waitForSelector('.toast:has-text("eingelesen")');
+    const vbText = await plan.locator('section:has-text("Verbrauch aus Veranstaltungen")').innerText();
+    // 80 Mojito × 4 cl = 3,2 l laut Verkäufen; gezählt 3,15 l → −50 ml (−1,6 %)
+    assert.match(vbText, /Weißer Rum\s+4,9 l\s+1,75 l\s+3,15 l\s+3,2 l\s+-50 ml \(-1,6 %\)/);
+    await plan.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+    await plan.locator('section:has-text("Verbrauch aus Veranstaltungen")').scrollIntoViewIfNeeded();
+    await shot(plan, '152-planung-verbrauch');
+    await plan.evaluate(() => window.scrollTo(0, 0));
+    assert.equal(await plan.locator(`[data-stueck="${mojitoId}"]`).inputValue(), '80', 'Vorschlag aus Verkaufszahlen');
+    step('Planung: Verbrauch eingelesen, Rum 3,15 l gezählt gegen 3,2 l laut Verkäufen; nächste Stückzahl schlägt 80 vor');
 
     assert.deepEqual(errors, []);
     step('keine Browserfehler');

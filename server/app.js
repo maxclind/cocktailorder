@@ -12,6 +12,7 @@ const { createRateLimiter } = require('./ratelimit');
 const { loadConfig, peerIsTrustedProxy, normalizeIp } = require('./config');
 const D = require('./domain');
 const U = require('./uebernahme');
+const W = require('./warenkorb');
 const V = require('../vertrag/paket');
 const M = require('./machine');
 const { createMachineAdapter } = require('./machine-adapters');
@@ -643,6 +644,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         d.maxPerOrder = Number(d.maxPerOrder) > 0 ? Math.floor(Number(d.maxPerOrder)) : null;
         d.initialStock = d.initialStock === '' || d.initialStock == null ? null : Math.max(0, Math.floor(Number(d.initialStock))) || 0;
         d.allergenCodes = (Array.isArray(d.allergenCodes) ? d.allergenCodes : []).filter((c) => D.ALLERGEN_IDS.includes(c));
+        d.additiveCodes = [...new Set(Array.isArray(d.additiveCodes) ? d.additiveCodes : [])].filter((c) => D.ZUSATZSTOFFE.some((z) => z.id === c));
         const dep = d.depositCents === '' || d.depositCents == null ? null : Math.round(Number(d.depositCents));
         d.depositCents = Number.isFinite(dep) && dep > 0 ? Math.min(dep, 10000) : null;
         d.barcode = String(d.barcode || '').replace(/\s/g, '').slice(0, 40);
@@ -2804,6 +2806,26 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     if (v.gesperrt) throw new HttpError(409, v.gesperrt, { code: 'import_blocked' });
     if (!v.schonImportiert) { touch(ev); await repo.saveEvent(ev); broadcast('event', ev.id); }
     send(res, 200, { vorschau: v, event: await adminEventView(ev) });
+  });
+
+  // Warenkorb und Restbestand (server/warenkorb.js): zählen geht in jedem Zustand, auch nach dem Beenden
+  route('PUT', '/api/admin/events/:id/restbestand', async (req, res, { params }) => {
+    requireStaff(req, 'admin');
+    const ev = await getEventOr404(params.id);
+    const body = await readJson(req);
+    const fehler = W.zaehlungSpeichern(ev, body && body.rest, D.nowIso());
+    if (fehler.length) throw new HttpError(400, fehler.join(' '));
+    touch(ev);
+    await repo.saveEvent(ev);
+    broadcast('event', ev.id);
+    send(res, 200, { event: await adminEventView(ev) });
+  });
+  route('GET', '/api/admin/events/:id/verbrauch.json', async (req, res, { params }) => {
+    requireStaff(req, 'admin');
+    const ev = await getEventOr404(params.id);
+    const datei = W.verbrauchsdatei(ev, await repo.listOrders({ eventId: ev.id }), D.nowIso());
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="verbrauch-${ev.slug}.json"` });
+    res.end(JSON.stringify(datei, null, 2));
   });
 
   route('GET', '/api/admin/network', async (req, res) => {

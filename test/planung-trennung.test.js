@@ -18,16 +18,16 @@ test('Veranstaltungsserver lädt nichts aus der Planung', () => {
       assert.equal(/planung/i.test(r), false, `${path.relative(ROOT, file)} lädt ${r}`);
       if (!r.startsWith('.')) continue;
       const ziel = path.relative(ROOT, path.resolve(path.dirname(file), r)).split(path.sep).join('/');
-      assert.match(ziel, /^(server\/|vertrag\/(paket|sperre)$|public\/js\/)/, `${path.relative(ROOT, file)}: außerhalb von server/ nur der Vertrag`);
+      assert.match(ziel, /^(server\/|vertrag\/(paket|sperre|verbrauch)$|public\/js\/)/, `${path.relative(ROOT, file)}: außerhalb von server/ nur der Vertrag`);
     }
   }
-  assert.deepEqual(requires(path.join(ROOT, 'server', 'uebernahme.js')).sort(), ['../vertrag/paket', './domain']);
+  assert.deepEqual(requires(path.join(ROOT, 'server', 'uebernahme.js')).sort(), ['../vertrag/paket', './domain', './warenkorb']);
 });
 
 test('Planung lädt nichts aus dem Veranstaltungsserver', () => {
   for (const file of jsFiles(path.join(ROOT, 'planung'))) {
     for (const r of requires(file)) {
-      const ok = builtin(r) || r.startsWith('./') || /^\.\.\/\.\.\/vertrag\/(paket|sperre)$/.test(r);
+      const ok = builtin(r) || r.startsWith('./') || /^\.\.\/\.\.\/vertrag\/(paket|sperre|verbrauch)$/.test(r);
       assert.ok(ok, `${path.relative(ROOT, file)} lädt ${r}`);
     }
   }
@@ -39,7 +39,7 @@ test('Planung lädt nichts aus dem Veranstaltungsserver', () => {
 
 test('Vertrag hängt nur an Node selbst und passt zum Datenmodell der Veranstaltung', () => {
   for (const file of jsFiles(path.join(ROOT, 'vertrag'))) {
-    for (const r of requires(file)) assert.ok(builtin(r), `${path.relative(ROOT, file)} lädt ${r}`);
+    for (const r of requires(file)) assert.ok(builtin(r) || r === './paket', `${path.relative(ROOT, file)} lädt ${r}`);
   }
   const V = require('../vertrag/paket');
   const D = require('../server/domain');

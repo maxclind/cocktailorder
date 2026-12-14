@@ -880,9 +880,10 @@
         ${v.neu.length ? html`<div><span class="small">Neu (kommen ausgeblendet dazu; Preis, Pfand, Verkäufer und Bestand sind Vorschläge):</span><ul class="small" style="margin:.2rem 0">${v.neu.map((x) => html`<li>${x.name}</li>`)}</ul></div>` : ''}
         ${v.aenderungen.length ? html`<div><span class="small">Geändert (nur Felder der Planung; Preis, Pfand, Sponsoren, Station, Sichtbarkeit und Bestand bleiben):</span><ul class="small" style="margin:.2rem 0">${v.aenderungen.map((x) => html`<li><strong>${x.name}</strong>: ${x.felder.join(', ')}${x.allergene ? html` <span class="pill pill-warn">Allergene ändern sich</span>` : ''}</li>`)}</ul></div>` : ''}
         ${v.gleich ? html`<p class="small muted" style="margin:0">${v.gleich} Artikel unverändert.</p>` : ''}
+        ${v.warenkorb ? html`<p class="small" style="margin:0">🧺 Warenkorb mit ${v.warenkorb.zeilen} Posten${v.warenkorb.ersetzt ? ' (ersetzt den bisherigen Warenkorb)' : ''}. Nach der Veranstaltung unter „Auswertung & Export“ die Reste zählen.</p>` : ''}
         ${v.warnungen.length ? html`<div class="banner banner-info small">${v.warnungen.map((w) => html`<div>${w}</div>`)}</div>` : ''}
         ${v.gesperrt ? html`<div class="banner banner-danger small">${v.gesperrt}</div>` : ''}
-        <div class="row">${!v.gesperrt && !v.schonImportiert && (v.neu.length || v.aenderungen.length) ? html`<button class="btn btn-primary btn-sm" data-act="plan-paket-apply">Übernehmen und speichern</button>` : ''}<button class="btn btn-sm btn-ghost" data-act="plan-paket-cancel">Schließen</button></div>
+        <div class="row">${!v.gesperrt && !v.schonImportiert && (v.neu.length || v.aenderungen.length || v.warenkorb) ? html`<button class="btn btn-primary btn-sm" data-act="plan-paket-apply">Übernehmen und speichern</button>` : ''}<button class="btn btn-sm btn-ghost" data-act="plan-paket-cancel">Schließen</button></div>
       </div>` : ''}
     </section>`;
   }
@@ -906,7 +907,22 @@
       const r = await api(`/api/admin/events/${state.saved.id}/plan-paket`, { method: 'POST', body: { paket: pp.paket, rev: state.saved.rev } });
       state.saved = r.event; state.draft = clone(r.event); state.planPaket = null;
       await loadEvents(); render();
-      CB.toast(`Übernommen: ${r.vorschau.neu.length} neu, ${r.vorschau.aenderungen.length} geändert. Neue Artikel sind ausgeblendet.`, 'ok', 7000);
+      CB.toast(`Übernommen: ${r.vorschau.neu.length} neu, ${r.vorschau.aenderungen.length} geändert${r.vorschau.warenkorb ? `, Warenkorb mit ${r.vorschau.warenkorb.zeilen} Posten` : ''}. Neue Artikel sind ausgeblendet.`, 'ok', 7000);
+      return true;
+    }
+    if (ds.act === 'rest-save') {
+      if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return true; }
+      const rest = {};
+      for (const el of document.querySelectorAll('[data-rest]')) {
+        const t = el.value.trim().replace(',', '.');
+        const n = t === '' ? null : Number(t);
+        if (n != null && !(n >= 0)) { CB.toast('Reste als Zahl ab 0 eingeben, z. B. 2,5.', 'error'); return true; }
+        rest[el.dataset.rest] = n == null ? null : n * (Number(el.dataset.gebinde) || 1);
+      }
+      const r = await api(`/api/admin/events/${state.saved.id}/restbestand`, { method: 'PUT', body: { rest } });
+      state.saved = r.event; state.draft = clone(r.event);
+      render();
+      CB.toast('Zählung gespeichert.', 'ok');
       return true;
     }
     return false;
@@ -1312,6 +1328,30 @@ Bis bald am Stand!`;
     </details>`;
   }
 
+  // Warenkorb aus der Planung und gezählte Reste (server/warenkorb.js). Reste in Gebinden (2,5 = zweieinhalb Flaschen).
+  const mengeText = (m, einheit) => {
+    if (m == null) return '–';
+    const z = (n, d = 2) => new Intl.NumberFormat('de-DE', { maximumFractionDigits: d }).format(n);
+    if (einheit === 'ml') return Math.abs(m) >= 1000 ? `${z(m / 1000)} l` : `${z(m, 1)} ml`;
+    if (einheit === 'g') return Math.abs(m) >= 1000 ? `${z(m / 1000)} kg` : `${z(m, 1)} g`;
+    return `${z(m, 1)} Stück`;
+  };
+  function warenkorbPanel(d) {
+    const wk = d.warenkorb;
+    if (!wk || !(wk.zeilen || []).length) return '';
+    const zahl = (n) => (n == null ? '' : String(Math.round(n * 1000) / 1000).replace('.', ','));
+    return html`<section class="card stack" style="margin-bottom:1rem"><h3 style="margin:0">🧺 Warenkorb und Restbestand</h3>
+      <p class="small muted" style="margin:0">Was laut Planung zur Veranstaltung mitging. Nach der Veranstaltung die Reste zählen: bei Gebinden die Zahl der Gebinde (z. B. 2,5 für zwei volle und eine halbe Flasche), sonst die Menge. Leer lassen = nicht gezählt. Danach „Verbrauch für die Planung“ herunterladen und in der Planung einlesen.${wk.gezaehltAm ? ` Zuletzt gezählt: ${new Date(wk.gezaehltAm).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}.` : ''}</p>
+      <table class="t"><thead><tr><th>Ware</th><th>mitgenommen</th><th>Rest</th><th>Verbrauch</th></tr></thead><tbody>
+        ${wk.zeilen.map((z) => html`<tr><td>${z.name}</td><td>${z.gebinde ? `${z.gebindeAnzahl} × ${mengeText(z.gebinde, z.einheit)}` : mengeText(z.menge, z.einheit)}</td>
+          <td><input type="text" inputmode="decimal" data-rest="${z.id}" data-gebinde="${z.gebinde || ''}" value="${z.rest == null ? '' : zahl(z.gebinde ? z.rest / z.gebinde : z.rest)}" style="width:6rem" aria-label="Rest ${z.name}"> <span class="small muted">${z.gebinde ? `Gebinde à ${mengeText(z.gebinde, z.einheit)}` : ({ ml: 'ml', g: 'g', stueck: 'Stück' })[z.einheit]}</span></td>
+          <td>${z.rest == null ? html`<span class="muted">–</span>` : mengeText(Math.max(0, z.menge - z.rest), z.einheit)}</td></tr>`)}
+      </tbody></table>
+      <div class="row"><button class="btn btn-sm btn-primary" data-act="rest-save">Zählung speichern</button>
+        <a class="btn btn-sm" href="/api/admin/events/${d.id}/verbrauch.json">Verbrauch für die Planung herunterladen</a></div>
+    </section>`;
+  }
+
   function viewStats() {
     const st = state.stats;
     const d = state.draft;
@@ -1323,6 +1363,7 @@ Bis bald am Stand!`;
       ${feat(d).paid ? html`<p class="small muted" style="margin:-.5rem 0 1rem">Nach jeder Veranstaltung mit Verkauf beide Umsatz-Dateien an die Buchhaltung beider Verkäufer geben. Sie werden dort 10 Jahre aufbewahrt. Veranstaltungen mit bezahlten Verkäufen lassen sich nicht löschen.</p>${datevPanel(d)}` : ''}
       <div>
         <a class="btn btn-sm" href="/api/admin/events/${d.id}/export.json">Veranstaltung exportieren (JSON)</a></div>
+      ${warenkorbPanel(d)}
       <div class="kpis">
         <div class="card kpi"><div class="v">${st.totalOrders}</div><div class="l">Bestellungen (ohne Storno/Test)</div></div>
         <div class="card kpi"><div class="v">${st.byStatus.picked_up}</div><div class="l">ausgegeben</div></div>

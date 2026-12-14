@@ -729,6 +729,7 @@ function emptyEvent(name) {
     drinks: [],
     offers: [],
     ingredientStock: [], // Bestand pro Zutat (Lager, angebrochen, Maschine), siehe server/machine.js
+    warenkorb: null, // Warenkorb aus dem Paket der Planung mit gezählten Resten (server/warenkorb.js)
     planImports: [], // importierte Veranstaltungspakete der Planung (server/uebernahme.js), nur im Entwurf
     counters: { nextOrderSeq: 1 },
   };
@@ -1214,6 +1215,7 @@ function duplicateEvent(event, newName) {
   copy.closedAt = null;
   copy.duplicatedFrom = event.id;
   copy.planImports = []; // Pakete der Planung lassen sich in die Kopie neu importieren
+  copy.warenkorb = null; // Warenkorb und Zählung gehören zu einer Veranstaltung
   copy.counters = { nextOrderSeq: 1 };
   copy.settings.acceptingOrders = true;
   // Zutaten bleiben mit Flaschengröße und Maschinenplatz, die Mengen werden neu gezählt

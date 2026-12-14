@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const K = require('./katalog');
 const Z = require('./zutaten');
+const VB = require('../../vertrag/verbrauch');
 const { PlanungStore } = require('./store');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -25,17 +26,45 @@ function createPlanungApp({ dataDir }) {
 
   function state() {
     const all = store.list();
-    return { products: all.filter((x) => x.type === 'product'), ingredients: all.filter((x) => x.type === 'ingredient').map((x) => Z.normalizeIngredient(x)), feePercent: store.get('feePercent', K.DEFAULT_FEE_PERCENT) };
+    return {
+      products: all.filter((x) => x.type === 'product'),
+      ingredients: all.filter((x) => x.type === 'ingredient').map((x) => Z.normalizeIngredient(x)),
+      abschluesse: all.filter((x) => x.type === 'abschluss').sort((a, b) => String(b.eingelesenAm).localeCompare(String(a.eingelesenAm))),
+      feePercent: store.get('feePercent', K.DEFAULT_FEE_PERCENT),
+    };
   }
   function view() {
     const st = state();
+    // Vorschlag für die Stückzahl: zuletzt verkauft (neuester Abschluss, in dem das Rezept vorkommt)
+    const zuletzt = (id) => {
+      for (const a of st.abschluesse) {
+        const v = (a.verkauft || []).filter((x) => x.catalogId === id);
+        if (v.length) return { anzahl: v.reduce((n, x) => n + x.anzahl, 0), veranstaltung: a.veranstaltung.name };
+      }
+      return null;
+    };
     return {
-      products: st.products.map((p) => K.productView(p, st.ingredients, st.feePercent)).sort((a, b) => a.name.localeCompare(b.name, 'de')),
+      products: st.products.map((p) => ({ ...K.productView(p, st.ingredients, st.feePercent), zuletztVerkauft: zuletzt(p.id) })).sort((a, b) => a.name.localeCompare(b.name, 'de')),
+      abschluesse: st.abschluesse.map((a) => ({ abschlussId: a.abschlussId, veranstaltung: a.veranstaltung, gezaehltAm: a.gezaehltAm, eingelesenAm: a.eingelesenAm, ...K.verbrauchAuswerten(a, st.products, st.ingredients) })),
+      warenkorbEinstellungen: warenkorbEinstellungen(),
       ingredients: st.ingredients.map((i) => ({ ...i, preis: Z.kalkPreis(i) })).sort((a, b) => a.name.localeCompare(b.name, 'de')),
       feePercent: st.feePercent,
       sellers: store.get('sellers', []),
       categories: store.get('categories', []),
     };
+  }
+  function warenkorbEinstellungen() {
+    return { reserveProzent: store.get('reserveProzent', 10), eisZuschlagProzent: store.get('eisZuschlagProzent', 20) };
+  }
+  // Warenkorb aus Auswahl und Stückzahlen (body.stueck = { prd_…: 120 })
+  function warenkorbFuer(body, products, ingredients) {
+    const e = warenkorbEinstellungen();
+    const prozent = (v, std) => { const n = Number(String(v == null ? '' : v).replace(',', '.')); return v === '' || v == null || !(n >= 0 && n <= 200) ? std : n; };
+    return K.warenkorbAus(products, ingredients, {
+      stueck: body.stueck && typeof body.stueck === 'object' ? body.stueck : {},
+      reserveProzent: prozent(body.reserveProzent, e.reserveProzent),
+      eisZuschlagProzent: prozent(body.eisZuschlagProzent, e.eisZuschlagProzent),
+    });
   }
   function productOr404(id) {
     const p = state().products.find((x) => x.id === id);
@@ -112,9 +141,17 @@ function createPlanungApp({ dataDir }) {
     return [200, { planung: view() }];
   });
   route('PUT', '/api/einstellungen', (body) => {
-    const fee = Number(String(body.feePercent).replace(',', '.'));
-    if (!(fee >= 0 && fee <= 20)) throw new HttpError(400, 'Gebühr in % zwischen 0 und 20.');
-    store.set('feePercent', Math.round(fee * 100) / 100);
+    if ('feePercent' in body) {
+      const fee = Number(String(body.feePercent).replace(',', '.'));
+      if (!(fee >= 0 && fee <= 20)) throw new HttpError(400, 'Gebühr in % zwischen 0 und 20.');
+      store.set('feePercent', Math.round(fee * 100) / 100);
+    }
+    for (const k of ['reserveProzent', 'eisZuschlagProzent']) {
+      if (!(k in body)) continue;
+      const n = Number(String(body[k]).replace(',', '.'));
+      if (!(n >= 0 && n <= 200)) throw new HttpError(400, 'Zuschlag in % zwischen 0 und 200.');
+      store.set(k, Math.round(n * 10) / 10);
+    }
     return [200, view()];
   });
 
@@ -144,7 +181,30 @@ function createPlanungApp({ dataDir }) {
     const ids = Array.isArray(body.productIds) ? body.productIds : [];
     const products = ids.map((id) => st.products.find((p) => p.id === id)).filter(Boolean);
     if (!products.length) throw new HttpError(400, 'Bitte mindestens ein Rezept auswählen.');
-    return [200, { paket: K.paketAus(products, st.ingredients, { feePercent: st.feePercent, veranstaltung: body.veranstaltung }) }];
+    const warenkorb = body.stueck ? warenkorbFuer(body, products, st.ingredients) : null;
+    return [200, { paket: K.paketAus(products, st.ingredients, { feePercent: st.feePercent, veranstaltung: body.veranstaltung, warenkorb }) }];
+  });
+  // Warenkorb ansehen, bevor das Paket entsteht (speichert nichts)
+  route('POST', '/api/warenkorb', (body) => {
+    const st = state();
+    const ids = Array.isArray(body.productIds) ? body.productIds : [];
+    const products = ids.map((id) => st.products.find((p) => p.id === id)).filter(Boolean);
+    return [200, warenkorbFuer(body, products, st.ingredients)];
+  });
+
+  // Verbrauchsdatei einer Veranstaltung (vertrag/verbrauch.js): gleiche Kennung ersetzt den früheren Stand
+  route('POST', '/api/verbrauch', (body) => {
+    const g = VB.pruefeVerbrauch(body.datei);
+    if (!g.ok) throw new HttpError(400, g.fehler.join(' '));
+    const a = { ...g.abschluss, type: 'abschluss', id: g.abschluss.abschlussId, eingelesenAm: new Date().toISOString() };
+    const ersetzt = state().abschluesse.some((x) => x.id === a.id);
+    store.putMany([a]);
+    return [200, { ersetzt, name: a.veranstaltung.name, planung: view() }];
+  });
+  route('DELETE', '/api/verbrauch/:id', (body, { id }) => {
+    if (!state().abschluesse.some((x) => x.id === id)) throw new HttpError(404, 'Diesen Abschluss gibt es nicht.');
+    store.deleteMany([id]);
+    return [200, { planung: view() }];
   });
 
   // Exportdatei einer Veranstaltung lesen: Rezepte für Artikel anlegen, Namen für Kategorien und Verkäufer merken

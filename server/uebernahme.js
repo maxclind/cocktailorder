@@ -15,6 +15,7 @@
 
 const D = require('./domain');
 const V = require('../vertrag/paket');
+const W = require('./warenkorb');
 
 const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 const kopie = (x) => (x === undefined ? null : structuredClone(x));
@@ -74,7 +75,9 @@ function geaenderteFelder(item, a) {
 // Was würde der Import ändern? geprueft = Ergebnis von V.pruefePaket.
 function vorschau(event, geprueft) {
   const { paket, hash } = geprueft;
-  const out = { paketId: paket.paketId, fuer: paket.veranstaltung.name, neu: [], aenderungen: [], gleich: 0, warnungen: [], schonImportiert: false, gesperrt: null };
+  const out = { paketId: paket.paketId, fuer: paket.veranstaltung.name, neu: [], aenderungen: [], gleich: 0, warnungen: [], schonImportiert: false, gesperrt: null, warenkorb: null };
+  // Ein Paket mit Warenkorb ersetzt den bisherigen Warenkorb der Veranstaltung (ohne Warenkorb bleibt er)
+  if (paket.warenkorb.length) out.warenkorb = { zeilen: paket.warenkorb.length, ersetzt: !!(event.warenkorb && (event.warenkorb.zeilen || []).length) };
   if (event.status !== 'draft') out.gesperrt = 'Die Veranstaltung ist geöffnet oder beendet. Rezepte und Kalkulation werden vor der Eröffnung festgelegt; ein Import ist nur im Entwurf möglich (z. B. in einer Kopie der Veranstaltung).';
   const frueher = (event.planImports || []).find((x) => x.paketId === paket.paketId);
   if (frueher && frueher.hash === hash) out.schonImportiert = true;
@@ -106,6 +109,7 @@ function importieren(event, geprueft, now = D.nowIso()) {
     else event.drinks[i] = paketAnwenden(event.drinks[i], a);
   }
   event.categories.push(...cats);
+  if (geprueft.paket.warenkorb.length) event.warenkorb = W.ausPaket(geprueft.paket, now);
   event.planImports = [...(event.planImports || []), {
     paketId: geprueft.paket.paketId, hash: geprueft.hash, at: now, neu: v.neu.length, geaendert: v.aenderungen.length,
     kartengebuehrProzent: geprueft.paket.kalkulation.kartengebuehrProzent,
