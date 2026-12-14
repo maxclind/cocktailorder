@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.20.1',
+    version: '1.21.0',
     topics: [
       {
         id: 'start',
@@ -358,6 +358,18 @@ Regeln:
 - Import nur, solange die Veranstaltung ein **Entwurf** ist. Ab der Eröffnung stehen Rezepte, Allergene, Steuersätze und Wareneinsatz fest. Für eine neue Runde die Veranstaltung **duplizieren**; die Kopie ist wieder ein Entwurf.
 - Ein späteres Paket aktualisiert nur die Felder der Planung (Name, Beschreibung, Zutaten, Allergene, Alkohol, Bild, Geschichte, Rezept, Maschine, Art, Menge, Steuersatz, Barcode, Wareneinsatz). Preis, Pfand, Verkäufer, Sponsoren, Station, Bestand und Sichtbarkeit gehören der Veranstaltung und bleiben.
 - Zuordnung über Kennungen, nie über den Namen. Dasselbe Paket ein zweites Mal ändert nichts.
+
+## Warenkorb: was mitgeht
+- Unter **Veranstaltungspaket und Warenkorb** steht für jedes angekreuzte Rezept eine **Stückzahl**. Vorgeschlagen wird, was bei der letzten Veranstaltung verkauft wurde (aus der Verbrauchsdatei), sonst der Startbestand.
+- Die Planung rechnet daraus den Bedarf je Zutat, Material und Zukaufware: Rezeptzeilen, Eis im Glas und zum Mixen, 1 Gefäß je Stück (auch Mehrweg-Gläser, die müssen ja mit). Dazu kommt die **Reserve** (Standard 10 %), beim Eis zusätzlich der **Eis-Zuschlag** für Schmelzen in der Kühlbox (Standard 20 %). Dann wird auf **ganze Gebinde** aufgerundet, z. B. „7 × 700 ml“. Ohne Gebindegröße bleibt die Menge.
+- Die Tabelle zeigt auch die Einkaufskosten; Mehrweg zählt nicht. Die Prozente gelten erst für diesen Warenkorb, **Prozente als Standard speichern** merkt sie.
+- Der Warenkorb kommt mit ins Paket. Ohne Stückzahlen hat das Paket keinen Warenkorb.
+
+## Verbrauch: was übrig blieb
+1. Nach der Veranstaltung in deren Administration unter **Auswertung & Export** → **🧺 Warenkorb und Restbestand** die Reste zählen und **Verbrauch für die Planung herunterladen**.
+2. In der Planung unter **Verbrauch aus Veranstaltungen** die Datei einlesen.
+- Je Ware stehen mitgenommen, Rest, Verbrauch, **Bedarf laut Verkäufen** (verkaufte Stück × heutiges Rezept, Bestellungen „ohne Alkohol“ ohne die alkoholischen Zutaten) und die **Abweichung**. Mehr als 10 % ist rot: Rezeptmengen, Schwund oder Zählung prüfen. Beim Eis ist die Abweichung immer groß, weil es schmilzt.
+- Die Verkaufszahlen werden zum Vorschlag für die nächste Stückzahl. Dieselbe Veranstaltung noch einmal eingelesen ersetzt den alten Stand; **Entfernen** löscht ihn.
 - Am Artikel steht die Kalkulation mit dem Preis der Veranstaltung und das Zeichen 📦. Artikel ohne Rezept in der Planung bekommen den **Wareneinsatz je Stück** von Hand. Gäste, Belege und Exporte zeigen die Kalkulation nie.
 
 ## Aus einer Veranstaltung in die Planung
@@ -376,6 +388,7 @@ Unter „Auswertung & Export“ stehen der **Wareneinsatz** (auch für gesponser
 - **CSV-Export** aller Bestellungen mit Artikeln, Sponsor, Sponsortext und Gruppe, Zeiten in Ortszeit, Status auf Deutsch.
 - **Umsätze je Position** und **Umsatzsummen je Verkäufer** für die Buchhaltung, sobald kostenpflichtige Artikel eingeschaltet sind (siehe „Snacks, Warenkorb, Preise und Bezahlung“). Veranstaltungen mit bezahlten Verkäufen lassen sich nicht löschen.
 - **Veranstaltung exportieren** als Datei, um sie auf einem anderen Laptop zu importieren.
+- **🧺 Warenkorb und Restbestand** (nur mit einem Paket aus der Planung, das einen Warenkorb hatte): Nach der Veranstaltung die Reste zählen, bei Gebinden als Zahl der Gebinde (2,5 = zwei volle und eine halbe Flasche), sonst als Menge. Leer = nicht gezählt. **Zählung speichern** geht auch, wenn die Veranstaltung beendet ist. **Verbrauch für die Planung herunterladen** gibt die Datei für die Planung („Verbrauch aus Veranstaltungen“).
 
 ## DATEV-Export für die Steuerberatung
 Unter „Auswertung & Export“ → **DATEV-Export für die Steuerberatung** (nur mit kostenpflichtigen Artikeln):

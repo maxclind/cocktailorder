@@ -19,7 +19,12 @@
 //     (additiveCodes seit 1.20.0, Zusatzstoff-Hinweise für Gäste; ältere Pakete ohne das Feld gelten als [])
 //     vorschlaege: { categoryName, sellerName, priceCents, depositCents, initialStock, maxPerOrder }  // nur für neue Artikel
 //   }],
-//   warenkorb: []                                // ab einer späteren Etappe: mitgenommene Ware je Zutat
+//   warenkorb: [{                                // seit 1.21.0: Ware, die zur Veranstaltung mitgeht (leer = keiner)
+//     id: 'ing_…' | 'prd_…',                     // Zutat oder Material der Planung, bei Zukaufware das Rezept
+//     name, art: 'zutat' | 'material' | 'artikel', einheit: 'ml' | 'g' | 'stueck',
+//     gebinde: 700 | null, gebindeAnzahl: 3 | null,   // Gebindegröße in der Einheit, Zahl der Gebinde
+//     menge: 2100, bedarf: 1840                  // mitzunehmen und laut Rezepten gebraucht, in der Einheit
+//   }]
 // }
 // Eine inkompatible Änderung erhöht formatVersion; ältere Leser lehnen unbekannte Versionen ab.
 
@@ -46,6 +51,10 @@ const ITEM_KINDS = ['drink', 'snack', 'food', 'merch'];
 const VAT_RATES = [0, 7, 19];
 const KOSTEN_STATUS = ['vollstaendig', 'teilweise', 'unbekannt'];
 const MAX_ARTIKEL = 200;
+const MAX_WARENKORB = 500;
+const WARENKORB_ARTEN = ['zutat', 'material', 'artikel'];
+const WARENKORB_EINHEITEN = ['ml', 'g', 'stueck'];
+const EINHEIT_NAMEN = { ml: 'ml', g: 'g', stueck: 'Stück' };
 
 // Felder, die die Planung am Artikel setzt. Alles andere (Preis, Pfand, Sponsoren, Verkäufer, Station,
 // Sichtbarkeit, Bestand) gehört der Veranstaltung.
@@ -123,6 +132,42 @@ function normalizeVorschlaege(v, fehler, wo) {
   return out;
 }
 
+const menge = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1e9 ? Math.round(v * 1000) / 1000 : undefined);
+
+// Eine Zeile des Warenkorbs prüfen (auch für die Verbrauchsdatei, vertrag/verbrauch.js)
+function normalizeWarenkorbZeile(z, fehler, wo) {
+  if (!isObj(z)) { fehler.push(`${wo}: Angaben fehlen.`); return null; }
+  const out = {
+    id: str(z.id, 40),
+    name: str(z.name, 80).trim(),
+    art: WARENKORB_ARTEN.includes(z.art) ? z.art : 'zutat',
+    einheit: z.einheit,
+    gebinde: z.gebinde == null ? null : menge(z.gebinde),
+    gebindeAnzahl: z.gebindeAnzahl == null ? null : Number.isInteger(z.gebindeAnzahl) && z.gebindeAnzahl >= 0 ? z.gebindeAnzahl : undefined,
+    menge: menge(z.menge),
+    bedarf: z.bedarf == null ? null : menge(z.bedarf),
+  };
+  if (!/^(ing|prd)_[a-z0-9]{4,24}$/i.test(out.id)) fehler.push(`${wo}: Kennung fehlt oder ist ungültig.`);
+  if (!out.name) fehler.push(`${wo}: Name fehlt.`);
+  if (!WARENKORB_EINHEITEN.includes(out.einheit)) fehler.push(`${wo}: unbekannte Einheit „${str(z.einheit, 20)}“.`);
+  for (const k of ['gebinde', 'gebindeAnzahl', 'menge', 'bedarf']) if (out[k] === undefined) { fehler.push(`${wo}: ${k} ist ungültig.`); out[k] = null; }
+  if (out.gebinde === 0) out.gebinde = null;
+  return out;
+}
+
+function normalizeWarenkorb(list, fehler) {
+  if (list == null) return [];
+  if (!Array.isArray(list)) { fehler.push('Warenkorb muss eine Liste sein.'); return []; }
+  if (list.length > MAX_WARENKORB) fehler.push(`Höchstens ${MAX_WARENKORB} Posten im Warenkorb.`);
+  const seen = new Set();
+  return list.slice(0, MAX_WARENKORB).map((z, i) => {
+    const out = normalizeWarenkorbZeile(z, fehler, `Warenkorb Zeile ${i + 1}`);
+    if (out && seen.has(out.id)) fehler.push(`Warenkorb Zeile ${i + 1}: „${out.name}“ kommt doppelt vor.`);
+    if (out) seen.add(out.id);
+    return out;
+  }).filter(Boolean);
+}
+
 // Prüft eine eingelesene Datei. Liefert { ok, fehler: [...], paket } (paket nur bei ok, in sauberer Form).
 function pruefePaket(input) {
   const fehler = [];
@@ -156,6 +201,7 @@ function pruefePaket(input) {
     };
   });
   const fee = isObj(input.kalkulation) ? Number(input.kalkulation.kartengebuehrProzent) : NaN;
+  const warenkorb = normalizeWarenkorb(input.warenkorb, fehler);
   if (fehler.length) return { ok: false, fehler: fehler.slice(0, 30) };
   return {
     ok: true,
@@ -168,7 +214,7 @@ function pruefePaket(input) {
       veranstaltung: { name: str(isObj(input.veranstaltung) ? input.veranstaltung.name : '', 120) },
       kalkulation: { kartengebuehrProzent: fee >= 0 && fee <= 20 ? Math.round(fee * 100) / 100 : null },
       artikel,
-      warenkorb: [],
+      warenkorb,
     },
     hash: inhaltsHash(input),
   };
@@ -179,4 +225,4 @@ function inhaltsHash(obj) {
   return crypto.createHash('sha256').update(JSON.stringify(obj)).digest('hex');
 }
 
-module.exports = { TYP, FORMAT_VERSION, ALLERGEN_IDS, ZUSATZSTOFFE, ZUSATZSTOFF_IDS, ITEM_KINDS, VAT_RATES, KOSTEN_STATUS, PAKET_FELDER, FELD_NAMEN, VORSCHLAG_FELDER, normalizeRecipe, pruefePaket, inhaltsHash };
+module.exports = { EINHEIT_NAMEN, WARENKORB_EINHEITEN, normalizeWarenkorbZeile, normalizeWarenkorb, TYP, FORMAT_VERSION, ALLERGEN_IDS, ZUSATZSTOFFE, ZUSATZSTOFF_IDS, ITEM_KINDS, VAT_RATES, KOSTEN_STATUS, PAKET_FELDER, FELD_NAMEN, VORSCHLAG_FELDER, normalizeRecipe, pruefePaket, inhaltsHash };

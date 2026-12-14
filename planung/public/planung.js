@@ -25,6 +25,11 @@
     catalogShowArchived: false,
     ingOpen: null, // id der geöffneten Zutat oder 'new'
     csv: null, // { name, text, einheit, vorschau } beim Preisimport
+    stueck: {}, // geplante Stückzahl je Rezept fürs Paket (Vorschlag: zuletzt verkauft, sonst Startbestand)
+    reserve: null, // Reserve in % (null = Einstellung)
+    eisZuschlag: null,
+    warenkorb: null, // Ergebnis von /api/warenkorb
+    offenAbschluss: null,
   };
 
   const f = (label, input, help = '', wide = false) => html`<label class="f ${wide ? 'wide' : ''}"><span>${label}</span>${input}${help ? html`<small>${help}</small>` : ''}</label>`;
@@ -88,19 +93,96 @@
         </div>`) : state.catalogOpen === 'new' ? '' : html`<p class="muted">Noch keine Rezepte. Neues Rezept anlegen oder unten die Exportdatei einer Veranstaltung einlesen.</p>`}
       </section>
       ${ingredientSection(c)}
+      ${verbrauchSection(c)}
       ${eventImportSection()}`;
   }
 
+  // Mengen lesbar: 4900 ml → „4,9 l“, 20000 g → „20 kg“, „200 Stück“
+  const zahlDe = (n, d = 2) => (n == null ? '–' : new Intl.NumberFormat('de-DE', { maximumFractionDigits: d }).format(n));
+  const mengeText = (m, einheit) => {
+    if (m == null) return '–';
+    if (einheit === 'ml') return Math.abs(m) >= 1000 ? `${zahlDe(m / 1000)} l` : `${zahlDe(m, 1)} ml`;
+    if (einheit === 'g') return Math.abs(m) >= 1000 ? `${zahlDe(m / 1000)} kg` : `${zahlDe(m, 1)} g`;
+    return `${zahlDe(m, 1)} Stück`;
+  };
+  const gebindeText = (z) => (z.gebinde ? `${z.gebindeAnzahl} × ${mengeText(z.gebinde, z.einheit)}` : mengeText(z.menge, z.einheit));
+  const stueckVon = (p) => (p.id in state.stueck ? state.stueck[p.id] : p.zuletztVerkauft ? p.zuletztVerkauft.anzahl : p.initialStock != null ? p.initialStock : '');
+  const warenkorbBody = (c) => {
+    const picked = c.products.filter((p) => state.picked.has(p.id));
+    const e = c.warenkorbEinstellungen || {};
+    return {
+      productIds: picked.map((p) => p.id),
+      stueck: Object.fromEntries(picked.map((p) => [p.id, Number(stueckVon(p)) || 0])),
+      reserveProzent: state.reserve != null ? state.reserve : e.reserveProzent,
+      eisZuschlagProzent: state.eisZuschlag != null ? state.eisZuschlag : e.eisZuschlagProzent,
+    };
+  };
+  let wkTimer = null;
+  function refreshWarenkorb() {
+    clearTimeout(wkTimer);
+    wkTimer = setTimeout(async () => {
+      const body = warenkorbBody(state.catalog);
+      if (!body.productIds.length) { state.warenkorb = null; return; }
+      try {
+        state.warenkorb = await api('/api/warenkorb', { method: 'POST', body });
+        const box = main.querySelector('[data-warenkorb]');
+        if (box) box.innerHTML = String(warenkorbTabelle(state.warenkorb));
+      } catch { /* nächste Eingabe versucht es erneut */ }
+    }, 200);
+  }
+  function warenkorbTabelle(w) {
+    if (!w) return html`<p class="small muted" style="margin:0">Der Warenkorb erscheint, sobald Rezepte ausgewählt sind.</p>`;
+    const ART = { zutat: 'Zutat', material: 'Material', artikel: 'Zukaufware' };
+    return html`${w.zeilen.length ? html`<table class="t"><thead><tr><th>Ware</th><th>Art</th><th>laut Rezepten</th><th>mitnehmen</th><th>Kosten</th></tr></thead><tbody>
+        ${w.zeilen.map((z) => html`<tr><td>${z.name}${z.mehrweg ? html` <span class="pill pill-muted">Mehrweg</span>` : ''}</td><td>${ART[z.art]}</td><td>${mengeText(z.bedarf, z.einheit)}</td><td><strong>${gebindeText(z)}</strong>${z.gebinde ? html` <span class="small muted">(${mengeText(z.menge, z.einheit)})</span>` : ''}</td><td>${z.preisFehlt ? html`<span class="small" style="color:var(--danger)">Preis fehlt</span>` : z.mehrweg ? html`<span class="small muted">${eur(z.kostenCents)} (Mehrweg, zählt nicht)</span>` : eur(z.kostenCents)}</td></tr>`)}
+        <tr><td colspan="4"><strong>Einkauf gesamt (ohne Mehrweg)</strong></td><td><strong>${eur(w.summeCents)}</strong></td></tr>
+      </tbody></table>` : html`<p class="small muted" style="margin:0">Noch nichts im Warenkorb: Stückzahlen eintragen.</p>`}
+      ${w.warnungen.length ? html`<ul class="small" style="color:var(--danger);margin:.3rem 0 0">${w.warnungen.map((x) => html`<li>${x}</li>`)}</ul>` : ''}`;
+  }
   function paketSection(c) {
     const picked = c.products.filter((p) => state.picked.has(p.id));
     const missing = picked.filter((p) => p.cost.costCents == null || p.cost.missing.length);
-    return html`<section class="card stack"><h3 style="margin:0">Veranstaltungspaket</h3>
-      <p class="small muted" style="margin:0">Haken links an den Rezepten setzen. Das Paket enthält Rezept, Zutaten, Allergene, Steuersatz und Wareneinsatz; Preis, Pfand, Verkäufer und Bestand sind nur Vorschläge für neue Artikel.</p>
-      <div class="form-grid">${f('Für Veranstaltung (Name, nur zur Kontrolle)', html`<input type="text" id="paketEvent" maxlength="120" value="${state.eventName}" placeholder="z. B. Messe Mai">`)}</div>
+    const e = c.warenkorbEinstellungen || {};
+    return html`<section class="card stack"><h3 style="margin:0">Veranstaltungspaket und Warenkorb</h3>
+      <p class="small muted" style="margin:0">Haken links an den Rezepten setzen. Das Paket enthält Rezept, Zutaten, Allergene, Steuersatz und Wareneinsatz; Preis, Pfand, Verkäufer und Bestand sind nur Vorschläge für neue Artikel. Mit Stückzahlen rechnet die Planung den <strong>Warenkorb</strong>: was mitgeht, auf ganze Gebinde aufgerundet. Er kommt mit ins Paket; nach der Veranstaltung werden dort die Reste gezählt.</p>
+      <div class="form-grid">${f('Für Veranstaltung (Name, nur zur Kontrolle)', html`<input type="text" id="paketEvent" maxlength="120" value="${state.eventName}" placeholder="z. B. Messe Mai">`)}
+        ${f('Reserve in %', html`<input type="text" inputmode="decimal" id="wkReserve" value="${zahlText(state.reserve != null ? state.reserve : e.reserveProzent)}" style="width:6rem">`, 'Aufschlag auf den Bedarf, bevor auf Gebinde aufgerundet wird.')}
+        ${f('Eis-Zuschlag in %', html`<input type="text" inputmode="decimal" id="wkEis" value="${zahlText(state.eisZuschlag != null ? state.eisZuschlag : e.eisZuschlagProzent)}" style="width:6rem">`, 'Für Schmelzen in der Kühlbox, zusätzlich zur Reserve.')}</div>
+      ${picked.length ? html`<table class="t"><thead><tr><th>Rezept</th><th>Stückzahl</th><th>Vorschlag aus</th></tr></thead><tbody>
+        ${picked.map((p) => html`<tr><td>${p.name}</td><td><input type="number" min="0" max="100000" data-stueck="${p.id}" value="${stueckVon(p)}" style="width:7rem" aria-label="Stückzahl ${p.name}"></td><td class="small muted">${p.zuletztVerkauft ? `verkauft bei „${p.zuletztVerkauft.veranstaltung}“: ${p.zuletztVerkauft.anzahl}` : p.initialStock != null ? `Startbestand ${p.initialStock}` : 'von Hand'}</td></tr>`)}
+      </tbody></table>
+      <div data-warenkorb>${warenkorbTabelle(state.warenkorb)}</div>` : ''}
       <div class="row"><button class="btn btn-primary" data-act="paket-download" ${picked.length ? '' : 'disabled'}>Paket mit ${picked.length} Rezept${picked.length === 1 ? '' : 'en'} herunterladen</button>
-        <button class="btn btn-sm btn-ghost" data-act="paket-all">Alle auswählen</button>${picked.length ? html`<button class="btn btn-sm btn-ghost" data-act="paket-none">Auswahl leeren</button>` : ''}</div>
+        <button class="btn btn-sm btn-ghost" data-act="paket-all">Alle auswählen</button>${picked.length ? html`<button class="btn btn-sm btn-ghost" data-act="paket-none">Auswahl leeren</button>` : ''}
+        ${picked.length ? html`<button class="btn btn-sm" data-act="wk-einstellungen">Prozente als Standard speichern</button>` : ''}</div>
       ${missing.length ? html`<p class="small" style="color:var(--danger);margin:0">Wareneinsatz unvollständig bei: ${missing.map((p) => p.name).join(', ')}. Das Paket geht trotzdem, die Veranstaltung zeigt den Hinweis.</p>` : ''}
     </section>`;
+  }
+  // Verbrauch aus Veranstaltungen: gezählter Verbrauch gegen Soll aus den Verkäufen
+  function verbrauchSection(c) {
+    const list = c.abschluesse || [];
+    const vz = (n, einheit) => (n == null ? '–' : `${n > 0 ? '+' : ''}${mengeText(n, einheit)}`);
+    return html`<section class="card stack"><h3 style="margin:0">Verbrauch aus Veranstaltungen</h3>
+      <p class="small muted" style="margin:0">Nach der Veranstaltung in deren Administration unter „Auswertung & Export“ → „Warenkorb und Restbestand“ die Reste zählen und <strong>Verbrauch für die Planung</strong> herunterladen. Hier einlesen: Die Planung vergleicht den gezählten Verbrauch mit dem, was laut Rezepten für die verkauften Artikel nötig war. Die Verkaufszahlen werden Vorschlag für die nächste Stückzahl.</p>
+      <div><label class="btn btn-sm">Verbrauchsdatei einlesen <input type="file" id="verbrauchFile" accept=".json,application/json" hidden></label></div>
+      ${list.map((a) => html`<div class="list-item">
+        <div class="list-head"><h3>${a.veranstaltung.name || 'Veranstaltung'}</h3><span class="small muted">${a.verkauftGesamt} Artikel verkauft${a.gezaehltAm ? ` · gezählt ${new Date(a.gezaehltAm).toLocaleDateString('de-DE')}` : ' · noch nicht gezählt'}</span><span class="spacer"></span>
+          <button class="btn btn-sm" data-abschluss="${a.abschlussId}">${state.offenAbschluss === a.abschlussId ? 'Zuklappen' : 'Ansehen'}</button><button class="btn btn-sm btn-ghost" data-abschlussdelete="${a.abschlussId}">Entfernen</button></div>
+        ${state.offenAbschluss === a.abschlussId ? html`<table class="t"><thead><tr><th>Ware</th><th>mitgenommen</th><th>Rest</th><th>Verbrauch</th><th>laut Verkäufen</th><th>Abweichung</th></tr></thead><tbody>
+          ${a.zeilen.map((z) => html`<tr><td>${z.name}</td><td>${mengeText(z.menge, z.einheit)}</td><td>${z.rest == null ? html`<span class="muted">nicht gezählt</span>` : mengeText(z.rest, z.einheit)}</td><td>${mengeText(z.verbrauch, z.einheit)}</td><td>${mengeText(z.soll, z.einheit)}</td><td>${z.differenz == null ? '–' : html`<span style="${Math.abs(z.differenzProzent || 0) > 10 ? 'color:var(--danger)' : ''}">${vz(z.differenz, z.einheit)}${z.differenzProzent != null ? ` (${z.differenzProzent > 0 ? '+' : ''}${zahlDe(z.differenzProzent, 1)} %)` : ''}</span>`}</td></tr>`)}
+        </tbody></table>
+        <p class="small muted" style="margin:0">Abweichung = Verbrauch minus Bedarf laut Rezepten (ohne Eis-Zuschlag und Reserve). Mehr als 10 % ist rot: Rezeptmengen, Schwund oder Zählung prüfen.${a.unbekannt.length ? ` Ohne Rezept in der Planung: ${a.unbekannt.join(', ')}.` : ''}</p>` : ''}
+      </div>`)}
+    </section>`;
+  }
+  async function readVerbrauchFile(file) {
+    try {
+      let datei;
+      try { datei = JSON.parse(await file.text()); } catch { throw new Error('Die Datei ist kein gültiges JSON.'); }
+      const r = await api('/api/verbrauch', { method: 'POST', body: { datei } });
+      state.catalog = r.planung; state.offenAbschluss = datei.abschlussId; state.stueck = {}; render(); refreshWarenkorb(); // neue Vorschläge aus den Verkaufszahlen
+      toast(`Verbrauch von „${r.name}“ ${r.ersetzt ? 'aktualisiert' : 'eingelesen'}.`, 'ok', 6000);
+    } catch (err) { toast(err.message, 'error', 7000); }
   }
   function eventImportSection() {
     return html`<section class="card stack"><h3 style="margin:0">Aus einer Veranstaltung übernehmen</h3>
@@ -366,10 +448,17 @@
     if (!b) return;
     const ds = b.dataset;
     try {
-      if (ds.act === 'paket-all') { state.catalog.products.filter((p) => !p.archived).forEach((p) => state.picked.add(p.id)); render(); return; }
-      if (ds.act === 'paket-none') { state.picked.clear(); render(); return; }
+      if (ds.act === 'paket-all') { state.catalog.products.filter((p) => !p.archived).forEach((p) => state.picked.add(p.id)); render(); refreshWarenkorb(); return; }
+      if (ds.act === 'paket-none') { state.picked.clear(); state.warenkorb = null; render(); return; }
+      if (ds.act === 'wk-einstellungen') {
+        const b = warenkorbBody(state.catalog);
+        state.catalog = await api('/api/einstellungen', { method: 'PUT', body: { reserveProzent: b.reserveProzent, eisZuschlagProzent: b.eisZuschlagProzent } });
+        state.reserve = null; state.eisZuschlag = null; render(); toast('Reserve und Eis-Zuschlag gespeichert.', 'ok'); return;
+      }
+      if (ds.abschluss) { state.offenAbschluss = state.offenAbschluss === ds.abschluss ? null : ds.abschluss; render(); return; }
+      if (ds.abschlussdelete) { const r = await api(`/api/verbrauch/${ds.abschlussdelete}`, { method: 'DELETE' }); state.catalog = r.planung; render(); toast('Abschluss entfernt.', 'ok'); return; }
       if (ds.act === 'paket-download') {
-        const { paket } = await api('/api/paket', { method: 'POST', body: { productIds: [...state.picked], veranstaltung: state.eventName } });
+        const { paket } = await api('/api/paket', { method: 'POST', body: { ...warenkorbBody(state.catalog), veranstaltung: state.eventName } });
         PL.download(`veranstaltungspaket-${slug(state.eventName) || 'planung'}-${today()}.json`, paket);
         toast(`Paket mit ${paket.artikel.length} Rezept${paket.artikel.length === 1 ? '' : 'en'} heruntergeladen.`, 'ok');
         return;
@@ -457,6 +546,12 @@
   // Kalkulation im Formular live mitrechnen
   main.addEventListener('input', (e) => {
     const el = e.target;
+    if (el.dataset && el.dataset.stueck) { state.stueck[el.dataset.stueck] = el.value; refreshWarenkorb(); return; }
+    if (el.id === 'wkReserve' || el.id === 'wkEis') {
+      const n = el.value.trim() === '' ? null : Number(el.value.replace(',', '.'));
+      if (n == null || (n >= 0 && n <= 200)) { if (el.id === 'wkReserve') state.reserve = n; else state.eisZuschlag = n; refreshWarenkorb(); }
+      return;
+    }
     const pform = el.closest && el.closest('form[data-productform]');
     if (!pform) return;
     if (el.name === 'kind' && pform.elements.vatRate.value === '') pform.elements.vatRate.value = String((KINDS.find((k) => k.id === el.value) || KINDS[0]).vatRate);
@@ -466,7 +561,8 @@
     const el = e.target;
     if (el.closest && el.closest('form[data-productform]')) { if (el.tagName === 'SELECT' || el.type === 'checkbox') el.dispatchEvent(new Event('input', { bubbles: true })); return; }
     if (el.id === 'catalogArchived') { state.catalogShowArchived = el.checked; render(); return; }
-    if (el.dataset && el.dataset.pick) { if (el.checked) state.picked.add(el.dataset.pick); else state.picked.delete(el.dataset.pick); render(); return; }
+    if (el.dataset && el.dataset.pick) { if (el.checked) state.picked.add(el.dataset.pick); else state.picked.delete(el.dataset.pick); render(); refreshWarenkorb(); return; }
+    if (el.id === 'verbrauchFile' && el.files && el.files[0]) { readVerbrauchFile(el.files[0]); return; }
     if (el.id === 'paketEvent') { state.eventName = el.value.trim(); return; }
     if (el.id === 'eventFile' && el.files && el.files[0]) readEventFile(el.files[0]);
     if (el.id === 'csvFile' && el.files && el.files[0]) {

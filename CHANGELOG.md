@@ -2,6 +2,15 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.21.0 – 2026-12-14
+Planung, Etappe 3: Warenkorb und Verbrauch (Max 2026-12-13: hin Kalkulation und Warenkorb, zurück Restmengen zählen und mit dem Warenkorb vergleichen, als Datei; Stückzahl von Hand mit Vorschlag aus Verkaufszahlen; Max 2026-12-14: „PR 25 mergen, dann Etappe 3“).
+- **Warenkorb in der Planung:** Unter „Veranstaltungspaket und Warenkorb“ je ausgewähltem Rezept eine **Stückzahl** eintragen. Die Planung rechnet den Bedarf je Zutat, Material (auch Mehrweg-Gläser, die mitmüssen) und Zukaufware, schlägt eine **Reserve** (Standard 10 %) und beim Eis einen **Eis-Zuschlag** für Schmelzen (Standard 20 %) auf und rundet auf **ganze Gebinde** auf („7 × 700 ml“, „12 × 2 kg“). Dazu die Einkaufskosten. Der Warenkorb geht mit ins Paket.
+- **Vorschlag für die Stückzahl:** zuletzt verkaufte Menge aus der neuesten Verbrauchsdatei, sonst der Startbestand.
+- **Veranstaltung:** Ein Paket mit Warenkorb legt ihn an der Veranstaltung ab (die Vorschau sagt es; ein neues Paket mit Warenkorb ersetzt den alten). Unter „Auswertung & Export“ → **🧺 Warenkorb und Restbestand** nach der Veranstaltung die Reste zählen, in Gebinden (2,5 = zweieinhalb Flaschen). Das geht auch, wenn die Veranstaltung beendet ist. **Verbrauch für die Planung herunterladen** schreibt eine Datei mit Warenkorb, Resten, Verbrauch und Verkaufszahlen (ohne Storno und Test, „ohne Alkohol“ getrennt).
+- **Verbrauch in der Planung:** „Verbrauch aus Veranstaltungen“ liest die Datei und zeigt je Ware mitgenommen, Rest, Verbrauch, Bedarf laut Verkäufen und die Abweichung (über 10 % rot). Dieselbe Veranstaltung noch einmal ersetzt den alten Stand.
+- Neue Datei im Vertrag: `vertrag/verbrauch.js` (Verbrauchsdatei, Format 1). Das Paket bleibt Format 1; der Warenkorb war dort schon vorgesehen.
+- Fehler behoben: Die Zusatzstoff-Hinweise eines Artikels werden beim Speichern der Veranstaltung jetzt auch geprüft (unbekannte Kennungen fallen weg).
+
 ## 1.20.1 – 2026-12-14
 - **Neuer Name: Thekenwerk** (Max 2026-12-13), weil die Software nicht mehr nur Cocktails ausgibt. Geändert sind sichtbare Titel (Übersicht, Administration, Hilfe, Planung), die Meldung im Serverfenster, die Seite des Ersatzservers in Bereitschaft, die Quelle im CocktailBerry-Export und die Doku. Repository, Ordner, Raspberry-Pi-Dienst, Datenpfade und gespeicherte Schlüssel bleiben unverändert; bestehende Installationen laufen ohne Umbau weiter.
 
