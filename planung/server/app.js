@@ -9,6 +9,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const K = require('./katalog');
+const Z = require('./zutaten');
 const { PlanungStore } = require('./store');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -24,13 +25,13 @@ function createPlanungApp({ dataDir }) {
 
   function state() {
     const all = store.list();
-    return { products: all.filter((x) => x.type === 'product'), ingredients: all.filter((x) => x.type === 'ingredient'), feePercent: store.get('feePercent', K.DEFAULT_FEE_PERCENT) };
+    return { products: all.filter((x) => x.type === 'product'), ingredients: all.filter((x) => x.type === 'ingredient').map((x) => Z.normalizeIngredient(x)), feePercent: store.get('feePercent', K.DEFAULT_FEE_PERCENT) };
   }
   function view() {
     const st = state();
     return {
       products: st.products.map((p) => K.productView(p, st.ingredients, st.feePercent)).sort((a, b) => a.name.localeCompare(b.name, 'de')),
-      ingredients: st.ingredients.sort((a, b) => a.name.localeCompare(b.name, 'de')),
+      ingredients: st.ingredients.map((i) => ({ ...i, preis: Z.kalkPreis(i) })).sort((a, b) => a.name.localeCompare(b.name, 'de')),
       feePercent: st.feePercent,
       sellers: store.get('sellers', []),
       categories: store.get('categories', []),
@@ -75,17 +76,66 @@ function createPlanungApp({ dataDir }) {
     return [200, { planung: view() }];
   });
 
-  route('PUT', '/api/zutaten', (body) => {
-    const list = K.normalizeIngredients(body.ingredients);
-    const keep = new Set(list.map((x) => x.id));
-    const drop = state().ingredients.filter((x) => !keep.has(x.id)).map((x) => x.id);
-    if (body.feePercent !== undefined) {
-      const fee = Number(String(body.feePercent).replace(',', '.'));
-      if (!(fee >= 0 && fee <= 20)) throw new HttpError(400, 'Gebühr in % zwischen 0 und 20.');
-      store.set('feePercent', Math.round(fee * 100) / 100);
+  // Zutaten einzeln: Grundeinheit, Portionen, Einkaufsquellen, Kalkulationspreis (zutaten.js)
+  function zutatOder404(id) {
+    const z = state().ingredients.find((x) => x.id === id);
+    if (!z) throw new HttpError(404, 'Diese Zutat gibt es nicht.');
+    return z;
+  }
+  function zutatPruefen(z) {
+    if (!z.name) throw new HttpError(400, 'Bitte einen Namen für die Zutat eingeben.');
+    const clash = state().ingredients.find((x) => x.id !== z.id && x.name.trim().toLowerCase() === z.name.trim().toLowerCase());
+    if (clash) throw new HttpError(400, `Die Zutat „${clash.name}“ gibt es schon.`);
+  }
+  route('POST', '/api/zutaten', (body) => {
+    // { namen: [...] } legt mehrere leere Zutaten an (z. B. „fehlende aus den Rezepten“), sonst { zutat }
+    if (Array.isArray(body.namen)) {
+      const known = new Set(state().ingredients.map((x) => x.name.trim().toLowerCase()));
+      const neu = K.normalizeIngredients(body.namen.map((name) => ({ name }))).filter((z) => !known.has(z.name.toLowerCase()));
+      store.putMany(neu);
+      return [201, { angelegt: neu.length, planung: view() }];
     }
-    store.tx(() => { store.putMany(list); store.deleteMany(drop); });
+    const z = Z.normalizeIngredient({ ...(body.zutat || {}), id: undefined });
+    zutatPruefen(z);
+    store.putMany([z]);
+    return [201, { zutat: z, planung: view() }];
+  });
+  route('PUT', '/api/zutaten/:id', (body, { id }) => {
+    const prev = zutatOder404(id);
+    const z = Z.normalizeIngredient({ ...(body.zutat || {}), id }, prev);
+    zutatPruefen(z);
+    store.putMany([z]);
+    return [200, { zutat: z, planung: view() }];
+  });
+  route('DELETE', '/api/zutaten/:id', (body, { id }) => {
+    store.deleteMany([zutatOder404(id).id]);
+    return [200, { planung: view() }];
+  });
+  route('PUT', '/api/einstellungen', (body) => {
+    const fee = Number(String(body.feePercent).replace(',', '.'));
+    if (!(fee >= 0 && fee <= 20)) throw new HttpError(400, 'Gebühr in % zwischen 0 und 20.');
+    store.set('feePercent', Math.round(fee * 100) / 100);
     return [200, view()];
+  });
+
+  // Kalkulation eines Rezepts, das gerade bearbeitet wird (Anzeige im Formular, speichert nichts)
+  route('POST', '/api/kalkulation', (body) => {
+    const st = state();
+    const p = K.normalizeProduct(body.product || {});
+    return [200, K.productView(p, st.ingredients, st.feePercent)];
+  });
+
+  // Preise aus CSV (z. B. von Claude recherchiert): erst Vorschau, dann übernehmen
+  route('POST', '/api/quellen/vorschau', (body) => {
+    const r = Z.quellenImport(body.csv, state().ingredients, { neueZutatenEinheit: body.einheit });
+    if (!r.ok) throw new HttpError(400, r.fehler);
+    return [200, { zeilen: r.zeilen, zusammenfassung: r.zusammenfassung }];
+  });
+  route('POST', '/api/quellen/import', (body) => {
+    const r = Z.quellenImport(body.csv, state().ingredients, { neueZutatenEinheit: body.einheit });
+    if (!r.ok) throw new HttpError(400, r.fehler);
+    store.putMany(r.geaendert);
+    return [200, { zusammenfassung: r.zusammenfassung, planung: view() }];
   });
 
   // Veranstaltungspaket als Datei (vertrag/paket.js)

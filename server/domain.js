@@ -47,6 +47,8 @@ const DEFAULT_MONITOR = {
 
 const HEX = /^#[0-9a-f]{6}$/i;
 const M = require('./machine');
+// Liste der Zusatzstoff-Hinweise steht im Vertrag mit der Planung (gleiche Kennungen in beiden Programmen)
+const { ZUSATZSTOFFE, ZUSATZSTOFF_IDS } = require('../vertrag/paket');
 
 // Bevorzugte Gruppen (Mitglieder, Ehrengäste, …). Eine Veranstaltung hat beliebig viele
 // Gruppen mit denselben Einstellungen. Zugang entweder
@@ -244,7 +246,7 @@ function migrateItems(event) {
       delete d.station;
       changed = true;
     }
-    for (const [k, v] of [['vatRate', null], ['sellerOrgId', null], ['maxPerOrder', null], ['initialStock', null], ['allergenCodes', []], ['depositCents', null], ['barcode', ''], ['catalogId', null], ['catalogRev', null], ['costCents', null]]) {
+    for (const [k, v] of [['vatRate', null], ['sellerOrgId', null], ['maxPerOrder', null], ['initialStock', null], ['allergenCodes', []], ['additiveCodes', []], ['depositCents', null], ['barcode', ''], ['catalogId', null], ['catalogRev', null], ['costCents', null]]) {
       if (!(k in d)) { d[k] = v; changed = true; }
     }
   }
@@ -760,6 +762,7 @@ function emptyDrink() {
     sellerOrgId: null, // Verkäufer (ein SumUp-Konto gehört genau einem Händler), Pflicht bei Preis
     maxPerOrder: null, // höchstens so viele je Bestellung
     allergenCodes: [], // 14 Hauptallergene nach LMIV, zusätzlich zum Freitext
+    additiveCodes: [], // Zusatzstoff-Hinweise für Gäste (z. B. chininhaltig, mit Farbstoff), vertrag/paket.js ZUSATZSTOFFE
     depositCents: null, // Pfand je Stück in Cent (z. B. Becher), null = kein Pfand
     barcode: '', // Artikelcode für den Barcode-Scanner an der Theke (z. B. EAN)
     // Aus der Planung (Veranstaltungspaket, server/uebernahme.js): Herkunft und Wareneinsatz, nie für Gäste sichtbar
@@ -1007,6 +1010,7 @@ function validateEvent(event) {
       if (pay.mode === 'none') issues.push(issue(`settings.payment.mode`, `Artikel ${label} hat einen Preis, aber die Bezahlung ist aus. Bitte Bezahlart wählen oder den Preis entfernen.`));
     }
     if ((d.allergenCodes || []).some((c) => !ALLERGEN_IDS.includes(c))) issues.push(issue(`drinks.${d.id}.allergenCodes`, `Artikel ${label}: Unbekanntes Allergen.`));
+    if ((d.additiveCodes || []).some((c) => !ZUSATZSTOFF_IDS.includes(c))) issues.push(issue(`drinks.${d.id}.additiveCodes`, `Artikel ${label}: Unbekannter Zusatzstoff-Hinweis.`));
   }
   // Barcodes müssen eindeutig sein, sonst weiß der Scanner nicht, welcher Artikel gemeint ist.
   const codes = new Map();
@@ -1177,6 +1181,7 @@ function publicEventView(event) {
           volume: d.volume || '',
           allergenCodes: d.allergenCodes || [],
           allergenNames: (d.allergenCodes || []).map((c) => (ALLERGENS.find((a) => a.id === c) || {}).name).filter(Boolean),
+          additiveTexts: additiveTexts(d),
           maxPerOrder: d.maxPerOrder || null,
           sponsors: sp.map((o) => ({ id: o.id, name: o.name, logoUrl: o.logoUrl })),
           sponsorLine: sp.length ? sponsorLine(event, kindOf(d) !== 'drink' ? 'menuSponsorLineSnack' : 'menuSponsorLine', d.name, sp.map((o) => o.name)) : !isPaidItem(d, event) ? '' : fillTemplate(({ ...DEFAULT_TEXTS, ...(s.texts || {}) }).priceLine, { artikel: d.name, drink: d.name, preis: formatPrice(d.priceCents, s.currency || 'EUR') }),
@@ -1526,6 +1531,11 @@ function allergenText(d) {
   return [...names, free].filter(Boolean).join(', ');
 }
 
+// Zusatzstoff-Hinweise als Texte für Gäste („chininhaltig“, „mit Farbstoff“)
+function additiveTexts(d) {
+  return (d.additiveCodes || []).map((c) => (ZUSATZSTOFFE.find((z) => z.id === c) || {}).text).filter(Boolean);
+}
+
 function receiptView(event, order) {
   const p = order.payment || {};
   if (!p.amountCents || !['paid', 'refunded'].includes(p.status)) return null;
@@ -1702,6 +1712,8 @@ module.exports = {
   applyDepositSwap,
   receiptView,
   allergenText,
+  additiveTexts,
+  ZUSATZSTOFFE,
   datevSettings,
   datevBookings,
   datevCsv,

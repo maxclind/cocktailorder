@@ -2,6 +2,23 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.20.0 – 2026-12-13
+Planung, Etappe 2: Zutaten und Gebinde (Max 2026-12-13: Einheiten ml, g und Stück mit Umrechnung; mehrere Einkaufsquellen je Zutat; Preis aus Recherche per Importdatei oder einmal fest gesetzt). Nur das Planungsprogramm ändert sich; der Veranstaltungsserver und das Format des Veranstaltungspakets bleiben gleich.
+- **Grundeinheit je Zutat:** ml, g oder Stück. Gebinde, Portionen und Rezeptzeilen werden darin gerechnet (cl und l zu ml, kg zu g).
+- **Eigene Portionen:** z. B. „Sprühstoß = 0,1 ml“ oder „Dash = 0,8 ml“, einmal ausgemessen und im Rezept als Einheit nutzbar.
+- **Einkaufsquellen:** beliebig viele je Zutat mit Händler, Gebinde, Preis, Link, Stand und Notiz. **Kalkulationspreis** aus einer gewählten Quelle oder von Hand.
+- **Rezeptzeilen mit Menge und Einheit** („4 cl“, „2 Sprühstoß“, „0,5 Stück“, „10 g“). Passt die Einheit nicht zur Zutat, zeigt die Kalkulation das an. Der Mengentext für die Bar entsteht aus den Zeilen. Die Kalkulation im Formular rechnet das Planungsprogramm selbst (eine Rechnung statt zwei).
+- **Preise aus CSV importieren** (`Zutat;Händler;Gebinde;Einheit;Preis;Link;Datum;Notiz`) mit Vorschau je Zeile: neue Quelle, aktualisiert, unverändert oder Fehler. Gedacht für Preislisten, die Claude im Projekt recherchiert; die Planung selbst geht nicht ins Internet.
+- **Material: Gläser, Becher, Strohhalme** (Max 2026-12-13: „Als Material bei den Zutaten“): Zutaten haben eine Art (Zutat oder Material), Gefäße dazu Füllmenge und Mehrweg. Das Rezept wählt sein **Glas oder seinen Becher** aus dem Material; es zählt mit 1 Stück in den Wareneinsatz (Mehrweg nicht), die Kalkulation warnt, wenn das Rezept mehr enthält, als das Gefäß fasst. Die Veranstaltung bekommt den Namen im Feld „Glas“. CSV-Spalte `Art` für neue Einträge.
+- Vorhandene Zutaten (Gebinde in ml, Preis) und Rezeptzeilen in ml werden beim Lesen übernommen, ohne Umbau der Datei.
+
+Etappe 2b: was Gäste sehen, was Bar und Planung brauchen (Max 2026-12-13: Eis gehört ins Rezept, nicht in die Beschreibung für Gäste; Wahl „Zwei Eiszeilen, jetzt als 2b“):
+- **Eis im Rezept:** zwei feste Zeilen **Eis im Glas** (bleibt im Getränk, zählt bei der Füllmenge des Bechers mit, etwa 1,1 ml je g) und **Eis zum Shaken oder Rühren** (wird weggeworfen). Eis ist Material in g mit Einkaufspreis und Portionen wie „Schaufel = 180 g“. Beide zählen in den Wareneinsatz und kommen als Text zur Bar („Eis im Glas: 1 Schaufel Crushed Ice (ca. 180 g)“), nie zu den Gästen.
+- **Zubereitung** (Im Glas bauen, Shaken, Rühren, Blenden, Cocktailmaschine), **Werkzeug** und **Zubereitungszeit** am Rezept. Zubereitung und Werkzeug stehen an der Bar vor den Arbeitsschritten.
+- **Zutaten mit Allergenen, Zusatzstoff-Hinweisen und % vol.** Das Rezept sammelt daraus, was Gäste sehen: Allergene, Hinweise wie „chininhaltig“ oder „mit Farbstoff“ (§ 5 LMZDV, Merkblätter der Lebensmittelüberwachung) und einen geschätzten Alkoholgehalt (mit Schmelzwasser je Zubereitung). Neuer Kasten **Für Gäste (geht so ins Paket)** im Rezeptformular, mit Warnung, wenn „alkoholfrei“ und Zutaten nicht zusammenpassen.
+- **Zutaten für Gäste als Vorschlag** aus den Rezeptzeilen; je Zeile „Gästen zeigen“ ja/nein (z. B. Zuckersirup nein). Eis, Gefäß und Material erscheinen nie. Eine Liste von Hand hat Vorrang.
+- **Veranstaltung:** Artikel haben **Zusatzstoff-Hinweise** (Häkchen unter „Drinks & Kategorien“, aus dem Paket oder von Hand). Gäste sehen sie auf der Karte und im Artikel unter den Allergenen. Das Paket hat dafür das Feld `additiveCodes`; ältere Pakete ohne das Feld bleiben gültig.
+
 ## 1.19.0 – 2026-12-13
 Ausfallsicherung (Max 2026-12-13: „Failover, falls Hardware oder Software ausfällt“; „bei einer Veranstaltung ungern am Rechner nachsteuern“).
 

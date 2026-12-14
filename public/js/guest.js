@@ -332,6 +332,7 @@
             ${priceLine(d)}
             ${d.ingredients.length ? html`<div class="small muted">${d.kind === 'merch' ? '' : 'Zutaten: '}${d.ingredients.join(', ')}</div>` : ''}
             ${d.kind !== 'merch' && allergenText(d) ? html`<div class="small muted">Allergene: ${allergenText(d)}</div>` : ''}
+            ${(d.additiveTexts || []).length ? html`<div class="small muted">${d.additiveTexts.join(', ')}</div>` : ''}
             <div class="drink-sponsor">${sponsorBlock(d)}</div>
           </div>
         </button>`)}
@@ -554,6 +555,7 @@
         ${priceLine(d)}
         ${isDrink(d) ? html`<p>${d.alcoholFree ? html`<strong>Alkoholfrei.</strong> ${d.alcoholNote}` : html`<strong>Enthält Alkohol, nur ab 18 Jahren.</strong> ${d.alcoholNote}`}</p>` : !d.alcoholFree && d.alcoholNote ? html`<p><strong>Enthält Alkohol.</strong> ${d.alcoholNote}</p>` : ''}
         ${d.kind !== 'merch' && allergenText(d) ? html`<p><strong>Allergene:</strong> ${allergenText(d)}</p>` : ''}
+        ${(d.additiveTexts || []).length ? html`<p><strong>Hinweise:</strong> ${d.additiveTexts.join(', ')}</p>` : ''}
         ${d.story ? html`<h3>Warum gibt es ${isDrink(d) ? 'diesen Drink' : 'das'} bei uns?</h3><p class="story">${d.story}</p>` : ''}
         ${!d.soldOut ? renderChoices(d) : ''}
         ${d.soldOut ? html`<p class="banner banner-danger">Leider gerade ausverkauft. Schau gleich noch einmal vorbei.</p>` : ''}
