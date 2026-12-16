@@ -22,6 +22,7 @@
     <input id="scan" class="btn btn-sm scan-input" data-scan placeholder="🔎 Scannen oder Nr." aria-label="Barcode, Beleg-QR oder Bestellnummer" autocomplete="off" spellcheck="false">
     <button class="btn btn-sm" id="depositsBtn" title="Bestellungen mit offenem Pfand suchen">♻️ Pfand</button>
     <button class="btn btn-sm" id="manualBtn">+ Thekenbestellung</button>
+    <button class="btn btn-sm hidden" id="terminalHelpBtn" title="Geführte Hilfe: Terminal koppeln, neu starten, Störung suchen, Zugangsdaten">🛠 Terminal</button>
     <input id="station" class="btn btn-sm" style="width:9rem;text-align:left" placeholder="Gerätename" aria-label="Name dieses Geräts">
     <span id="conn" class="conn conn-ok">Verbunden</span>
     <div id="viewNav"></div>
@@ -31,6 +32,7 @@
   <div id="modal"></div>
   <script src="/js/common.js"></script>
   <script src="/js/rueckmeldung.js" defer></script>
+  <script src="/js/terminal-hilfe.js"></script>
   <script src="/js/bar.js"></script>
 </body>
 </html>

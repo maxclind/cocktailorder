@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.25.1',
+    version: '1.26.0',
     topics: [
       {
         id: 'start',
@@ -245,7 +245,7 @@ Preise, Verkäufer und Bezahlung erscheinen erst, wenn unter „Grunddaten“ **
 
 ## Kartenzahlung mit SumUp Solo
 - Der SumUp-Zugang wird beim Start des Servers gesetzt (SUMUP_API_KEY und SUMUP_MERCHANT_CODE, oder SUMUP_ACCOUNTS je Verkäufer), nie in der Administration. Anleitung: docs/SUMUP.md.
-- Terminal koppeln: Am Solo Menü → Verbindungen → API → Verbinden, den Code unter „Kartenterminals (SumUp Solo)“ eintragen. Jedes Terminal kassiert für einen Verkäufer (oder alle) und optional eine Station.
+- Terminal koppeln: Am Solo Menü → Verbindungen → API → Verbinden, den Code unter „Kartenterminals (SumUp Solo)“ eintragen. Jedes Terminal kassiert für einen Verkäufer (oder alle) und optional eine Station. Einfacher geht es mit der **🛠 Terminal-Hilfe** (siehe „Terminal-Hilfe und Zugangsdaten“), auch direkt an der Bar.
 - **Mehrere Terminals:** Die Bar zeigt je passendem Terminal einen Knopf mit seinem Namen (am besten nummerieren, z. B. „Solo 1“, „Solo 2“). Läuft an einem Terminal gerade eine Zahlung, ist sein Knopf gestrichelt und zeigt „belegt (A-012)“ mit der Bestellung, die dort gerade zahlt. Er bleibt antippbar; ist das Terminal wirklich noch beschäftigt, lehnt SumUp ab und die Bar sagt das. Bis zu 20 Terminals je Veranstaltung. Unter „Verfügbarkeit“ → **Kartenterminal an diesem Gerät** merkt sich ein Bar-iPad „sein“ Terminal; dann erscheint dort nur dessen Knopf (passt es nicht zum Verkäufer der Bestellung, wieder alle passenden). Zum Testen lassen sich in der Sandbox mehrere virtuelle Solos koppeln.
 - **Virtuelles Solo (Sandbox):** ist nur „online“, solange virtual-solo.sumup.com in einem Browser offen ist. Sonst meldet die Bar „Das Terminal ist offline“.
 - An der Bar: **💳 Karte am Terminal**, der Betrag erscheint auf dem Solo. Nach der Zahlung steht die Bestellung von selbst auf „bezahlt“. In SumUp steht bei jeder Zahlung die Bestellnummer mit den Artikeln und Preisen. Abgelehnt oder ohne Karte nach 2,5 Minuten: „fehlgeschlagen“, neu starten oder an einem anderen Kartengerät kassieren und **Karte anderes Gerät** tippen.
@@ -432,6 +432,29 @@ Unter „Auswertung & Export“ → **DATEV-Export für die Steuerberatung** (nu
 - Inhalt: Buchungsstapel im DATEV-Format (EXTF, Version 700). Je Bestellung, Steuersatz und Tag eine Buchung Geldtransit an Erlöse mit Bestellnummer als Beleg und SumUp-Transaktionscode im Text. Erstattungen und Pfandrückgaben stehen als Gegenbuchung am Tag der Erstattung. Testbestellungen und Erlassenes fehlen.
 - Vor dem ersten echten Einsatz einmal mit der Steuerberatung testweise importieren und die Konten abstimmen (z. B. ein eigenes Konto für Pfand).
 - Testbestellungen (T-Nummern) zählen nicht und lassen sich löschen.`,
+      },
+      {
+        id: 'terminal',
+        title: 'Terminal-Hilfe und Zugangsdaten',
+        sections: ['zugaenge'],
+        covers: [],
+        text: `Wenn ein SumUp-Terminal nicht will, führt die **🛠 Terminal-Hilfe** Schritt für Schritt durch Koppeln, Neustart und Störungssuche. Die passenden WLAN-Passwörter, SumUp-Anmeldungen und PINs stehen genau in dem Schritt, in dem man sie braucht.
+
+## Wo
+- **Bar:** oben „🛠 Terminal“ (nur bei Bezahlung mit SumUp-Kartenterminal) und „🛠 Terminal-Hilfe“ direkt an jeder Fehlermeldung einer Kartenzahlung.
+- **Administration:** „Drinks & Kategorien“ → Kartenterminals → „🛠 Geführte Terminal-Hilfe“, und unter „🔑 Zugangsdaten“.
+
+## Was die Hilfe kann
+- **Zustand oben:** jedes Terminal mit online/offline und Akku, dazu ob der Server SumUp erreicht. „↻ Zustand prüfen“ fragt neu.
+- **Terminal geht nicht:** an und geladen? Internet am Terminal (Menü → Verbindungen → WLAN)? Internet am Server? Neu starten (Ein-/Aus-Taste etwa 8 Sekunden halten, bis das SumUp-Logo kommt)? Noch gekoppelt (Menü → Verbindungen → API)? Zum Schluss die Notlösung: am Solo selbst oder an einem anderen Kartengerät kassieren und „Karte anderes Gerät“ tippen.
+- **Terminal koppeln:** Am Terminal Menü → Verbindungen → API → Verbinden, den Code (gilt etwa 5 Minuten) in der Hilfe eintippen. „Ersetzt …“ übernimmt Name, Verkäufer und Station eines vorhandenen Terminals, sonst kommt ein neues dazu. Das geht mit Bar- und mit Admin-Passwort. Terminal und Server müssen dasselbe SumUp-Konto nutzen.
+- **Terminal neu starten** und **Zugangsdaten zeigen**.
+
+## Zugangsdaten hinterlegen
+Administration → „🔑 Zugangsdaten“ (gilt für alle Veranstaltungen). Arten: WLAN, SumUp-Anmeldung, PIN / Code, Sonstiges. Je Eintrag Bezeichnung, Netzname oder Benutzer, Passwort oder PIN, ein Hinweis (z. B. „Router im Koffer, 2,4 GHz“) und **„An der Bar zeigen“**. Danach „Zugangsdaten speichern“.
+- In der Hilfe sind Passwörter verdeckt, bis man „Zeigen“ tippt; „Kopieren“ legt sie in die Zwischenablage.
+- Die Daten liegen lesbar in der Datenbank des Servers und in deren Sicherungskopien, sonst könnte man sie nicht anzeigen. Wer das Bar-Passwort hat, sieht alle Einträge mit „An der Bar zeigen“. Neue SumUp-Anmeldungen sind deshalb zuerst nicht für die Bar freigegeben.
+- Über die öffentliche Internetadresse sind Hilfe und Zugangsdaten nicht erreichbar.`,
       },
       {
         id: 'betrieb',

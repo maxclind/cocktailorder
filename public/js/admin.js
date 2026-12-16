@@ -176,6 +176,7 @@
       ${d ? html`<div class="navsep">${d.name}</div>${SECTIONS.filter((s) => !SECTION_FEATURE[s.id] || feat(d)[SECTION_FEATURE[s.id]] || state.section === s.id).map((s) => html`<button data-section="${s.id}" aria-current="${state.section === s.id}">${s.label}</button>`)}` : ''}
       <div class="navsep">Alle Veranstaltungen</div>
       <button data-section="members" aria-current="${state.section === 'members'}">★ Mitgliederlisten</button>
+      <button data-section="zugaenge" aria-current="${state.section === 'zugaenge'}">🔑 Zugangsdaten</button>
       ${state.events.some((e) => e.feedback) || state.feedbackOpen || state.section === 'feedback' ? html`<button data-section="feedback" aria-current="${state.section === 'feedback'}">💬 Rückmeldungen${state.feedbackOpen ? ` (${state.feedbackOpen})` : ''}</button>` : ''}
       <div class="navsep">System</div>
       <button data-section="system" aria-current="${state.section === 'system'}">Passwörter & Netzwerk</button>
@@ -190,6 +191,7 @@
     if (state.section === 'access' || state.section === 'system') await loadNetwork();
     if (state.section === 'members' || state.section === 'groups') await loadMembers();
     if (state.section === 'feedback') await loadFeedback();
+    if (state.section === 'zugaenge') await loadZugaenge();
     render();
     window.scrollTo(0, 0);
   });
@@ -1059,6 +1061,40 @@ Bis bald am Stand!`;
     state.feedbackOpen = state.feedback.items.filter((f) => !f.done).length;
   }
 
+  // Zugangsdaten für Geräte am Stand (WLAN, SumUp-Anmeldung, PINs), über alle Veranstaltungen.
+  // Eigene Speicherung (nicht die Leiste unten), weil sie nicht zur Veranstaltung gehören.
+  const ZG_KINDS = [{ id: 'wlan', label: 'WLAN' }, { id: 'sumup', label: 'SumUp-Anmeldung' }, { id: 'pin', label: 'PIN / Code' }, { id: 'sonstiges', label: 'Sonstiges' }];
+  async function loadZugaenge() {
+    try { state.zugaenge = (await api('/api/admin/zugaenge')).items; state.zgDirty = false; } catch (err) { CB.toast(err.message, 'error'); }
+  }
+  function viewZugaenge() {
+    const items = state.zugaenge || [];
+    const userLabel = (k) => ({ wlan: 'Netzname (SSID)', sumup: 'E-Mail / Benutzer' }[k] || 'Benutzer / Gerät');
+    const secretLabel = (k) => (k === 'pin' ? 'PIN / Code' : 'Passwort');
+    return html`<h2>🔑 Zugangsdaten für Geräte</h2>
+      <p class="muted">WLAN-Passwörter, die SumUp-Anmeldung der Terminals und PINs, damit am Stand niemand suchen muss. Die <strong>🛠 Terminal-Hilfe</strong> (Bar oben, und unter „Drinks & Kategorien“ → Kartenterminals) zeigt sie genau in dem Schritt, in dem man sie braucht. Gilt für alle Veranstaltungen.</p>
+      <div class="banner banner-warn" style="margin:0 0 1rem">Die Daten liegen lesbar in der Datenbank des Servers (und in deren Sicherungen), damit man sie abtippen kann. Einträge mit „An der Bar zeigen“ sieht jeder mit dem Bar-Passwort. Das SumUp-Passwort deshalb nur dann für die Bar freigeben, wenn das Team es wirklich braucht.</div>
+      <section class="card stack">
+        ${items.length ? html`<div style="overflow-x:auto"><table class="table zg-table"><thead><tr><th>Art</th><th>Bezeichnung</th><th>Netzname / Benutzer</th><th>Passwort / PIN</th><th>Hinweis</th><th>An der Bar zeigen</th><th></th></tr></thead><tbody>
+          ${items.map((z, i) => html`<tr>
+            <td><select data-zg="${i}" data-field="kind" aria-label="Art">${ZG_KINDS.map((k) => html`<option value="${k.id}" ${z.kind === k.id ? 'selected' : ''}>${k.label}</option>`)}</select></td>
+            <td><input data-zg="${i}" data-field="label" maxlength="60" value="${z.label}" placeholder="z. B. Stand-WLAN" style="min-width:9rem"></td>
+            <td><input data-zg="${i}" data-field="user" maxlength="120" value="${z.user}" placeholder="${userLabel(z.kind)}" autocomplete="off" spellcheck="false" style="min-width:9rem"></td>
+            <td><input data-zg="${i}" data-field="secret" maxlength="200" value="${z.secret}" placeholder="${secretLabel(z.kind)}" autocomplete="off" spellcheck="false" style="min-width:9rem"></td>
+            <td><textarea data-zg="${i}" data-field="note" maxlength="500" rows="1" placeholder="optional, z. B. 2,4 GHz, Router im Koffer" style="min-width:10rem">${z.note}</textarea></td>
+            <td style="text-align:center"><input type="checkbox" data-zg="${i}" data-field="bar" ${z.bar ? 'checked' : ''} aria-label="An der Bar zeigen"></td>
+            <td><button class="btn btn-sm btn-ghost" data-zgremove="${i}" aria-label="Eintrag entfernen">✕</button></td>
+          </tr>`)}
+        </tbody></table></div>` : html`<p class="muted" style="margin:0">Noch nichts hinterlegt.</p>`}
+        <div class="row" style="flex-wrap:wrap">
+          ${ZG_KINDS.map((k) => html`<button class="btn btn-sm" data-zgadd="${k.id}">+ ${k.label}</button>`)}
+          <span class="spacer"></span>
+          <button class="btn btn-sm" data-act="terminal-help">🛠 Terminal-Hilfe öffnen</button>
+          <button class="btn btn-primary" data-act="zg-save" ${state.zgDirty ? '' : 'disabled'}>${state.zgDirty ? 'Zugangsdaten speichern' : 'Gespeichert'}</button>
+        </div>
+      </section>`;
+  }
+
   function viewFeedback() {
     const fb = state.feedback || { items: [], file: '' };
     const items = state.feedbackFilter === 'open' ? fb.items.filter((f) => !f.done) : fb.items;
@@ -1291,7 +1327,7 @@ Bis bald am Stand!`;
           <td class="small">${st ? (st.error ? html`<span style="color:var(--danger)">${st.error}</span>` : st.online ? `online${st.battery != null ? ` · Akku ${st.battery} %` : ''}` : 'offline') : html`<span class="muted">–</span>`}</td>
           <td><button class="btn btn-sm btn-ghost" data-readerremove="${r.id}" aria-label="Terminal entfernen">✕</button></td></tr>`; })}
       </tbody></table></div>` : html`<p class="muted" style="margin:0">Noch kein Terminal gekoppelt.</p>`}
-      <div class="row" style="flex-wrap:wrap">${readers.length ? html`<button class="btn btn-sm" data-act="sumup-status">Zustand prüfen</button>` : ''}${info.configured ? html`<button class="btn btn-sm" data-act="sumup-import">Bei SumUp gekoppelte Terminals übernehmen</button>` : ''}</div>
+      <div class="row" style="flex-wrap:wrap"><button class="btn btn-sm btn-primary" data-act="terminal-help" title="Koppeln, Neustart und Störungssuche Schritt für Schritt, mit WLAN-Passwörtern und PINs">🛠 Geführte Terminal-Hilfe</button>${readers.length ? html`<button class="btn btn-sm" data-act="sumup-status">Zustand prüfen</button>` : ''}${info.configured ? html`<button class="btn btn-sm" data-act="sumup-import">Bei SumUp gekoppelte Terminals übernehmen</button>` : ''}</div>
       ${info.configured ? html`<form class="form-grid" id="pairForm" style="margin-top:.5rem">
         <div class="f wide"><span><strong>Neues Terminal koppeln</strong></span><small>Am Solo: Menü → Verbindungen → API → Verbinden. Der angezeigte Code gilt 5 Minuten.</small></div>
         <label class="f"><span>Kopplungscode</span><input name="pairingCode" required maxlength="20" autocapitalize="characters" spellcheck="false" value="${pf.pairingCode || ''}"></label>
@@ -1511,6 +1547,7 @@ Bis bald am Stand!`;
     let out;
     if (state.section === 'members') out = viewMembers();
     else if (state.section === 'feedback') out = viewFeedback();
+    else if (state.section === 'zugaenge') out = viewZugaenge();
     else if (state.section === 'events' || !d) out = state.section === 'system' ? viewSystem() : viewEvents();
     else {
       out = {
@@ -1545,6 +1582,14 @@ Bis bald am Stand!`;
   // Eingaben in gebundene Felder
   main.addEventListener('input', (e) => {
     const el = e.target;
+    if (el.dataset.zg !== undefined) {
+      const z = state.zugaenge[Number(el.dataset.zg)];
+      if (!z) return;
+      z[el.dataset.field] = el.type === 'checkbox' ? el.checked : el.value;
+      if (!state.zgDirty) { state.zgDirty = true; const sb = main.querySelector('[data-act="zg-save"]'); if (sb) { sb.disabled = false; sb.textContent = 'Zugangsdaten speichern'; } }
+      if (el.dataset.field === 'kind') render();
+      return;
+    }
     if (el.dataset.centsbind) {
       const cents = parseEuro(el.value);
       if (cents !== undefined) { setPath(state.draft, el.dataset.centsbind, cents); changed(); refreshDrinkCalc(el.dataset.centsbind.split('.')[1].slice(1)); }
@@ -1596,6 +1641,7 @@ Bis bald am Stand!`;
 
   main.addEventListener('change', async (e) => {
     const el = e.target;
+    if (el.dataset.zg !== undefined) return; // erledigt im input-Handler
     if (el.id === 'planPaketFile' && el.files && el.files[0]) { await planPaketFile(el.files[0]); return; }
     if (el.id === 'feedbackFilter') { state.feedbackFilter = el.value; render(); return; }
     if (el.dataset.stock) {
@@ -1832,6 +1878,8 @@ Bis bald am Stand!`;
       if (ds.issuego) { await goToIssue(ds.issuego); return; }
       if (ds.sectionGo) { if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return; } state.section = ds.sectionGo; if (ds.sectionGo === 'members') await loadMembers(); render(); window.scrollTo(0, 0); return; }
       if (ds.memberqr) { state.memberQr = ds.memberqr; render(); return; }
+      if (ds.zgadd) { state.zugaenge.push({ id: '', kind: ds.zgadd, label: '', user: '', secret: '', note: '', bar: ds.zgadd !== 'sumup' }); state.zgDirty = true; render(); return; }
+      if (ds.zgremove !== undefined) { state.zugaenge.splice(Number(ds.zgremove), 1); state.zgDirty = true; render(); return; }
       if (ds.fbdone) { await api(`/api/admin/feedback/${ds.fbdone}`, { method: 'PATCH', body: { done: ds.value === '1' } }); await loadFeedback(); render(); return; }
       if (ds.fbdelete) {
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Wirklich löschen?'; b.classList.add('btn-danger'); return; }
@@ -1946,6 +1994,12 @@ Bis bald am Stand!`;
         case 'add-strength': d.settings.machine.strengths.push({ id: `str_${CB.uuid().replace(/-/g, '').slice(0, 8)}`, label: 'Stark', factor: 1.5 }); changed({ rerender: true }); break;
         case 'stock-add-missing': await stockCall({ addMissing: true }); break;
         case 'sumup-status': await loadSumupInfo(); render(); break;
+        case 'terminal-help': TerminalHilfe.open({ eventId: d ? d.id : null }); break;
+        case 'zg-save': {
+          const r = await api('/api/admin/zugaenge', { method: 'PUT', body: { items: state.zugaenge } });
+          state.zugaenge = r.items; state.zgDirty = false; render(); CB.toast('Zugangsdaten gespeichert.', 'ok');
+          break;
+        }
         case 'sumup-import': {
           if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); break; }
           const r = await api('/api/admin/sumup/readers', { method: 'POST', body: { eventId: d.id } });
@@ -2060,10 +2114,25 @@ Bis bald am Stand!`;
     pollMs: 30000,
   });
 
+  window.addEventListener('hashchange', async () => {
+    if (location.hash !== '#zugaenge') return;
+    TerminalHilfe.close();
+    state.section = 'zugaenge'; await loadZugaenge(); render(); window.scrollTo(0, 0);
+  });
+
+  // Nach dem Koppeln in der Terminal-Hilfe die Veranstaltung neu laden (sofern nichts ungespeichert ist)
+  TerminalHilfe.onPaired = async () => {
+    if (!state.draft || state.dirty) return;
+    await loadEvent(state.draft.id);
+    if (state.section === 'drinks') await loadSumupInfo();
+    render();
+  };
+
   (async () => {
     await loadEvents();
     await loadEvent(state.selectedId);
     state.section = state.draft ? 'overview' : 'events';
+    if (location.hash === '#zugaenge') { state.section = 'zugaenge'; await loadZugaenge(); }
     render();
   })().catch((err) => { main.innerHTML = String(html`<p class="banner banner-danger">${err.message}</p>`); });
   void esc;

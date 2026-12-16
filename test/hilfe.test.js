@@ -20,7 +20,7 @@ test('Hilfe-Version entspricht der obersten Version im CHANGELOG', () => {
 test('Jeder Bereich der Administration hat ein Hilfethema', () => {
   const block = /const SECTIONS = \[([\s\S]*?)\];/.exec(admin)[1];
   const ids = [...block.matchAll(/id: '([a-z]+)'/g)].map((m) => m[1]);
-  ids.push('events', 'members', 'system');
+  ids.push('events', 'members', 'system', 'feedback', 'zugaenge');
   const covered = new Set(HELP.topics.flatMap((t) => t.sections));
   const missing = ids.filter((id) => !covered.has(id));
   assert.deepEqual(missing, [], `Bereiche ohne Hilfethema: ${missing.join(', ')}`);

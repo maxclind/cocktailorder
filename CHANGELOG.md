@@ -2,6 +2,16 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.26.0 – 2026-12-16
+Geführte Terminal-Hilfe (Max 2026-12-16: „häufiger Probleme, SumUp-Terminals zu pairen oder neu zu starten“).
+- **🛠 Terminal-Hilfe** in der Bar (oben, nur mit SumUp-Terminal; außerdem an jeder Fehlermeldung der Kartenzahlung) und in der Administration (Kartenterminals, Zugangsdaten). Vier Wege: **Terminal geht nicht** (6 Schritte: an und geladen, Internet am Terminal, Internet am Server, Neustart, noch gekoppelt, Notlösung), **Terminal koppeln**, **Terminal neu starten**, **Zugangsdaten zeigen**.
+- **Zustand live:** Oben in der Hilfe steht für jedes Terminal online/offline mit Akku und ob der Server SumUp erreicht; „↻ Zustand prüfen“ fragt neu.
+- **Koppeln auch von der Bar:** Code vom Terminal eintippen, wahlweise als Ersatz für ein vorhandenes Terminal (Name, Verkäufer und Station bleiben) oder als neues. Bisher ging das nur in der Administration.
+- **Neuer Bereich „🔑 Zugangsdaten“** in der Administration (für alle Veranstaltungen): WLAN, SumUp-Anmeldung, PIN / Code, Sonstiges, je mit Netzname/Benutzer, Passwort/PIN, Hinweis und „An der Bar zeigen“. Die Hilfe blendet sie in dem Schritt ein, in dem man sie braucht, verdeckt mit „Zeigen“ und „Kopieren“. SumUp-Anmeldungen sind neu angelegt nicht für die Bar freigegeben.
+- Gespeichert in der Konfiguration der Datenbank (Schlüssel `zugaenge`), lesbar, weil man sie abtippen muss. Nicht über die öffentliche Internetadresse.
+- **Behoben:** Der Hinweis „Hier läuft gerade die Zahlung von …“ am belegten Terminal-Knopf zeigte nur „Hier“.
+- Neue Tests `test/terminal-hilfe.test.js` und `test/e2e.terminalhilfe.browser.js`.
+
 ## 1.25.1 – 2026-12-16
 - **Bar: belegte Terminals erkennbar** (Max 2026-12-16): Läuft an einem SumUp-Terminal gerade eine Zahlung, ist sein Knopf bei anderen Bestellungen gestrichelt und zeigt „belegt (A-001)“. Er bleibt antippbar, weil SumUp ein beschäftigtes Terminal ohnehin mit Meldung ablehnt. `test/e2e.sumup.browser.js` prüft das.
 
