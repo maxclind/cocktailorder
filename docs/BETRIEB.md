@@ -63,7 +63,7 @@ Ohne diese Variablen läuft alles wie bisher lokal. Sie werden beim Start gesetz
 | `MAX_SSE_PER_IP` | Gleichzeitige Live-Verbindungen je IP-Adresse (Standard 50). Hinter einem Tunnel ohne `TRUST_PROXY` teilen sich alle Geräte eine Adresse, dann höher setzen oder `TRUST_PROXY` richtig einstellen. |
 | `MAX_SSE_TOTAL` | Gleichzeitige Live-Verbindungen insgesamt (Standard 1000). |
 | `RATE_LIMIT_FACTOR` | Faktor auf alle Ratenbegrenzungen (Bestellungen, Login, Codes), z. B. `0.5` strenger, `2` großzügiger. Standard 1. |
-| `SUMUP_API_KEY`, `SUMUP_MERCHANT_CODE`, `SUMUP_ACCOUNTS`, `SUMUP_ACCOUNTS_FILE` | Kartenzahlung mit SumUp-Terminals, siehe docs/SUMUP.md. |
+| `SUMUP_API_KEY`, `SUMUP_MERCHANT_CODE`, `SUMUP_ACCOUNTS`, `SUMUP_ACCOUNTS_FILE` | Kartenzahlung mit SumUp-Terminals und Bezahlen am Handy, siehe docs/SUMUP.md. |
 | `FAILOVER`, `FAILOVER_NAME`, `FAILOVER_PARTNER`, `FAILOVER_SCHIEDSRICHTER`, `FAILOVER_SCHLUESSEL`, `FAILOVER_ADRESSE_AN`, `FAILOVER_ADRESSE_AUS`, `FAILOVER_FRIST_MS` | Automatische Übernahme auf einen Ersatzserver, siehe [FAILOVER.md](FAILOVER.md). Standard: aus. |
 | `MACHINE_TOKEN`, `MACHINE_SIM_MS`, `COCKTAILBERRY_PASSWORD`, `COCKTAILBERRY_AUTH_HEADER` | Cocktailmaschine, siehe docs/MASCHINE.md. |
 
@@ -98,6 +98,7 @@ Die **Stand-iPads bleiben immer der lokale Bestellweg**, auch wenn Internet oder
 | Laptop wird neu gestartet oder war aus | Wie oben, nichts geht verloren. | Mit Autostart: an Windows anmelden. Sonst `start.bat` erneut starten. Geräte verbinden sich selbst wieder. |
 | Laptop fällt endgültig aus (Platte, Wasser, Sturz) | Mit `BACKUP_DIR2` liegt die letzte Sicherungskopie (höchstens 5 Minuten alt) auf dem USB-Stick. | Siehe „Ausfallsicherung“ unten: Stick ins Ersatzgerät, Kopie einsetzen, starten, Adresse umstellen. |
 | Router/WLAN fällt komplett aus | Keine Bestellung über Geräte möglich. | **Papierbetrieb**: Bestellungen auf Zetteln mit Nummern **P-01, P-02 …** notieren und dabei den Sponsor nennen. Nach der Störung optional als Thekenbestellung nachtragen, damit die Auswertung stimmt. |
+| Internet weg mit „Bezahlen am Handy“ | Kein QR-Code zum Bezahlen, offene Bezahlseiten werden erst nach der Rückkehr abgefragt. | Gäste an der Theke bezahlen lassen. Zeigt ein Gast eine SumUp-Erfolgsseite, die Bar aber „offen“: ausgeben und die Bestellung später prüfen (sie springt auf „bezahlt“, sobald das Netz zurück ist). |
 | Internet weg (Variante B) | Handybestellung über Mobilfunk geht nicht, alles andere läuft lokal weiter. | Gäste an die iPads verweisen; in der Bar ggf. Handybestellung ausschalten. |
 
 ## Sicherung und Umzug

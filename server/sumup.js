@@ -132,6 +132,28 @@ function createSumUp({ apiUrl = 'https://api.sumup.com', apiKey = '', merchantCo
         amountCents: Math.round((Number(t.amount) || 0) * 100), timestamp: t.timestamp || '', type: String(t.type || 'PAYMENT').toUpperCase(),
       })).filter((t) => t.type === 'PAYMENT');
     },
+    // Bezahlen am Handy (Hosted Checkout, seit 1.25.0): SumUp zeigt die Bezahlseite (https, Apple Pay,
+    // Google Pay, Karte). Der Stand-Server fragt das Ergebnis selbst ab, ein Rückruf ist nicht nötig.
+    // Sandbox-Probe 2026-12-16: Anlegen ohne Freischaltung möglich, redirect_url mit http-Adresse im
+    // Stand-WLAN wird angenommen, DELETE setzt den Checkout auf EXPIRED.
+    async createOnlineCheckout(acc, { amountCents, currency = 'EUR', reference, description = '', redirectUrl = '' }) {
+      const body = { checkout_reference: String(reference).slice(0, 90), amount: Number((Math.round(amountCents) / 100).toFixed(2)), currency, merchant_code: acc.merchantCode, description: String(description).slice(0, 100), hosted_checkout: { enabled: true } };
+      if (redirectUrl) body.redirect_url = redirectUrl;
+      if (appId && affiliateKey) body.affiliate = { app_id: appId, key: affiliateKey };
+      const d = await call(acc, 'POST', '/v0.1/checkouts', body);
+      if (!d || !d.id || !d.hosted_checkout_url) throw new SumUpError('SumUp hat keine Bezahlseite geliefert. Sind Online-Zahlungen im SumUp-Konto möglich?', { code: 'NO_URL' });
+      return { checkoutId: d.id, url: d.hosted_checkout_url };
+    },
+    // Ergebnis: { status: PENDING|PAID|FAILED|EXPIRED, transactionId, transactionCode }
+    async onlineCheckout(acc, checkoutId) {
+      const d = await call(acc, 'GET', `/v0.1/checkouts/${encodeURIComponent(checkoutId)}`);
+      const tx = ((d && d.transactions) || []).find((t) => String(t.status || '').toUpperCase() === 'SUCCESSFUL') || null;
+      return { status: String((d && d.status) || '').toUpperCase(), transactionId: (tx && tx.id) || (d && d.transaction_id) || '', transactionCode: (tx && tx.transaction_code) || (d && d.transaction_code) || '', amountCents: Math.round((Number(d && d.amount) || 0) * 100) };
+    },
+    // Bezahlseite schließen (z. B. weil der Gast an der Theke zahlt). SumUp setzt den Checkout auf EXPIRED.
+    async closeOnlineCheckout(acc, checkoutId) {
+      await call(acc, 'DELETE', `/v0.1/checkouts/${encodeURIComponent(checkoutId)}`);
+    },
     async terminate(acc, readerId) {
       await call(acc, 'POST', `${m(acc)}/readers/${encodeURIComponent(readerId)}/terminate`);
     },

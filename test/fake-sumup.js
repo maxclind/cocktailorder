@@ -3,7 +3,7 @@
 const http = require('node:http');
 
 function fakeSumUp() {
-  const st = { readers: [], checkouts: [], tx: new Map(), offline: false, calls: [], terminated: 0, refunds: [], refundFail: false, refundDrop: false, history: [], checkoutDrop: false };
+  const st = { readers: [], checkouts: [], tx: new Map(), offline: false, calls: [], terminated: 0, refunds: [], refundFail: false, refundDrop: false, history: [], checkoutDrop: false, online: new Map(), onlineSeq: 0 };
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
@@ -29,6 +29,21 @@ function fakeSumUp() {
         // Terminal zeigt die Zahlung, aber die Antwort geht verloren (Ausfall mitten im Aufruf)
         if (st.checkoutDrop) { req.socket.destroy(); return undefined; }
         return send(201, { data: { client_transaction_id: id } });
+      }
+      // Bezahlen am Handy (Hosted Checkout): Anlegen, Abfragen, Schließen. Bezahlt wird im Test über st.online.
+      if (req.method === 'POST' && u.pathname === '/v0.1/checkouts') {
+        const b = JSON.parse(body);
+        if (st.onlineFail) return send(403, { error_code: 'FORBIDDEN', message: 'online payments not enabled' });
+        const id = `chk_${++st.onlineSeq}`;
+        const c = { id, status: 'PENDING', amount: b.amount, currency: b.currency, checkout_reference: b.checkout_reference, description: b.description, redirect_url: b.redirect_url, merchant_code: b.merchant_code, hosted_checkout_url: `https://checkout.sumup.com/pay/c-${id}`, transactions: [] };
+        st.online.set(id, c);
+        return send(201, c);
+      }
+      if ((m = u.pathname.match(/^\/v0\.1\/checkouts\/([\w-]+)$/))) {
+        const c = st.online.get(m[1]);
+        if (!c) return send(404, { error_code: 'NOT_FOUND' });
+        if (req.method === 'DELETE') { if (st.onlineDeleteFail) return send(503, { error_code: 'SERVICE_UNAVAILABLE' }); if (c.status === 'PENDING') c.status = 'EXPIRED'; return send(200, c); }
+        return send(200, c);
       }
       if (req.method === 'POST' && (m = u.pathname.match(/^\/v0\.1\/me\/refund\/([\w-]+)$/))) {
         // Verbindung bricht ab, nachdem SumUp die Erstattung angenommen hat (unklarer Ausgang)
@@ -58,7 +73,13 @@ function fakeSumUp() {
       send(404, { error_code: 'NOT_FOUND' });
     });
   });
-  return { st, server };
+  // Gast bezahlt die Bezahlseite (wie in der Sandbox: Transaktion SUCCESSFUL, Checkout PAID)
+  const payOnline = (id, n = 1) => {
+    const c = st.online.get(id);
+    c.status = 'PAID';
+    c.transactions.push({ id: `tx-online-${n}`, transaction_code: `TONL${n}`, status: 'SUCCESSFUL', amount: c.amount, payment_type: 'ECOM' });
+  };
+  return { st, server, payOnline };
 }
 
 module.exports = { fakeSumUp };
