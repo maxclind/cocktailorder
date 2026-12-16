@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.24.0',
+    version: '1.24.1',
     topics: [
       {
         id: 'start',
@@ -87,7 +87,7 @@ Unter „Drinks & Kategorien“ unten:
         text: `Mehrere iPads können gleichzeitig arbeiten, alle sehen sofort dieselben Bestellungen. Bevorzugte Gruppen (★) stehen immer oben.
 
 ## Ablauf an der Bar
-Einstellbar unter Grunddaten („Ablauf an der Bar“), jederzeit änderbar:
+Einstellbar unter Grunddaten („Ablauf an der Bar“), jederzeit änderbar. Neue Veranstaltungen starten mit **Einfach (2 Tipps)**:
 - **Ausführlich (3 Tipps):** Übernehmen, Abholbereit, Ausgegeben. Gut, wenn mehrere mixen: „Übernehmen“ zeigt den anderen, wer welchen Drink macht. „Abholbereit“ geht auch direkt, ohne zu übernehmen.
 - **Einfacher Ablauf (2 Tipps):** Fertig (ruft die Nummer auf dem Monitor auf), Ausgegeben.
 - **Sehr einfach (1 Tipp):** nur Ausgegeben, wenn der Gast an der Theke wartet. Der Monitor zeigt dann keine Abholnummern.
