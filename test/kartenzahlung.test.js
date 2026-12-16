@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const D = require('../server/domain');
 const { createApp } = require('../server/app');
+const aufraeumen = require('./aufraeumen');
 
 function client(base) {
   let cookie = '';
@@ -44,7 +45,7 @@ test('Nur Kartenzahlung: Karte statt Bargeld, Erstattung und Storno mit Grund, L
   await app.repo.saveEvent(ev);
   await app.repo.setActiveEventId(ev.id);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
-  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.closeStreams(); app.server.close(); aufraeumen(dir); });
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const staff = client(base);
   const guest = client(base);

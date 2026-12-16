@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createApp } = require('../server/app');
+const aufraeumen = require('./aufraeumen');
 
 // Bevorzugte Gruppe für Tests (persönliche Codes, ganze Veranstaltung)
 function grp(extra = {}) {
@@ -34,7 +35,7 @@ test('Ablauf vom Einrichten bis zur Ausgabe', async (t) => {
   const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.closeStreams(); app.server.close(); aufraeumen(dir); });
   const staff = client(base);
   const guest = client(base);
   const phone = client(base);
@@ -274,7 +275,7 @@ test('Erster Start erzeugt Passwörter, alte PIN wird abgelöst', async () => {
   assert.equal((await app.repo.getConfig()).staffPin, undefined);
   assert.equal(await app.repo.getSession('alt'), null);
   await assert.rejects(() => createApp({ dataDir: dir, port: 0, adminPassword: '12345678901', log: () => {} }), /Ziffern/);
-  fs.rmSync(dir, { recursive: true, force: true });
+  aufraeumen(dir);
 });
 
 test('Öffentlicher Host zeigt nur Gästeseiten', async (t) => {
@@ -283,7 +284,7 @@ test('Öffentlicher Host zeigt nur Gästeseiten', async (t) => {
   const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  t.after(() => { delete process.env.PUBLIC_HOSTS; app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { delete process.env.PUBLIC_HOSTS; app.closeStreams(); app.server.close(); aufraeumen(dir); });
   const pub = client(base);
   const h = { 'X-Forwarded-Host': 'drinks.example.org' };
   assert.equal((await pub('POST', '/api/login', { password: 'admin-geheim-1' }, h)).status, 404);
@@ -300,7 +301,7 @@ test('Mitglieder bestellen mit persönlichem Code bevorzugt', async (t) => {
   await require('../server/seed').seedDemoEvent(app.repo);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.closeStreams(); app.server.close(); aufraeumen(dir); });
   const staff = client(base);
   const phone = client(base);
   const other = client(base);
@@ -406,7 +407,7 @@ test('Freiwillige Spende: GiroCode, PayPal, SumUp', async (t) => {
   await require('../server/seed').seedDemoEvent(app.repo);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.closeStreams(); app.server.close(); aufraeumen(dir); });
   const staff = client(base);
   const guest = client(base);
   await staff('POST', '/api/login', { password: 'admin-geheim-1' });
@@ -465,7 +466,7 @@ test('Mitglieder: CSV-Import/Export, Zusagen, mehrere Drinks', async (t) => {
   await require('../server/seed').seedDemoEvent(app.repo);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.closeStreams(); app.server.close(); aufraeumen(dir); });
   const staff = client(base);
   const phone = client(base);
   await staff('POST', '/api/login', { password: 'admin-geheim-1' });
@@ -565,7 +566,7 @@ test('Onlinebetrieb vorbereitet: Kurzname-Adressen, Proxy, Cookies, gleichzeitig
   const evA = await require('../server/seed').seedDemoEvent(app.repo);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.closeStreams(); app.server.close(); aufraeumen(dir); });
   const staff = client(base);
   // Ohne HTTPS: normales Cookie
   let r = await staff('POST', '/api/login', { password: 'admin-geheim-1' });
@@ -637,7 +638,7 @@ test('Ohne TRUST_PROXY lässt sich die IP-Grenze nicht per Header umgehen', asyn
   await app.repo.saveEvent(ev);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.closeStreams(); app.server.close(); aufraeumen(dir); });
   const phone = client(base);
   let r;
   for (let i = 0; i < 21; i++) {
@@ -658,7 +659,7 @@ test('Ehrengäste mit Zeitfenster und exklusive Zeitfenster', async (t) => {
   await require('../server/seed').seedDemoEvent(app.repo);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.closeStreams(); app.server.close(); aufraeumen(dir); });
   const staff = client(base);
   const phone = client(base);
   const late = client(base);
@@ -781,7 +782,7 @@ test('Bevorzugte Gruppen: Organisationen, Zeitfenster, Migration alter Daten', a
   const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.closeStreams(); app.server.close(); aufraeumen(dir); });
   let ev = await app.repo.getActiveEvent();
   assert.equal(ev.settings.members, undefined);
   assert.equal(ev.settings.guestGroups, undefined);
@@ -851,7 +852,7 @@ test('Einfacher Ablauf: Fertig/Ausgegeben bzw. direkt Ausgegeben', async (t) => 
   await require('../server/seed').seedDemoEvent(app.repo);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.closeStreams(); app.server.close(); aufraeumen(dir); });
   const staff = client(base);
   await staff('POST', '/api/login', { password: 'admin-geheim-1' });
   let ev = (await staff('GET', `/api/admin/events/${await app.repo.getActiveEventId()}`)).data.event;
@@ -881,7 +882,7 @@ test('Snacks und Bezahlung vorbereitet: Preis statt Sponsor, Zahlsperre, Bestand
   const app2 = await createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
   await new Promise((r) => app2.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app2.server.address().port}`;
-  t.after(() => { app2.closeStreams(); app2.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app2.closeStreams(); app2.server.close(); aufraeumen(dir); });
   let ev = await app2.repo.getActiveEvent();
   assert.equal(ev.drinks[0].priceCents, 250);
   assert.equal(ev.drinks[0].stationId, 'bar');
@@ -979,7 +980,7 @@ test('Datenschutz: Aufbewahrungsfrist, Löschen jetzt, Hinweis für Gäste', asy
   seeded.status = 'open'; seeded.settings.mobileOrdering = true; await app.repo.saveEvent(seeded); await app.repo.setActiveEventId(seeded.id);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.closeStreams(); app.server.close(); aufraeumen(dir); });
   const staff = client(base);
   const guest = client(base);
   await staff('POST', '/api/login', { password: 'admin-geheim-1' });
@@ -1042,7 +1043,7 @@ test('Grenzen: Anfragegröße, Live-Verbindungen je IP, Ratenbegrenzung', async 
   await require('../server/seed').seedDemoEvent(app.repo);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.closeStreams(); app.server.close(); aufraeumen(dir); });
   // Zu große Anfrage
   const r = await client(base)('POST', '/api/login', { password: 'x'.repeat(20 * 1024) });
   assert.equal(r.status, 413);
@@ -1073,7 +1074,7 @@ test('CocktailBerry: Rezeptzeilen speichern und exportieren', async (t) => {
   const seeded = await require('../server/seed').seedDemoEvent(app.repo);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.closeStreams(); app.server.close(); aufraeumen(dir); });
   const staff = client(base);
   await staff('POST', '/api/login', { password: 'admin-geheim-1' });
   let ev = (await staff('GET', `/api/admin/events/${seeded.id}`)).data.event;

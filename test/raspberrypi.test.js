@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
+const aufraeumen = require('./aufraeumen');
 
 const ROOT = path.join(__dirname, '..');
 const DIR = path.join(ROOT, 'deploy/raspberrypi');
@@ -37,7 +38,8 @@ test('Dienstdatei und Installationsskript passen zusammen', () => {
   assert.match(sh, /^set -euo pipefail$/m);
   assert.match(sh, /--exclude=\.\/data/);
   assert.match(sh, /db-vor-update-/);
-  assert.ok(fs.statSync(path.join(DIR, 'install.sh')).mode & 0o100, 'install.sh ist ausführbar');
+  // Windows kennt kein Ausführen-Recht an Dateien
+  if (process.platform !== 'win32') assert.ok(fs.statSync(path.join(DIR, 'install.sh')).mode & 0o100, 'install.sh ist ausführbar');
 });
 
 test('--nur-passwoerter speichert Passwörter und Beispielveranstaltung, ohne Server zu starten', async () => {
@@ -58,5 +60,5 @@ test('--nur-passwoerter speichert Passwörter und Beispielveranstaltung, ohne Se
   r = spawnSync(process.execPath, ['server/index.js', '--nur-passwoerter'], { cwd: ROOT, env: { ...env, ADMIN_PASSWORD: 'kurz' }, encoding: 'utf8', timeout: 20000 });
   assert.equal(r.status, 1);
   assert.match(r.stderr, /Mindestens/);
-  fs.rmSync(dir, { recursive: true, force: true });
+  aufraeumen(dir);
 });

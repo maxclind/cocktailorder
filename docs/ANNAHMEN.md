@@ -206,3 +206,8 @@ Grundlage: Konzept „Produktkatalog, Steuersätze, SumUp und Rabatte“, Etappe
 - Rundung: Rabatt je Stück = Listenpreis × Prozent, auf ganze Cent gerundet. Berechnet vor der Steuer auf den Bruttopreis; die Steuer ergibt sich aus dem gezahlten Preis.
 - Festgeschrieben an der Position: `unitPriceCents` = gezahlter Preis, dazu `listPriceCents`, `discountCents`, `discountPercent`, `discountLabel`, `discountGroupId`. Umsatz und DATEV nutzen den gezahlten Preis; Exporte zeigen Listenpreis und Rabatt zusätzlich.
 - Prüfung warnt, wenn der Nettopreis nach Rabatt unter `costCents` liegt (Mindestbemessungsgrundlage § 10 Abs. 5 UStG). Keine Rechtsberatung; Steuerberatung offen.
+
+## Autostart unter Windows (Version 1.22.1, Max 2026-12-16)
+- Aufgabenplanung statt Verknüpfung im Autostart-Ordner: Windows startet den Server selbst, er hängt damit an keiner anderen Anwendung, und die Aufgabe lässt sich auch ohne Neuanmeldung auslösen.
+- Start bei der Anmeldung, nicht beim Hochfahren: Letzteres bräuchte Adminrechte oder ein gespeichertes Passwort.
+- Sichtbares, minimiertes Fenster statt verstecktem Prozess: Dort steht, wenn der Wächter aufgibt, und der Server lässt sich durch Schließen beenden.

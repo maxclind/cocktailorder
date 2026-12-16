@@ -14,6 +14,7 @@ const D = require('../server/domain');
 const U = require('../server/uebernahme');
 const W = require('../server/warenkorb');
 const { createPlanungApp } = require('../planung/server/app');
+const aufraeumen = require('./aufraeumen');
 
 const ZUTATEN = [
   { id: 'ing_gin00001', name: 'Gin', alkoholVol: 40, kalkulation: { gebinde: 700, preisCents: 2100 } },
@@ -95,7 +96,7 @@ test('Planungsprogramm: Warenkorb-Vorschau, Paket mit Warenkorb, Verbrauch einle
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-planung-wk-'));
   const app = createPlanungApp({ dataDir: dir });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
-  t.after(() => { app.server.close(); app.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.server.close(); app.close(); aufraeumen(dir); });
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const call = async (method, url, body) => { const res = await fetch(base + url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined }); return { status: res.status, data: await res.json() }; };
   await call('POST', '/api/zutaten', { zutat: { name: 'Gin', kalkulation: { gebinde: 700, preisCents: 2100 } } });

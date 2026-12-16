@@ -8,6 +8,7 @@ const path = require('node:path');
 const D = require('../server/domain');
 const { createApp } = require('../server/app');
 const { loadConfig } = require('../server/config');
+const aufraeumen = require('./aufraeumen');
 
 function client(base) {
   let cookie = '';
@@ -33,7 +34,7 @@ test('Warenkorb: Artikel insgesamt und davon Drinks begrenzt', async (t) => {
   await app.repo.saveEvent(ev);
   await app.repo.setActiveEventId(ev.id);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
-  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.closeStreams(); app.server.close(); aufraeumen(dir); });
   const guest = client(`http://127.0.0.1:${app.server.address().port}`);
   const pub = (await guest('GET', '/api/guest/event')).data.event;
   assert.equal(pub.maxItemsPerOrder, 3);

@@ -10,6 +10,7 @@ const M = require('../server/machine');
 const D = require('../server/domain');
 const { createApp } = require('../server/app');
 const { loadConfig } = require('../server/config');
+const aufraeumen = require('./aufraeumen');
 
 const GIN = [{ name: 'Gin', amountMl: 40, alcohol: 40, hand: false }, { name: 'Tonic', amountMl: 160, alcohol: 0, hand: false }, { name: 'Gurke', amountMl: 0, alcohol: 0, hand: true }];
 
@@ -130,7 +131,7 @@ async function start(t, env) {
   await app.repo.setActiveEventId(ev.id);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.closeStreams(); app.server.close(); aufraeumen(dir); });
   const staff = client(base);
   await staff('POST', '/api/login', { password: 'admin-geheim-1' });
   return { app, ev, gf, base, staff, guest: client(base) };

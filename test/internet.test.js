@@ -11,6 +11,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { createApp } = require('../server/app');
 const { loadConfig } = require('../server/config');
+const aufraeumen = require('./aufraeumen');
 
 const ROOT = path.join(__dirname, '..');
 const CADDYFILE = fs.readFileSync(path.join(ROOT, 'deploy/caddy/Caddyfile'), 'utf8');
@@ -114,7 +115,7 @@ test('Handybestellung über Tunnel und Proxy, Team-Zugang nur lokal', async (t) 
   const proxy = await startProxy(appPort, caddyGuestMatcher());
   const local = `http://127.0.0.1:${appPort}`;
   const pub = `http://127.0.0.1:${proxy.address().port}`;
-  t.after(() => { app.closeStreams(); app.server.close(); proxy.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.closeStreams(); app.server.close(); proxy.close(); aufraeumen(dir); });
 
   // Lokal am Stand: alles wie gewohnt
   const staff = client(local);

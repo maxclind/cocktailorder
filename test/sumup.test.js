@@ -12,6 +12,7 @@ const { loadConfig } = require('../server/config');
 const { createSumUp } = require('../server/sumup');
 
 const { fakeSumUp } = require('./fake-sumup');
+const aufraeumen = require('./aufraeumen');
 
 function client(base) {
   let cookie = '';
@@ -55,7 +56,7 @@ test('SumUp: koppeln, kassieren, abgelehnt, Abbruch, offline', async (t) => {
   await app.repo.saveEvent(ev);
   await app.repo.setActiveEventId(ev.id);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
-  t.after(() => { app.closeStreams(); app.server.close(); fake.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.closeStreams(); app.server.close(); fake.server.close(); aufraeumen(dir); });
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const staff = client(base);
   const guest = client(base);

@@ -9,6 +9,7 @@ const path = require('node:path');
 const { createApp } = require('../server/app');
 const { loadConfig } = require('../server/config');
 const { fakeSumUp } = require('./fake-sumup');
+const aufraeumen = require('./aufraeumen');
 
 function client(base) {
   let cookie = '';
@@ -41,7 +42,7 @@ test('unklarer Terminal-Start und unklare Erstattung werden bei SumUp geklärt',
   await app.repo.saveEvent(ev);
   await app.repo.setActiveEventId(ev.id);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
-  t.after(() => { app.closeStreams(); app.server.close(); fake.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.closeStreams(); app.server.close(); fake.server.close(); aufraeumen(dir); });
   const staff = client(`http://127.0.0.1:${app.server.address().port}`);
   assert.equal((await staff('POST', '/api/login', { password: 'admin-geheim-1' })).status, 200);
   const neu = async (key) => (await staff('POST', '/api/bar/orders', { eventId: ev.id, itemIds: [cup.id], idempotencyKey: key })).data.order;
