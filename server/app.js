@@ -19,6 +19,8 @@ const { createMachineAdapter } = require('./machine-adapters');
 const { createSumUp, sumupAccountsFrom } = require('./sumup');
 const CBY = require('../public/js/cocktailberry');
 const qrcode = require('./vendor/qrcode-generator');
+const RM = require('./rueckmeldungen');
+const APP_VERSION = require('../public/js/help-content.js').version;
 
 qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
 
@@ -2302,9 +2304,10 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const events = [];
     for (const e of await repo.listEvents()) {
       const orderCount = (await repo.listOrders({ eventId: e.id, test: false })).length;
-      events.push({ id: e.id, slug: e.slug, name: e.name, status: e.status, createdAt: e.createdAt, updatedAt: e.updatedAt, openedAt: e.openedAt, closedAt: e.closedAt, isActive: e.id === activeEventId, orderCount, duplicatedFrom: e.duplicatedFrom });
+      events.push({ id: e.id, slug: e.slug, name: e.name, status: e.status, createdAt: e.createdAt, updatedAt: e.updatedAt, openedAt: e.openedAt, closedAt: e.closedAt, isActive: e.id === activeEventId, orderCount, duplicatedFrom: e.duplicatedFrom, feedback: D.features(e).feedback });
     }
-    send(res, 200, { activeEventId, events });
+    const feedbackOpen = (await repo.listFeedback()).filter((f) => !f.done).length;
+    send(res, 200, { activeEventId, events, feedbackOpen });
   });
 
   route('POST', '/api/admin/events', async (req, res) => {
@@ -2837,6 +2840,85 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const datei = W.verbrauchsdatei(ev, await repo.listOrders({ eventId: ev.id }), D.nowIso());
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="verbrauch-${ev.slug}.json"` });
     res.end(JSON.stringify(datei, null, 2));
+  });
+
+  // -------------------------------------------------------------------------
+  // Rückmelde-Knopf (Grundentscheidung settings.features.feedback, server/rueckmeldungen.js).
+  // Die Ansicht fragt, ob der Knopf an ist: Veranstaltung aus ?event=<kurzname>, sonst die aktive.
+  // Nicht über die öffentliche Internetadresse, nur im Stand-WLAN.
+
+  const feedbackFile = () => path.join(config.dataDir, repo.tenantId && repo.tenantId !== 'local' ? `rueckmeldungen-${repo.tenantId}.md` : 'rueckmeldungen.md');
+  // Markdown-Kopie aller Rückmeldungen neben der Datenbank (zum Einsammeln ohne Anmeldung)
+  async function writeFeedbackFile() {
+    try {
+      const items = await repo.listFeedback();
+      const file = feedbackFile();
+      if (!items.length) { fs.rmSync(file, { force: true }); return; }
+      fs.writeFileSync(file, RM.toMarkdown(items, { title: 'Rückmeldungen aus Thekenwerk' }));
+    } catch (err) {
+      log(`Rückmeldungen: Datei konnte nicht geschrieben werden (${err.message})`);
+    }
+  }
+  async function feedbackEvent(req, query, body) {
+    if (isPublicHost(req)) return null;
+    const ev = await resolveEvent({ query, body });
+    return ev && D.features(ev).feedback ? ev : null;
+  }
+  route('GET', '/api/feedback/status', async (req, res, { query }) => {
+    const ev = await feedbackEvent(req, query);
+    send(res, 200, { enabled: !!ev });
+  });
+  route('POST', '/api/feedback', async (req, res, { query }) => {
+    const body = await readJson(req, 64 * 1024);
+    const ev = await feedbackEvent(req, query, body);
+    if (!ev) throw new HttpError(409, 'Der Rückmelde-Knopf ist ausgeschaltet.', { code: 'feedback_off' });
+    if (!rateLimit(`feedback:${clientIp(req)}`, 30, 10 * 60 * 1000)) throw new HttpError(429, 'Zu viele Rückmeldungen in kurzer Zeit. Bitte kurz warten.');
+    const sess = staffSession(req);
+    const item = RM.create({ text: body.text, context: body.context, event: ev, role: sess ? sess.role : null, appVersion: APP_VERSION, now: D.nowIso() });
+    if (!item) throw new HttpError(400, 'Die Rückmeldung ist leer.');
+    await repo.insertFeedback(item);
+    await writeFeedbackFile();
+    log(`Rückmeldung ${item.id}: ${RM.whereLine(item)}`);
+    send(res, 201, { ok: true, id: item.id });
+  });
+  route('GET', '/api/admin/feedback', async (req, res) => {
+    requireStaff(req, 'admin');
+    const items = (await repo.listFeedback()).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    send(res, 200, { items, file: feedbackFile() });
+  });
+  route('PATCH', '/api/admin/feedback/:id', async (req, res, { params }) => {
+    requireStaff(req, 'admin');
+    const f = await repo.getFeedback(params.id);
+    if (!f) throw new HttpError(404, 'Rückmeldung nicht gefunden.');
+    const body = await readJson(req);
+    if (body.done !== undefined) { f.done = !!body.done; f.doneAt = f.done ? D.nowIso() : null; }
+    if (body.note !== undefined) f.note = String(body.note || '').trim().slice(0, 1000);
+    await repo.updateFeedback(f);
+    await writeFeedbackFile();
+    send(res, 200, { item: f });
+  });
+  route('DELETE', '/api/admin/feedback/:id', async (req, res, { params }) => {
+    requireStaff(req, 'admin');
+    await repo.deleteFeedback(params.id);
+    await writeFeedbackFile();
+    send(res, 200, { ok: true });
+  });
+  route('POST', '/api/admin/feedback/delete-done', async (req, res) => {
+    requireStaff(req, 'admin');
+    let n = 0;
+    for (const f of await repo.listFeedback()) if (f.done) { await repo.deleteFeedback(f.id); n++; }
+    await writeFeedbackFile();
+    send(res, 200, { ok: true, deleted: n });
+  });
+  route('GET', '/api/admin/feedback.md', async (req, res) => {
+    requireStaff(req, 'admin');
+    res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8', 'Content-Disposition': 'attachment; filename="rueckmeldungen.md"' });
+    res.end(RM.toMarkdown(await repo.listFeedback(), { title: 'Rückmeldungen aus Thekenwerk' }));
+  });
+  route('GET', '/api/admin/feedback.csv', async (req, res) => {
+    requireStaff(req, 'admin');
+    const { header, rows } = RM.toCsvRows(await repo.listFeedback());
+    sendCsv(res, 'rueckmeldungen.csv', header, rows);
   });
 
   route('GET', '/api/admin/network', async (req, res) => {

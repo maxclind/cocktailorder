@@ -49,6 +49,7 @@ CREATE INDEX IF NOT EXISTS orders_member ON orders (member_id);
 CREATE INDEX IF NOT EXISTS orders_client ON orders (client_id);
 CREATE TABLE IF NOT EXISTS members (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS media (name TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, created_at TEXT);
+CREATE TABLE IF NOT EXISTS feedback (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, created_at TEXT, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS clicks (kind TEXT NOT NULL, event_id TEXT NOT NULL, item_id TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, event_id, item_id));
 
 -- Lesehilfen für Auswertungen und den Abgleich mit CocktailBerry (werden bei jedem Start neu angelegt)
@@ -182,6 +183,7 @@ class SqliteRepository {
         for (const e of data.events || []) this.#putEventRow(e);
         for (const o of data.orders || []) this.#putOrderRow(o);
         for (const m of data.members || []) this.#putMemberRow(m);
+        for (const f of data.feedback || []) this.#putFeedbackRow(f);
         for (const m of data.media || []) st('INSERT OR IGNORE INTO media (name, tenant_id, created_at) VALUES (?, ?, ?)').run(m.name, m.tenantId || DEFAULT_TENANT, m.createdAt || null);
         for (const [kind, bucket] of [['offer', data.offerClicks || {}], ['donation', data.donationClicks || {}]]) {
           for (const [eventId, counts] of Object.entries(bucket)) {
@@ -216,6 +218,10 @@ class SqliteRepository {
   }
   #putMemberRow(m) {
     this.#s('INSERT INTO members (id, tenant_id, data) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET tenant_id = excluded.tenant_id, data = excluded.data').run(m.id, m.tenantId || DEFAULT_TENANT, JSON.stringify(m));
+  }
+
+  #putFeedbackRow(f) {
+    this.#s('INSERT INTO feedback (id, tenant_id, created_at, data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET tenant_id = excluded.tenant_id, created_at = excluded.created_at, data = excluded.data').run(f.id, f.tenantId || DEFAULT_TENANT, f.createdAt || null, JSON.stringify(f));
   }
 
   // Sicherungskopie höchstens alle 5 Minuten nach einer Änderung (VACUUM INTO: konsistente Kopie im laufenden Betrieb).
@@ -432,6 +438,18 @@ class SqliteRepository {
     return this.#s('SELECT name, tenant_id, created_at FROM media WHERE tenant_id = ? ORDER BY rowid').all(this.tenantId)
       .map((r) => ({ name: r.name, tenantId: r.tenant_id, createdAt: r.created_at }));
   }
+
+  // ---------------------------------------------------------------- Rückmeldungen
+  async listFeedback() { return this.#s('SELECT data FROM feedback WHERE tenant_id = ? ORDER BY created_at, rowid').all(this.tenantId).map(parse); }
+  async getFeedback(id) { return parse(this.#s('SELECT data FROM feedback WHERE id = ? AND tenant_id = ?').get(String(id), this.tenantId)); }
+  async insertFeedback(f) { this.#tx(() => this.#putFeedbackRow({ ...clone(f), tenantId: this.tenantId })); }
+  async updateFeedback(f) {
+    this.#tx(() => {
+      if (!this.#s('SELECT 1 FROM feedback WHERE id = ? AND tenant_id = ?').get(String(f.id), this.tenantId)) throw new Error(`Rückmeldung ${f.id} nicht gefunden`);
+      this.#putFeedbackRow({ ...clone(f), tenantId: this.tenantId });
+    });
+  }
+  async deleteFeedback(id) { this.#tx(() => this.#s('DELETE FROM feedback WHERE id = ? AND tenant_id = ?').run(String(id), this.tenantId)); }
 
   // ---------------------------------------------------------------- Klickzähler
   async countClick(kind, eventId, id) {

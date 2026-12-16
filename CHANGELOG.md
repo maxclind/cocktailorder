@@ -2,6 +2,15 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.23.0 – 2026-12-16
+Rückmelde-Knopf zum Ausprobieren (Max 2026-12-16: am Handy oder iPad lässt sich schlecht ein Bildschirmfoto schicken; per Karte „Ja, Knopf bauen“).
+- **Neue Grundentscheidung „💬 Rückmelde-Knopf zum Testen“** (Standard aus). Dann sitzt in allen Ansichten (Gäste-iPad, Gästehandy, Bar, Monitor, Administration, Hilfe, Anmeldung, Beleg) rechts am Rand eine kleine Lasche 💬. Nicht über die öffentliche Internetadresse.
+- **Antippen, sprechen, senden:** Das Notizfeld öffnet sich mit Tastatur; zum Sprechen das Mikrofon der Bildschirmtastatur nutzen. Der Text bleibt auf dem Gerät, bis er gesendet ist.
+- **Die Stelle kommt von selbst mit:** Ansicht, Adresse, aktiver Reiter, Abschnitt auf dem Bildschirm, offenes Fenster, zuletzt angetippter Knopf, Gerät, Bildschirmgröße, Anmeldung, Programmversion und die letzten Fehlermeldungen des Browsers.
+- **Administration → 💬 Rückmeldungen:** Liste über alle Veranstaltungen, erledigt markieren, löschen, Download als Markdown und CSV. Zusätzlich schreibt der Server alles nach `data/rueckmeldungen.md`.
+- Die Prüfung warnt, solange der Knopf an ist (Gäste sehen ihn auch). Keine Tonaufnahme: Browser erlauben das Mikrofon nur über HTTPS.
+- Speicher: neue Tabelle `feedback` in SQLite bzw. `feedback` in db.json; bestehende Daten bleiben unverändert.
+
 ## 1.22.1 – 2026-12-16
 Autostart für den Windows-Laptop (Max 2026-12-16; am 2026-12-14 war der Server zweimal weg, sobald die Fernsteuerung endete).
 - **`deploy/windows/autostart-einrichten.bat`** legt eine Aufgabe in der Windows-Aufgabenplanung an: Der Server startet bei jeder Anmeldung in einem minimierten Fenster, auch im Akkubetrieb, und hängt an keiner anderen Anwendung. Ohne Adminrechte. Abschalten mit `-Entfernen`.
