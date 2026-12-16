@@ -2,6 +2,12 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.22.1 – 2026-12-16
+Autostart für den Windows-Laptop (Max 2026-12-16; am 2026-12-14 war der Server zweimal weg, sobald die Fernsteuerung endete).
+- **`deploy/windows/autostart-einrichten.bat`** legt eine Aufgabe in der Windows-Aufgabenplanung an: Der Server startet bei jeder Anmeldung in einem minimierten Fenster, auch im Akkubetrieb, und hängt an keiner anderen Anwendung. Ohne Adminrechte. Abschalten mit `-Entfernen`.
+- **`deploy/windows/server-starten.cmd`** startet den Server über den Wächter, ohne Beispielveranstaltung. Eigene Einstellungen stehen in `data/umgebung.cmd` (nicht im Repository).
+- **Tests laufen unter Windows durch:** Das Aufräumen der Testordner scheiterte dort an noch offenen Datenbanken. Geprüft wird dasselbe wie vorher; nur das Ausführen-Recht von `install.sh` wird unter Windows nicht geprüft.
+
 ## 1.22.0 – 2026-12-14
 Rabatte für bevorzugte Gruppen (Etappe 2 des Produktkatalog-Konzepts; Max 2026-12-14: „Rabatte bitte bauen“).
 - **Neue Grundentscheidung „Rabatte für bevorzugte Gruppen“** (braucht „Auch kostenpflichtige Artikel“ und „★ Bevorzugte Gruppen“). Aus = kein Rabatt, Einstellungen bleiben gespeichert.

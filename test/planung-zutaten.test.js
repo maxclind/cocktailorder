@@ -10,6 +10,7 @@ const Z = require('../planung/server/zutaten');
 const K = require('../planung/server/katalog');
 const V = require('../vertrag/paket');
 const { createPlanungApp } = require('../planung/server/app');
+const aufraeumen = require('./aufraeumen');
 
 const ANGO = Z.normalizeIngredient({ name: 'Angostura', einheit: 'ml', portionen: [{ name: 'Sprühstoß', menge: '0,1' }, { name: 'ml', menge: 5 }], kalkulation: { gebinde: 200, preisCents: 1200 } });
 const LIMETTE = Z.normalizeIngredient({ name: 'Limette', einheit: 'stueck', quellen: [{ haendler: 'Markt', gebinde: 10, preisCents: 300 }, { haendler: 'Großhandel', gebinde: 50, preisCents: 1000 }] });
@@ -96,7 +97,7 @@ test('Planungsprogramm: Zutaten einzeln, Kalkulation im Formular, CSV-Import mit
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-zutaten-'));
   const app = createPlanungApp({ dataDir: dir });
   await new Promise((res) => app.server.listen(0, '127.0.0.1', res));
-  t.after(() => { app.server.close(); app.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.server.close(); app.close(); aufraeumen(dir); });
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const call = async (method, url, body) => {
     const res = await fetch(base + url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });

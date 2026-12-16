@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.22.0',
+    version: '1.22.1',
     topics: [
       {
         id: 'start',
@@ -17,6 +17,7 @@
 
 ## Starten
 - Windows: **start.bat** doppelklicken, das Fenster offen lassen. Beim ersten Start erscheinen Admin- und Bar-Passwort einmalig im Fenster.
+- Windows, ohne Doppelklick: **deploy\\windows\\autostart-einrichten.bat** einmal ausführen, dann startet der Server bei jeder Anmeldung selbst (siehe „Passwörter, Netzwerk, Sicherung“).
 - Die Adressen für die Geräte stehen unter „Passwörter & Netzwerk“.
 
 ## Die Ansichten
@@ -420,6 +421,7 @@ Unter „Passwörter & Netzwerk“ stehen die Adressen dieses Laptops für iPads
 
 ## Ausfallsicherung
 - **Wächter:** start.bat (und der Dienst auf dem Raspberry Pi) startet den Server über einen Wächter. Stürzt der Server ab oder antwortet er 15 Sekunden lang nicht, startet der Wächter ihn neu. Die Geräte verbinden sich danach von selbst, Bestellungen, Zahlungen und Pfand bleiben erhalten. Im Fenster steht dann „[Wächter …] Neustart“. Fällt der Server in 2 Minuten mehr als 5-mal aus, gibt der Wächter auf und sagt das deutlich: dann den Rechner neu starten und solange auf Papier weiterarbeiten (P-Nummern).
+- **Autostart unter Windows:** deploy\\windows\\autostart-einrichten.bat einmal doppelklicken, am besten nachdem start.bat einmal gelaufen ist (dort erscheinen die ersten Passwörter). Danach startet der Server bei jeder Windows-Anmeldung in einem minimierten Fenster; vor der Anmeldung läuft er nicht. Adminrechte braucht es nicht. Beenden: das Fenster „Cocktailbestellung“ schließen. Das ist auch nötig, bevor die Planung startet. Wieder starten: deploy\\windows\\server-starten.cmd. Abschalten: autostart-einrichten.bat -Entfernen. Eigene Einstellungen wie BACKUP_DIR2 gehören dabei in die Datei data\\umgebung.cmd, nicht in start.bat.
 - **Nicht ins Serverfenster klicken:** Unter Windows hielt ein Klick ins Fenster den Server früher an („Markieren“). start.bat schaltet das jetzt für dieses Fenster ab. Wer den Server anders startet, drückt nach einem versehentlichen Klick Esc.
 - **Protokoll:** Alles, was im Serverfenster steht, landet zusätzlich in data/logs/server-<Datum>.log. Nach einer Störung dort nachsehen, was los war.
 - **Zweite Sicherungskopie:** Mit BACKUP_DIR2 (z. B. in start.bat: set BACKUP_DIR2=E:\cocktail-sicherung) geht jede Sicherungskopie zusätzlich auf einen USB-Stick. Fällt der Rechner aus, den Stick in ein Ersatzgerät stecken, die neueste Datei db-….sqlite als data/db.sqlite einsetzen und starten. Fehlt der Stick, läuft alles normal weiter, das Fenster meldet es einmal.

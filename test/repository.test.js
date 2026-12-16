@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createRepository } = require('../server/repository');
 const D = require('../server/domain');
+const aufraeumen = require('./aufraeumen');
 
 for (const KIND of ['json', 'sqlite']) {
 function freshRepo() {
@@ -34,7 +35,7 @@ test(`Speicherschicht (${KIND}): Veranstaltungen, Kopien, Kurznamen`, async () =
   await assert.rejects(() => repo.saveEvent({ id: 'gibtsnicht' }));
   await repo.deleteEvent(ev.id);
   assert.equal(await repo.getActiveEventId(), null);
-  fs.rmSync(dir, { recursive: true, force: true });
+  aufraeumen(dir);
 });
 
 test(`Speicherschicht (${KIND}): Bestellungen, Filter, Idempotenz, Sperre`, async () => {
@@ -70,7 +71,7 @@ test(`Speicherschicht (${KIND}): Bestellungen, Filter, Idempotenz, Sperre`, asyn
   // Ein Fehler in einer Abfolge blockiert die nächste nicht
   await assert.rejects(() => repo.withLock(async () => { throw new Error('x'); }));
   assert.equal(await repo.withLock(async () => 42), 42);
-  fs.rmSync(dir, { recursive: true, force: true });
+  aufraeumen(dir);
 });
 
 test(`Speicherschicht (${KIND}): Sitzungen, Konfiguration, Mitglieder, Klicks, Dauerhaftigkeit`, async () => {
@@ -97,7 +98,7 @@ test(`Speicherschicht (${KIND}): Sitzungen, Konfiguration, Mitglieder, Klicks, D
   assert.deepEqual(await again.getClicks('donation', 'e'), { y: 1 });
   assert.equal((await again.getSession('t1')).role, 'bar');
   assert.throws(() => createRepository({ storage: 'postgres', dataDir: dir }), /Unbekannte Speicherart/);
-  fs.rmSync(dir, { recursive: true, force: true });
+  aufraeumen(dir);
 });
 }
 
@@ -135,8 +136,8 @@ test('Speicherschicht: Mandanten und Umstellung des Speicherformats', async () =
   const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-repo-'));
   fs.writeFileSync(path.join(dir2, 'db.json'), JSON.stringify({ schemaVersion: 99, events: [] }));
   assert.throws(() => createRepository({ storage: 'json', dataDir: dir2 }), /neueren Programmversion/);
-  fs.rmSync(dir, { recursive: true, force: true });
-  fs.rmSync(dir2, { recursive: true, force: true });
+  aufraeumen(dir);
+  aufraeumen(dir2);
 });
 
 test('SQLite: übernimmt db.json einmalig, mit Sicherung, und bleibt beim Neustart erhalten', async () => {
@@ -183,7 +184,7 @@ test('SQLite: übernimmt db.json einmalig, mit Sicherung, und bleibt beim Neusta
   db.prepare("UPDATE meta SET value = '99' WHERE key = 'schemaVersion'").run();
   db.close();
   assert.throws(() => createRepository({ storage: 'sqlite', dataDir: dir }), /neueren Programmversion/);
-  fs.rmSync(dir, { recursive: true, force: true });
+  aufraeumen(dir);
 });
 
 test('Ratenbegrenzung: Schnittstelle', () => {
@@ -209,7 +210,7 @@ test('SQLite: Reihenfolge bleibt nach Änderungen wie bei JSON', async () => {
     await repo.updateOrders([{ id: 'o2', eventId: 'e', status: 'done', lines: [] }]);
     assert.deepEqual((await repo.listOrders({ eventId: 'e' })).map((o) => o.id), ['o1', 'o2', 'o3'], KIND);
     if (repo.close) repo.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    aufraeumen(dir);
   }
 });
 
@@ -227,7 +228,7 @@ test('SQLite: Lesehilfen v_rezepte und v_bestellpositionen', async () => {
   assert.equal(pos[0].artikel, 'Gartenfizz');
   assert.ok(!('callName' in pos[0]) && !Object.values(pos[0]).includes('Anna'), 'keine Rufnamen in der Lesehilfe');
   repo.close();
-  fs.rmSync(dir, { recursive: true, force: true });
+  aufraeumen(dir);
 });
 
 test('SQLite: Daten landen in db.sqlite, nicht nur im Schreibpuffer', async () => {
@@ -249,5 +250,5 @@ test('SQLite: Daten landen in db.sqlite, nicht nur im Schreibpuffer', async () =
   await repo.insertOrder({ id: 'o2', eventId: 'e', status: 'new', lines: [] });
   repo.close();
   assert.equal(fs.existsSync(wal) ? fs.statSync(wal).size : 0, 0);
-  fs.rmSync(dir, { recursive: true, force: true });
+  aufraeumen(dir);
 });

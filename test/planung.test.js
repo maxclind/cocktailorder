@@ -13,6 +13,7 @@ const sperre = require('../vertrag/sperre');
 const K = require('../planung/server/katalog');
 const { createPlanungApp } = require('../planung/server/app');
 const { createApp } = require('../server/app');
+const aufraeumen = require('./aufraeumen');
 
 function client(base, extraHeaders = {}) {
   let cookie = '';
@@ -147,7 +148,7 @@ test('Planungsprogramm: eigene Datenbank, Rezepte, Zutatenpreise, Paket, Exportd
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-planung-'));
   const app = createPlanungApp({ dataDir: dir });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
-  t.after(() => { app.server.close(); app.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.server.close(); app.close(); aufraeumen(dir); });
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const call = client(base);
   assert.ok(fs.existsSync(path.join(dir, 'planung.sqlite')), 'eigene Datei, nicht die Datenbank der Veranstaltung');
@@ -199,7 +200,7 @@ test('Veranstaltungsserver: Paket-Import über die Administration, nur im Entwur
   const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'admin-geheim-1', barPassword: 'bar-geheim-22', log: () => {} });
   const ev = await require('../server/seed').seedDemoEvent(app.repo);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
-  t.after(() => { app.closeStreams(); app.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { app.closeStreams(); app.server.close(); aufraeumen(dir); });
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const staff = client(base);
   const guest = client(base);
