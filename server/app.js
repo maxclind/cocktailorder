@@ -1927,6 +1927,119 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     send(res, 200, { added: out.added, event: await adminEventView(out.ev) });
   }, { lock: false });
 
+  // -------------------------------------------------------------------------
+  // Geführte Terminal-Hilfe (1.26.0): Zugangsdaten für Geräte am Stand (WLAN, SumUp-Anmeldung, PINs)
+  // und Kopplung auch von der Bar aus. Die Zugangsdaten gehören zum Gerätepark, nicht zur
+  // Veranstaltung, und stehen deshalb in der Konfiguration. Sie müssen lesbar bleiben (zum
+  // Abtippen am Terminal), also nicht gehasht. Die Bar sieht nur Einträge mit „an der Bar zeigen“.
+  const ZUGANG_KINDS = ['wlan', 'sumup', 'pin', 'sonstiges'];
+  const zugangKey = () => (repo.tenantId && repo.tenantId !== 'local' ? `zugaenge:${repo.tenantId}` : 'zugaenge');
+  async function loadZugaenge() {
+    const cfg = await repo.getConfig();
+    return Array.isArray(cfg[zugangKey()]) ? cfg[zugangKey()] : [];
+  }
+  function cleanZugang(z) {
+    const s = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+    return {
+      id: /^[a-z0-9_-]{1,40}$/i.test(String(z.id || '')) ? String(z.id) : `zg_${crypto.randomBytes(6).toString('hex')}`,
+      kind: ZUGANG_KINDS.includes(z.kind) ? z.kind : 'sonstiges',
+      label: s(z.label, 60),
+      user: s(z.user, 120),
+      secret: s(z.secret, 200),
+      note: s(z.note, 500),
+      bar: z.bar !== false,
+    };
+  }
+  route('GET', '/api/admin/zugaenge', async (req, res) => {
+    requireStaff(req, 'admin');
+    send(res, 200, { items: await loadZugaenge() }, { 'Cache-Control': 'no-store' });
+  });
+  route('PUT', '/api/admin/zugaenge', async (req, res) => {
+    requireStaff(req, 'admin');
+    const body = await readJson(req);
+    if (!Array.isArray(body.items)) throw new HttpError(400, 'Liste fehlt.');
+    if (body.items.length > 50) throw new HttpError(400, 'Höchstens 50 Einträge.');
+    const items = body.items.map(cleanZugang).filter((z) => z.label || z.user || z.secret);
+    await repo.updateConfig({ [zugangKey()]: items });
+    send(res, 200, { items }, { 'Cache-Control': 'no-store' });
+  });
+
+  // Alles, was die geführte Hilfe braucht: Terminals der Veranstaltung mit Zustand bei SumUp,
+  // ob der Server SumUp erreicht, und die Zugangsdaten (Bar: nur freigegebene).
+  route('GET', '/api/bar/terminal-hilfe', async (req, res, { query }) => {
+    const s = requireStaff(req);
+    const ev = await resolveEvent({ query });
+    if (!ev) throw new HttpError(404, 'Veranstaltung nicht gefunden');
+    const admin = hasRole(s, 'admin');
+    const pay = D.paymentSettings(ev, { raw: true });
+    const readers = [];
+    let serverOk = null; // null = nicht geprüft (kein Konto/Terminal), true/false = SumUp erreichbar
+    for (const r of pay.readers) {
+      const org = ev.organizations.find((o) => o.id === r.sellerOrgId) || null;
+      const row = { id: r.id, name: r.name, seller: org ? org.name : '' };
+      try {
+        Object.assign(row, await sumup.readerStatus(sumup.accountFor(org), r.id));
+        serverOk = true;
+      } catch (err) {
+        row.online = false;
+        row.error = err.message;
+        row.code = err.code || '';
+        if (err.code === 'NETWORK') serverOk = serverOk || false;
+        else if (err.code !== 'NO_ACCOUNT') serverOk = true;
+      }
+      readers.push(row);
+    }
+    if (serverOk === null && sumup.configured()) {
+      // Ohne gekoppeltes Terminal trotzdem prüfen, ob SumUp erreichbar ist und der Schlüssel gilt
+      try { await sumup.listReaders(sumup.accountFor(null)); serverOk = true; } catch (err) { serverOk = err.code === 'NETWORK' ? false : true; }
+    }
+    const zugaenge = (await loadZugaenge()).filter((z) => admin || z.bar);
+    send(res, 200, {
+      mode: pay.mode,
+      configured: sumup.configured(),
+      serverOk,
+      admin,
+      readers,
+      orgs: ev.organizations.map((o) => ({ id: o.id, name: o.name, account: !!sumup.accountFor(o) })),
+      zugaenge,
+    }, { 'Cache-Control': 'no-store' });
+  });
+
+  // Terminal koppeln, auch von der Bar: neu (name, sellerOrgId) oder als Ersatz für ein
+  // vorhandenes Terminal (replaceId: Name, Verkäufer und Station bleiben, nur die Kennung wechselt).
+  route('POST', '/api/bar/terminal-hilfe/koppeln', async (req, res) => {
+    requireStaff(req);
+    if (!rateLimit(`koppeln:${clientIp(req)}`, 10, 5 * 60 * 1000)) throw new HttpError(429, 'Zu viele Versuche. Bitte kurz warten.');
+    const body = await readJson(req);
+    const ev = await resolveEvent({ body });
+    if (!ev) throw new HttpError(404, 'Veranstaltung nicht gefunden');
+    const code = String(body.pairingCode || '').trim().toUpperCase().replace(/\s+/g, '');
+    if (!/^[A-Z0-9]{4,20}$/.test(code)) throw new HttpError(400, 'Bitte den Kopplungscode vom Terminal eintippen (Buchstaben und Ziffern).');
+    const pay0 = D.paymentSettings(ev, { raw: true });
+    const old = body.replaceId ? pay0.readers.find((r) => r.id === body.replaceId) : null;
+    if (body.replaceId && !old) throw new HttpError(404, 'Dieses Terminal gibt es in der Veranstaltung nicht mehr.');
+    const sellerOrgId = old ? old.sellerOrgId : (ev.organizations.find((o) => o.id === body.sellerOrgId) || {}).id || null;
+    const org = ev.organizations.find((o) => o.id === sellerOrgId) || null;
+    const name = String((old && old.name) || body.name || 'Terminal').trim().slice(0, 40) || 'Terminal';
+    let paired;
+    try { paired = await sumup.pairReader(sumup.accountFor(org), code, name); } catch (err) { throw new HttpError(409, err.message, { code: err.code || 'sumup' }); }
+    if (!paired || !paired.id) throw new HttpError(409, 'SumUp hat das Terminal ohne Kennung gemeldet. Bitte noch einmal versuchen.');
+    const out = await repo.withLock(async () => {
+      const fresh = await repo.getEvent(ev.id);
+      const pay = D.paymentSettings(fresh, { raw: true });
+      let readers = pay.readers.filter((r) => r.id !== paired.id);
+      if (old) readers = readers.map((r) => (r.id === old.id ? { ...r, id: paired.id } : r));
+      else readers.push({ id: paired.id, name, stationId: null, sellerOrgId });
+      fresh.settings.payment = { ...pay, readers: readers.slice(0, 20) };
+      touch(fresh);
+      await repo.saveEvent(fresh);
+      return fresh;
+    });
+    log(`Terminal ${old ? `„${name}“ neu gekoppelt` : `„${name}“ gekoppelt`} (${paired.id})`);
+    broadcast('event', ev.id);
+    send(res, 200, { reader: { id: paired.id, name, replaced: !!old }, eventId: out.id });
+  }, { lock: false });
+
   // Status einer Position (Bestellungen über mehrere Stationen); Bestellstatus wird abgeleitet
   route('POST', '/api/bar/orders/:id/lines/:lineId/status', async (req, res, { params }) => {
     requireStaff(req);

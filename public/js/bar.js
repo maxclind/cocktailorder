@@ -156,7 +156,7 @@
         // Belegt = an diesem Terminal läuft gerade die Zahlung einer anderen Bestellung (1.25.1). Bleibt antippbar:
         // SumUp lehnt ein belegtes Terminal ohnehin mit Meldung ab, und die Anzeige kann einen Moment hinterherhinken.
         const busy = busyReaders();
-        terminal = ts.length ? ts.map((r) => { const b = busy.get(r.id); return html`<button class="btn btn-sm ${b ? 'terminal-busy' : 'btn-primary'}" data-terminal="${o.id}" data-reader="${r.id}" ${b ? `title="Hier läuft gerade die Zahlung von ${b}"` : ''} ${dis}>💳 ${ts.length > 1 ? r.name : 'Karte am Terminal'}${b ? html` <small style="white-space:nowrap">· belegt (${b})</small>` : ''}</button>`; }) : '';
+        terminal = ts.length ? ts.map((r) => { const b = busy.get(r.id); return html`<button class="btn btn-sm ${b ? 'terminal-busy' : 'btn-primary'}" data-terminal="${o.id}" data-reader="${r.id}" title="${b ? `Hier läuft gerade die Zahlung von ${b}` : ''}" ${dis}>💳 ${ts.length > 1 ? r.name : 'Karte am Terminal'}${b ? html` <small style="white-space:nowrap">· belegt (${b})</small>` : ''}</button>`; }) : '';
         if (!ts.length) terminalNote = orderSellers(o).length > 1
           ? 'Artikel von mehreren Verkäufern mit eigenen SumUp-Konten: Das Terminal kassiert nur für ein Konto. Bitte je Verkäufer am eigenen Kartengerät kassieren, dann „Karte anderes Gerät“ tippen.'
           : 'Für diesen Verkäufer ist kein Terminal gekoppelt (Administration, Bezahlung). Am Kartengerät kassieren, dann „Karte anderes Gerät“ tippen.';
@@ -186,13 +186,13 @@
     if (o.receiptToken && (p.status === 'paid' || p.status === 'refunded')) after.push(html`<button class="btn btn-sm btn-ghost" data-orderinfo="${o.id}" data-showreceipt="1">🧾 Beleg</button>`);
     return html`<div class="row pay-row ${open ? 'pay-open' : ''}"><strong>${money(p.amountCents, p.currency)}</strong>${dep.units ? html`<span class="small muted">inkl. Pfand ${money(dep.cents, p.currency)}</span>` : ''}${disc ? html`<span class="small muted discount-note">${discLabel}: ${money(disc, p.currency)} weniger</span>` : ''}<span class="pill ${open ? 'pill-warn' : ''}">${PAY_LABEL[p.status] || p.status}</span>${methodLabel ? html`<span class="small muted">${methodLabel}</span>` : ''}${p.status === 'refunded' && p.refundReason ? html`<span class="small muted">${p.refundReason}</span>` : ''}<span class="spacer"></span>${terminal}${cardBtn}${after}</div>
       ${!active && p.status === 'paid' ? html`<div class="small pay-error">Storniert, aber bezahlt: Geld ${['sumup_cloud', 'sumup_online'].includes(p.method) ? 'im SumUp-Konto' : 'am Kartengerät'} erstatten, dann „Geld erstattet? Festhalten …“ tippen.</div>` : ''}
-      ${terminalNote ? html`<div class="small pay-error">${terminalNote}</div>` : ''}
+      ${terminalNote ? html`<div class="small pay-error">${terminalNote} <button class="btn btn-sm btn-ghost" data-terminal-help="koppeln">🛠 Terminal koppeln</button></div>` : ''}
       ${open && active && p.online && p.online.checkoutId && !p.online.closed ? html`<div class="small muted pay-online-open">📱 Bezahlseite am Handy ist offen. Zahlt der Gast hier, wird sie geschlossen.</div>` : ''}
       ${p.onlineIssue ? html`<div class="small pay-error pay-online-issue">📱 Zusätzlich am Handy bezahlt: ${money(p.onlineIssue.amountCents, p.currency)} (SumUp ${p.onlineIssue.transactionCode || p.onlineIssue.transactionId || ''}). ${p.onlineIssue.kind === 'amount' ? 'Der Betrag passte nicht mehr zur Bestellung. ' : ''}Diesen Betrag im SumUp-Konto erstatten.</div>` : ''}
       ${open && active ? html`<div class="small muted">Nur Kartenzahlung, kein Bargeld annehmen.</div>` : ''}
       ${state.confirmPaid === o.id && manual ? html`<div class="row pay-refund"><span class="small">Wurde ${money(p.amountCents, p.currency)} wirklich an einem anderen Kartengerät bezahlt?${dep.units ? ' Das Pfand lässt sich dann nicht aus der App erstatten: Bei der Rückgabe am selben Gerät erstatten und hier festhalten.' : ''}</span><button class="btn btn-sm btn-primary" data-pay="paid" data-id="${o.id}" ${dis}>Ja, bezahlt</button><button class="btn btn-sm" data-pay="paid-abort" data-id="${o.id}">Nein</button></div>` : ''}
       ${refundForm}
-      ${p.error && open ? html`<div class="small pay-error">${p.error}</div>` : ''}`;
+      ${p.error && open ? html`<div class="small pay-error">${p.error}${payMode() === 'sumup_cloud' ? html` <button class="btn btn-sm btn-ghost" data-terminal-help="stoerung">🛠 Terminal-Hilfe</button>` : ''}</div>` : ''}`;
   }
 
   // Becher-Tausch: Stück, für die das neue Pfand entfällt (wie D.depositSwapUnits auf dem Server)
@@ -499,6 +499,7 @@
     const e = state.event;
     document.getElementById('evName').textContent = e ? e.name : 'Bar';
     accepting.checked = !!(e && e.acceptingOrders);
+    document.getElementById('terminalHelpBtn').classList.toggle('hidden', payMode() !== 'sumup_cloud');
     document.getElementById('cPrep').textContent = prepOrders().length;
     document.getElementById('cPickup').textContent = readyOrders().length;
     document.querySelectorAll('#tabs button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === state.tab)));
@@ -536,6 +537,16 @@
       render();
     }
   }
+
+  // Geführte Terminal-Hilfe (terminal-hilfe.js): Knopf oben und an Fehlermeldungen der Kartenzahlung
+  const terminalHelpBtn = document.getElementById('terminalHelpBtn');
+  const openTerminalHelp = (flow) => TerminalHilfe.open({ eventId: state.event && state.event.id, flow: flow || 'start' });
+  terminalHelpBtn.addEventListener('click', () => openTerminalHelp());
+  TerminalHilfe.onPaired = () => load();
+  main.addEventListener('click', (e) => {
+    const h = e.target.closest('[data-terminal-help]');
+    if (h) openTerminalHelp(h.dataset.terminalHelp);
+  });
 
   main.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-do],[data-soldout],[data-pay],[data-job],[data-sim],[data-swap],[data-addbottle],[data-terminal],[data-terminal-cancel]');

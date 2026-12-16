@@ -36,6 +36,7 @@ Administration → „Drinks & Kategorien“ → „Kartenterminals (SumUp Solo)
 - Code, Name und „Kassiert für“ eintragen, „Koppeln“.
 - Schon bei SumUp gekoppelte Terminals holt „Bei SumUp gekoppelte Terminals übernehmen“.
 - „Zustand prüfen“ zeigt online/offline und Akku.
+- Ab 1.26.0 geht das Koppeln auch geführt über die **🛠 Terminal-Hilfe** (Bar oder Administration), mit „ersetzt …“ für ein Terminal, dessen Kopplung verloren ging. Die Bar nutzt dafür `POST /api/bar/terminal-hilfe/koppeln` (Bar-Passwort reicht), den Zustand liefert `GET /api/bar/terminal-hilfe`. Zum Entkoppeln laut SumUp: `DELETE /v0.1/merchants/{code}/readers/{id}` und am Solo Menü → Verbindungen → API → Trennen.
 
 Mit mehreren Stationen lässt sich jedes Terminal einer Station zuordnen.
 

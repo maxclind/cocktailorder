@@ -470,3 +470,21 @@ tr.row-editing td { background: var(--warn-soft); }
 .pill-edit { background: #e4deff; color: #3b2a85; }
 .editing-banner { margin: 0 0 1rem; }
 .editing-banner .btn { margin-left: .5rem; }
+/* Geführte Terminal-Hilfe (terminal-hilfe.js) */
+#terminalHilfe .sheet-backdrop { z-index: 60; }
+.th-sheet { width: min(820px, 100%); }
+.th-status { box-shadow: none; border: 1px solid var(--line); padding: .75rem 1rem; }
+.th-readers { margin: 0; padding-left: 1.2rem; }
+.th-ok { color: #1f7a3a; font-weight: 700; }
+.th-bad { color: var(--danger); font-weight: 700; }
+.th-menu { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: .75rem; }
+.th-menu .btn { display: flex; flex-direction: column; align-items: flex-start; text-align: left; white-space: normal; line-height: 1.3; border-radius: 16px; gap: .25rem; }
+.th-sheet .sheet-actions { position: sticky; bottom: -1.5rem; background: var(--surface); padding: .75rem 0 1rem; margin-bottom: -1rem; }
+.th-menu small { font-weight: 400; opacity: .75; }
+.th-text { font-size: 1.1rem; line-height: 1.5; }
+.th-text li { margin: .25rem 0; }
+.th-line { flex-wrap: wrap; gap: .5rem; align-items: center; }
+.th-line > .small { min-width: 8rem; }
+.th-value { font-size: 1.35rem; letter-spacing: .04em; background: #f0f2ef; padding: .15rem .5rem; border-radius: 6px; word-break: break-all; user-select: all; }
+.zg-table input, .zg-table select, .zg-table textarea { width: 100%; }
+.zg-table select { min-width: 10.5rem; }
