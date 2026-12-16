@@ -61,7 +61,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await kiosk.click('[data-act="menu"]');
     await kiosk.click('.drink >> nth=0');
     await kiosk.click('text=Diesen Drink wählen');
-    assert.ok(await kiosk.isVisible('button:has-text("Drink bestellen")'));
+    await kiosk.waitForSelector('button:has-text("Drink bestellen")');
     step('iPad: Drink weiter mit „Drink bestellen“');
 
     // Handy: Status ohne „Dein Drink“

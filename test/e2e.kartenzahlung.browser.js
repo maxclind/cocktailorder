@@ -67,7 +67,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await kiosk.waitForSelector('.sheet >> text=nur ab 18 Jahren');
     await kiosk.waitForSelector('.sheet .drink-price >> text=4,50');
     await kiosk.click('.sheet [data-act="choose"]');
-    await kiosk.waitForSelector('.sheet >> text=nur mit Karte oder Handy');
+    await kiosk.waitForSelector('.sheet >> text=an der Theke am Kartenterminal');
     await shot(kiosk, '80b-ipad-zusammenfassung-preis');
     await kiosk.click('.sheet button[type="submit"]');
     await kiosk.waitForSelector('.number');

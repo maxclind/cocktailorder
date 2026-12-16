@@ -2,6 +2,21 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.24.0 – 2026-12-16
+Punkte aus der gemeinsamen Führung am 2026-12-14 (Max 2026-12-16 per Karte „Führungsnotizen umsetzen“).
+- **Gäste-iPad, Bestätigung beginnt oben:** Nach „Jetzt bestellen“ blieb die Scrollstelle des Warenkorbs stehen, man sah zuerst einen QR-Code statt der Bestellnummer.
+- **Rücksprung mit „Noch da?“:** Die Bestätigung zählt ab der letzten Berührung, Lesen und Scrollen halten sie offen. Auf Bestätigung und Karte fragt 10 Sekunden vor dem Rücksprung ein großer Hinweis „Noch da?“ mit „Ich lese noch“. Die Zeiten bleiben in den Grunddaten einstellbar.
+- **/kiosk auf einem Handy:** unter dem Verfolgen-QR-Code zusätzlich „Auf diesem Handy öffnen“ (den QR-Code kann man am selben Handy nicht scannen).
+- **Bezahlhinweis für Gäste deutlicher:** Warenkorb „Bezahlt wird nicht hier, sondern an der Theke am Kartenterminal“, Bestätigung mit Betrag „Bitte an der Theke mit Karte oder Handy bezahlen“.
+- **Handy:** Kopieren-Knöpfe (IBAN, Verwendungszweck, Links in der Administration) funktionieren auch über http im Stand-WLAN. Der Warenkorb übersteht Neuladen; fehlt beim Absenden ein Artikel, sagt die Seite das statt ihn still wegzulassen (Anlass: Bestellung A-009 kam ohne den SumUp-Test an, Ursache nicht sicher geklärt).
+- **Bar ohne Übergabe-Kasten:** „Bei der Übergabe sagen · so sah es der Gast“ ist von der Barkarte weg („nimmt sehr viel Platz ein“). Die Thekenbestellung zeigt den Satz weiter.
+- **Bar ohne „⚙ Maschine offline“,** wenn die Anbindung auf „Keine Maschine“ steht; Bestandswarnungen bleiben.
+- **„Karte anderes Gerät“ mit Pfand:** Die Rückfrage sagt dazu, dass das Pfand dann am selben Kartengerät erstattet werden muss.
+- **„Übernehmen“ erklärt:** kurzer Hinweis über der Zubereitung und am Knopf, dass „Abholbereit“ auch direkt geht.
+- **Terminal je Bar-Gerät:** Unter „Verfügbarkeit“ merkt sich ein Bar-iPad „sein“ SumUp-Terminal; dann zeigt es nur dessen Knopf.
+- **Administration zeigt, welche Veranstaltung bearbeitet wird:** gelber Hinweis über jedem Bereich, wenn sie nicht aktiv auf den Geräten ist, mit „Zur aktiven“ und „Diese auf Geräten aktivieren“. In der Liste ist die bearbeitete Zeile markiert statt eines grünen Knopfs.
+- Neuer Browser-Test `test/e2e.fuehrung.browser.js`.
+
 ## 1.23.0 – 2026-12-16
 Rückmelde-Knopf zum Ausprobieren (Max 2026-12-16: am Handy oder iPad lässt sich schlecht ein Bildschirmfoto schicken; per Karte „Ja, Knopf bauen“).
 - **Neue Grundentscheidung „💬 Rückmelde-Knopf zum Testen“** (Standard aus). Dann sitzt in allen Ansichten (Gäste-iPad, Gästehandy, Bar, Monitor, Administration, Hilfe, Anmeldung, Beleg) rechts am Rand eine kleine Lasche 💬. Nicht über die öffentliche Internetadresse.

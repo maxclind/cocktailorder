@@ -292,6 +292,16 @@
   // -------------------------------------------------------------------------
   // Bereiche
 
+  // Über jedem Bereich einer Veranstaltung: welche wird bearbeitet, und läuft sie auf den Geräten?
+  function editingBanner() {
+    const s = state.saved;
+    if (!s) return '';
+    if (s.isActive) return html`<p class="editing-banner small">✎ Du bearbeitest <strong>${s.name}</strong> · <span class="pill">aktiv auf den Geräten</span></p>`;
+    const active = state.events.find((e) => e.id === state.activeEventId);
+    return html`<p class="banner banner-warn editing-banner">✎ Du bearbeitest <strong>${s.name}</strong>. Sie ist <strong>nicht aktiv auf den Geräten</strong>: Änderungen hier sehen Gäste und Bar erst, wenn du sie aktivierst.
+      ${active ? html`<button class="btn btn-sm" data-select="${active.id}">Zur aktiven: ${active.name}</button>` : ''}<button class="btn btn-sm" data-activate="${s.id}">Diese auf Geräten aktivieren</button></p>`;
+  }
+
   function viewEvents() {
     return html`<h2>Veranstaltungen</h2>
       <section class="card stack">
@@ -300,18 +310,18 @@
       </section>
       <section>
         <table class="t"><thead><tr><th>Name</th><th>Status</th><th>Bestellungen</th><th>Geändert</th><th></th></tr></thead><tbody>
-        ${state.events.map((e) => html`<tr>
-          <td><strong>${e.name}</strong>${e.isActive ? html` <span class="pill">aktiv auf den Geräten</span>` : ''}</td>
+        ${state.events.map((e) => html`<tr class="${e.id === state.selectedId ? 'row-editing' : ''}">
+          <td><strong>${e.name}</strong>${e.isActive ? html` <span class="pill">aktiv auf den Geräten</span>` : ''}${e.id === state.selectedId ? html` <span class="pill pill-edit">✎ wird gerade bearbeitet</span>` : ''}</td>
           <td>${statusText(e.status)}</td><td>${e.orderCount}</td><td class="small">${new Date(e.updatedAt).toLocaleString('de-DE')}</td>
           <td><div class="row">
-            <button class="btn btn-sm ${e.id === state.selectedId ? 'btn-primary' : ''}" data-select="${e.id}">Bearbeiten</button>
+            <button class="btn btn-sm" data-select="${e.id}">Bearbeiten</button>
             ${!e.isActive ? html`<button class="btn btn-sm" data-activate="${e.id}">Auf Geräten aktivieren</button>` : ''}
             <button class="btn btn-sm" data-duplicate="${e.id}">Duplizieren</button>
             ${e.status !== 'open' ? html`<button class="btn btn-sm btn-ghost" data-delete="${e.id}">Löschen</button>` : ''}
           </div></td></tr>`)}
         </tbody></table>
         ${state.events.length === 0 ? html`<p class="empty">Noch keine Veranstaltung. Lege oben die erste an.</p>` : ''}
-        <p class="small muted">Gäste-iPads, Bar und Monitor zeigen immer die „aktive“ Veranstaltung. „Duplizieren“ übernimmt Organisationen, Drinks, Sponsorregel, Angebote und Texte ohne Bestellungen für eine Folgeveranstaltung.</p>
+        <p class="small muted">„Aktiv auf den Geräten“ = diese Veranstaltung zeigen Gäste-iPads, Handys, Bar und Monitor. „Wird gerade bearbeitet“ = diese ist links in der Administration offen; das kann eine andere sein. „Duplizieren“ übernimmt Organisationen, Drinks, Sponsorregel, Angebote und Texte ohne Bestellungen für eine Folgeveranstaltung.</p>
       </section>`;
   }
 
@@ -1506,6 +1516,7 @@ Bis bald am Stand!`;
         overview: viewOverview, basics: viewBasics, orgs: viewOrgs, sponsor: viewSponsor, drinks: viewDrinks,
         machine: viewMachine, offers: viewOffers, donation: viewDonation, access: viewAccess, groups: viewGroups, monitor: viewMonitor, texts: viewTexts, privacy: viewPrivacy, stats: viewStats, system: viewSystem,
       }[state.section]();
+      out = html`${editingBanner()}${out}`;
     }
     main.innerHTML = String(out);
     const mp = document.getElementById('monitorPreview');
@@ -1841,7 +1852,7 @@ Bis bald am Stand!`;
       if (ds.choiceremove) { const [kind, id] = ds.choiceremove.split(':'); const m = state.draft.settings.machine; m[kind] = m[kind].filter((x) => x.id !== id); changed({ rerender: true }); return; }
       if (ds.readerremove) { state.draft.settings.payment.readers = state.draft.settings.payment.readers.filter((r) => r.id !== ds.readerremove); changed({ rerender: true }); return; }
       if (ds.stockremove) { await stockReplace((list) => { const i = list.findIndex((x) => x.name === ds.stockremove); if (i >= 0) list.splice(i, 1); }); return; }
-      if (ds.copy) { try { await navigator.clipboard.writeText(ds.copy); CB.toast('Link kopiert.', 'ok'); } catch { CB.toast('Kopieren nicht möglich. Bitte den Link markieren und kopieren.', 'error'); } return; }
+      if (ds.copy) { try { await CB.copy(ds.copy); CB.toast('Link kopiert.', 'ok'); } catch { CB.toast('Kopieren nicht möglich. Bitte den Link markieren und kopieren.', 'error'); } return; }
       if (ds.memberactive) { await api(`/api/admin/members/${ds.memberactive}`, { method: 'PATCH', body: { active: ds.value === '1' } }); await loadMembers(); render(); CB.toast(ds.value === '1' ? 'Code wieder aktiv.' : 'Code gesperrt. Er funktioniert ab sofort nicht mehr.', 'ok'); return; }
       if (ds.membercode) {
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Alter Code wird ungültig. Sicher?'; b.classList.add('btn-danger'); return; }

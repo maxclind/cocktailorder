@@ -117,7 +117,8 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await bar.goto(`${base}/bar`);
     await bar.fill('#station', 'Bar-iPad 1');
     await bar.waitForSelector('.order:has-text("A-001")');
-    assert.ok(await bar.isVisible('.order >> text=Gartenfizz geht aufs Haus. Gesponsert von verdigado eG.'));
+    // Den Sponsortext sagt die Bar ohne Anzeige (Max 2026-12-14: nimmt zu viel Platz ein)
+    assert.equal(await bar.locator('.order >> text=Gartenfizz geht aufs Haus. Gesponsert von verdigado eG.').count(), 0);
     assert.ok(await bar.isVisible('.order >> text=Alex'));
     await bar.click('.order:has-text("A-001") >> text=Übernehmen');
     await bar.waitForSelector('.order:has-text("A-001") >> text=In Zubereitung');
