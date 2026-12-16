@@ -580,7 +580,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       status: amountCents > 0 ? 'open' : 'free',
       amountCents,
       currency: ev.settings.currency || 'EUR',
-      method: null, // manual | sumup_cloud
+      method: null, // card_external | sumup_cloud | sumup_online (manual = Altbestand)
       clientTransactionId: null,
       transactionCode: null,
       readerId: null,
@@ -760,6 +760,8 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         mode: pay.mode,
         timing: pay.timing,
         readers: pay.readers.slice(0, 20).map((r) => ({ id: String(r.id || '').slice(0, 60), name: String(r.name || '').slice(0, 40), stationId: r.stationId || null, sellerOrgId: r.sellerOrgId || null })),
+        depositDonation: pay.depositDonation,
+        online: pay.online,
       };
     }
     // Verfügbarkeit wird live an der Bar gesteuert und hier nicht überschrieben.
@@ -1148,7 +1150,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       depositQueue: allOrders.filter((o) => o.payment && o.payment.status === 'paid' && liveRequest(o.payment) && D.depositSummary(o).openUnits - heldUnits(o.payment) > 0)
         .sort((a, b) => String(b.payment.depositRequest.at).localeCompare(String(a.payment.depositRequest.at)))
         .slice(0, 30)
-        .map((o) => { const u = Math.min(o.payment.depositRequest.units, D.depositSummary(o).openUnits - heldUnits(o.payment)); const first = D.depositSummary(o).lines.find((l) => l.openUnits > 0) || { unitCents: 0 }; return { id: o.id, number: o.number, callName: o.callName || '', units: u, at: o.payment.depositRequest.at, sumup: o.payment.method === 'sumup_cloud' && !!o.payment.transactionId && !o.payment.depositRefundPending, unitCents: first.unitCents, currency: o.payment.currency }; }),
+        .map((o) => { const u = Math.min(o.payment.depositRequest.units, D.depositSummary(o).openUnits - heldUnits(o.payment)); const first = D.depositSummary(o).lines.find((l) => l.openUnits > 0) || { unitCents: 0 }; return { id: o.id, number: o.number, callName: o.callName || '', units: u, at: o.payment.depositRequest.at, sumup: D.SUMUP_METHODS.includes(o.payment.method) && !!o.payment.transactionId && !o.payment.depositRefundPending, unitCents: first.unitCents, currency: o.payment.currency }; }),
       depositChecks: allOrders.filter((o) => heldUnits(o.payment) > 0).length, // Becher zurück, Erstattung noch zu prüfen
       event: {
         id: ev.id,
@@ -1189,6 +1191,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       if (!order.test && ev && (order.status === 'cancelled' || before === 'cancelled')) await adjustStock(ev, order, order.status === 'cancelled' ? +1 : -1);
       const running = machineRt.adapter && machineRt.adapter.state().jobId;
       if (order.status === 'cancelled' && running && order.lines.some((l) => l.machine && l.machine.jobId === running)) await machineRt.adapter.stop();
+      if (order.status === 'cancelled' && ev && onlineOpen(order.payment) && order.payment.status !== 'paid') closeOnline(ev, order, 'storniert').catch(() => {});
     }
     broadcast('orders', order.eventId);
     send(res, 200, { order });
@@ -1612,6 +1615,14 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const reader = body.readerId ? readers.find((r) => r.id === body.readerId) : readers[0];
     if (!reader) throw new HttpError(409, seller.mixed ? 'Für Bestellungen mehrerer Verkäufer braucht es ein Terminal ohne festen Verkäufer („alle Verkäufer“).' : 'Für diesen Verkäufer ist kein Terminal gekoppelt (Administration, „Drinks & Kategorien“, Bezahlung).', { code: 'no_reader' });
     const acc = seller.acc;
+    // Hat der Gast schon am Handy bezahlt? Sonst die Bezahlseite schließen, damit niemand doppelt zahlt
+    if (onlineOpen(p)) {
+      let viaPhone = null;
+      try { viaPhone = await checkOnline(ev, order); } catch { /* nicht erreichbar: unten schließen versuchen */ }
+      if (viaPhone && viaPhone.payment.status === 'paid') { broadcast('orders', order.eventId); return send(res, 200, { order: viaPhone, abgeglichen: true }); }
+      const now2 = await repo.getOrder(order.id);
+      if (onlineOpen(now2.payment)) await closeOnline(ev, now2, 'Terminal');
+    }
     // Ein früherer Aufruf ist unklar ausgegangen (Ausfall mitten im Aufruf): erst bei SumUp nachsehen
     if (p.terminalStart) {
       const geklaert = await terminalKlaeren(ev, order, { sofort: true });
@@ -1667,6 +1678,154 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     broadcast('orders', order.eventId);
     send(res, 200, { order: updated });
   }, { lock: false });
+
+  // --- Bezahlen am Handy (SumUp-Bezahlseite, seit 1.25.0) -------------------------------------------
+  // Der Gast bezahlt auf einer Seite von SumUp (https), die das Handy über sein eigenes Netz erreicht.
+  // Der Stand braucht dafür nur ausgehendes Internet: Er legt die Zahlung an (payment.online) und fragt
+  // das Ergebnis selbst ab. Die Theke (Terminal) bleibt immer möglich; zahlt der Gast dort, wird die
+  // Bezahlseite geschlossen.
+  const ONLINE_VALID_MS = 25 * 60 * 1000; // SumUp: Bezahlseite gilt 30 Minuten, danach neu anlegen
+  const ONLINE_LATE_MS = 40 * 60 * 1000; // so lange wird nach dem Ergebnis gesucht
+  const onlineOpen = (p) => !!(p && p.online && p.online.checkoutId && !p.online.closed);
+  const onlineCreating = new Map(); // Bestell-ID → laufendes Anlegen (iPad und Handy fragen evtl. gleichzeitig)
+  const onlineChecked = new Map(); // Checkout-ID → letzte Abfrage (ms)
+
+  // Rücksprung von der SumUp-Erfolgsseite: öffentliche Adresse, sonst die Adresse, über die das Handy im
+  // Stand-WLAN bestellt hat (nur wenn sie zum Server passt). Ohne passende Adresse kein Rücksprung.
+  function onlineRedirect(req, ev, order, wanted) {
+    const key = encodeURIComponent(order.idempotencyKey || '');
+    const ga = (ev.settings && ev.settings.guestAccess) || {};
+    if (ga.publicUrl && /^https:\/\//.test(ga.publicUrl)) return `${ga.publicUrl}${ga.publicUrl.includes('?') ? '&' : '?'}bestellung=${key}`;
+    if (config.publicBaseUrl) return `${config.publicBaseUrl}/m?bestellung=${key}`;
+    try {
+      const u = new URL(String(wanted || ''));
+      if (/^https?:$/.test(u.protocol) && u.host === String(req.headers.host || '')) return u.toString().slice(0, 300);
+    } catch { /* kein Rücksprung */ }
+    return '';
+  }
+
+  async function closeOnline(ev, order, why) {
+    const p = order.payment || {};
+    if (!onlineOpen(p)) return;
+    const seller = orderSeller(ev, order);
+    const acc = seller.acc || sumup.accountFor(null);
+    let ok = true;
+    try { await sumup.closeOnlineCheckout(acc, p.online.checkoutId); } catch { ok = false; }
+    const id = p.online.checkoutId;
+    await setPayment(order.id, (pp) => {
+      if (!pp.online || pp.online.checkoutId !== id || pp.online.closed) return false;
+      // Nicht schließbar (z. B. kein Internet): weiter abfragen, damit eine späte Zahlung auffällt
+      if (!ok) { pp.online.closeFailed = true; return true; }
+      pp.online.closed = true;
+      pp.online.closedAt = D.nowIso();
+      pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'online_closed', method: 'sumup_online', checkoutId: id, reason: why }];
+    });
+  }
+
+  // Ergebnis einer Bezahlseite übernehmen. Liefert die geänderte Bestellung oder null.
+  async function applyOnline(ev, order, r) {
+    const id = order.payment.online.checkoutId;
+    return setPayment(order.id, (pp) => {
+      if (!pp.online || pp.online.checkoutId !== id) return false;
+      pp.online.status = r.status;
+      if (r.status === 'PAID') {
+        if (pp.online.paid) return false;
+        pp.online.paid = true;
+        pp.online.closed = true;
+        const fits = (r.amountCents || pp.online.amountCents) === pp.amountCents;
+        if (!D.PAYMENT_DONE.includes(pp.status) && pp.status !== 'pending' && fits) {
+          Object.assign(pp, { status: 'paid', method: 'sumup_online', paidAt: D.nowIso(), transactionId: r.transactionId, transactionCode: r.transactionCode, error: '' });
+          pp.paidBy = 'Handy';
+          pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'paid', method: 'sumup_online', checkoutId: id, transactionCode: r.transactionCode }];
+        } else {
+          // Schon anders bezahlt (oder Betrag inzwischen geändert): Das Team muss das Geld zurückgeben
+          pp.onlineIssue = { at: D.nowIso(), kind: fits ? 'duplicate' : 'amount', checkoutId: id, transactionId: r.transactionId, transactionCode: r.transactionCode, amountCents: r.amountCents || pp.online.amountCents };
+          pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'online_duplicate', method: 'sumup_online', checkoutId: id, transactionCode: r.transactionCode, cents: pp.onlineIssue.amountCents }];
+        }
+        return true;
+      }
+      if (r.status === 'EXPIRED') {
+        pp.online.closed = true;
+        pp.online.closedAt = D.nowIso();
+        pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'online_expired', method: 'sumup_online', checkoutId: id }];
+        return true;
+      }
+      return false;
+    });
+  }
+
+  async function checkOnline(ev, order) {
+    const seller = orderSeller(ev, order);
+    const acc = seller.acc || sumup.accountFor(null);
+    onlineChecked.set(order.payment.online.checkoutId, Date.now());
+    const r = await sumup.onlineCheckout(acc, order.payment.online.checkoutId);
+    return applyOnline(ev, order, r);
+  }
+
+  route('POST', '/api/guest/orders/by-key/:key/pay-online', async (req, res, { params }) => {
+    const body = await readJson(req);
+    const order = await repo.findOrderByKey(params.key, body.eventId || undefined);
+    if (!order) return send(res, 404, { error: 'Keine Bestellung zu diesem Schlüssel.', code: 'not_found' });
+    const ev = await repo.getEvent(order.eventId);
+    if (!ev || !D.paymentSettings(ev).online || !sumup.configured()) throw new HttpError(409, 'Bezahlen am Handy ist hier nicht eingeschaltet. Bitte an der Theke bezahlen.', { code: 'online_off' });
+    const p = order.payment || {};
+    if (!p.amountCents) throw new HttpError(409, 'Diese Bestellung ist kostenlos.', { code: 'free' });
+    if (D.PAYMENT_DONE.includes(p.status)) return send(res, 200, { order: guestOrderView(order), done: true });
+    if (order.status === 'cancelled') throw new HttpError(409, 'Diese Bestellung ist storniert.', { code: 'cancelled' });
+    if (p.status === 'pending' || terminalBusy.has(order.id)) throw new HttpError(409, 'An der Theke läuft gerade die Kartenzahlung für diese Bestellung.', { code: 'pending' });
+    const seller = orderSeller(ev, order);
+    if (seller.error || !seller.acc) throw new HttpError(409, 'Diese Bestellung bitte an der Theke bezahlen.', { code: 'mixed_sellers' });
+    const fresh = (q) => onlineOpen(q) && q.online.amountCents === q.amountCents && Date.now() - Date.parse(q.online.at) < ONLINE_VALID_MS;
+    if (fresh(p)) return send(res, 200, { url: p.online.url, order: guestOrderView(order) });
+    if (!rateLimit(`online:${clientIp(req)}`, 30, 10 * 60 * 1000)) throw new HttpError(429, 'Zu viele Versuche. Bitte kurz warten oder an der Theke bezahlen.');
+    if (!onlineCreating.has(order.id)) {
+      onlineCreating.set(order.id, (async () => {
+        if (onlineOpen(p)) await closeOnline(ev, order, 'neu angelegt');
+        const created = await sumup.createOnlineCheckout(seller.acc, {
+          amountCents: p.amountCents, currency: p.currency || 'EUR', description: D.checkoutDescription(order),
+          reference: `${order.number}-${order.id.slice(-8)}-${Date.now().toString(36)}`,
+          redirectUrl: onlineRedirect(req, ev, order, body.returnUrl),
+        });
+        return setPayment(order.id, (pp) => {
+          pp.online = { checkoutId: created.checkoutId, url: created.url, at: D.nowIso(), amountCents: pp.amountCents, status: 'PENDING' };
+          pp.attempts = [...(pp.attempts || []), { at: D.nowIso(), status: 'online_created', method: 'sumup_online', checkoutId: created.checkoutId }];
+        });
+      })().finally(() => onlineCreating.delete(order.id)));
+    }
+    let updated;
+    try { updated = await onlineCreating.get(order.id) || await repo.getOrder(order.id); } catch (err) {
+      throw new HttpError(409, `${err.message} Bitte an der Theke bezahlen.`, { code: err.code || 'sumup' });
+    }
+    if (!updated) updated = await repo.getOrder(order.id);
+    broadcast('orders', order.eventId);
+    send(res, 200, { url: updated.payment.online.url, order: guestOrderView(updated) });
+  }, { lock: false });
+
+  // Ergebnisse der Bezahlseiten abfragen: die ersten 5 Minuten alle 4 Sekunden, danach alle 20 Sekunden
+  let onlinePolling = false;
+  async function pollOnline() {
+    if (onlinePolling || !sumup.configured()) return;
+    onlinePolling = true;
+    try {
+      const ev = await repo.getActiveEvent();
+      if (!ev) return;
+      const now = Date.now();
+      const orders = (await repo.listOrders({ eventId: ev.id })).filter((o) => onlineOpen(o.payment) && now - Date.parse(o.payment.online.at) < ONLINE_LATE_MS);
+      let any = false;
+      for (const o of orders) {
+        const age = now - Date.parse(o.payment.online.at);
+        if (now - (onlineChecked.get(o.payment.online.checkoutId) || 0) < (age < 5 * 60 * 1000 ? 3500 : 19500)) continue;
+        try { if (await checkOnline(ev, o)) any = true; } catch { /* kein Internet: beim nächsten Mal */ }
+      }
+      if (any) broadcast('orders', ev.id);
+    } catch (err) {
+      log(`SumUp-Bezahlseiten: ${err.message}`);
+    } finally {
+      onlinePolling = false;
+    }
+  }
+  const onlineTimer = setInterval(() => { pollOnline().catch(() => {}); }, 4000);
+  onlineTimer.unref();
 
   // Ergebnisse abfragen: laufende Zahlungen und kürzlich abgebrochene (falls doch bezahlt wurde)
   let sumupPolling = false;
@@ -1813,7 +1972,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       if (reason.length < 3) throw new HttpError(400, 'Bitte einen Grund für die Erstattung angeben.', { code: 'reason_required' });
       if ((p.depositReturns || []).length) throw new HttpError(409, 'Für diese Bestellung wurde schon Pfand erstattet. Den Rest bitte im SumUp-Konto erstatten und die Buchhaltung informieren.', { code: 'deposit_returned' });
     }
-    if (body.status === 'open' && from === 'paid' && p.method === 'sumup_cloud') {
+    if (body.status === 'open' && from === 'paid' && D.SUMUP_METHODS.includes(p.method)) {
       throw new HttpError(409, 'Mit SumUp bezahlt. Geld zurück bitte im SumUp-Konto erstatten und hier „Erstattet“ wählen.', { code: 'sumup_paid' });
     }
     if (body.status === 'open' && from === 'refunded') throw new HttpError(409, 'Erstattete Bestellungen bleiben erstattet.');
@@ -1827,6 +1986,10 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     await repo.updateOrder(order);
     broadcast('orders', order.eventId);
     send(res, 200, { order });
+    // An der Theke bezahlt oder erlassen: Bezahlseite am Handy schließen (läuft nach der Antwort)
+    if (['paid', 'waived'].includes(body.status) && onlineOpen(p)) {
+      repo.getEvent(order.eventId).then((ev) => ev && closeOnline(ev, order, body.status)).then(() => broadcast('orders', order.eventId)).catch(() => {});
+    }
   });
 
   // Eine Erstattung bei SumUp, deren Ausgang (noch) nicht feststeht, steht dauerhaft in
@@ -2064,7 +2227,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
         if (body.note) { noteDeposit(pp, units, by, ''); noted = 'asked'; return true; }
       }
       if (viaSumUp) {
-        if (pp.method !== 'sumup_cloud' || !pp.transactionId) { problem = new HttpError(409, 'Diese Bestellung wurde nicht am SumUp-Terminal bezahlt. Pfand am Kartengerät erstatten und hier bestätigen, oder die Rückgabe nur vermerken.', { code: 'external_needed' }); return false; }
+        if (!D.SUMUP_METHODS.includes(pp.method) || !pp.transactionId) { problem = new HttpError(409, 'Diese Bestellung wurde nicht über SumUp bezahlt. Pfand am Kartengerät erstatten und hier bestätigen, oder die Rückgabe nur vermerken.', { code: 'external_needed' }); return false; }
         const lines = D.allocateDepositReturn(o, units);
         cents = lines.reduce((n, x) => n + x.cents, 0);
         transactionId = pp.transactionId;
@@ -3071,6 +3234,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     clearInterval(retentionTimer);
     clearInterval(machineTimer);
     clearInterval(sumupTimer);
+    clearInterval(onlineTimer);
     clearInterval(abgleichTimer);
     if (machineRt.adapter) machineRt.adapter.close();
     limiter.close();

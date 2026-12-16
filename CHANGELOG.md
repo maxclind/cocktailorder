@@ -2,6 +2,18 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.25.0 – 2026-12-16
+Bezahlen am Handy (Max 2026-12-16 per Karte „Sandbox-Probe, dann bauen“).
+- **Neue Einstellung „Bezahlen am Handy“** (`settings.payment.online`, nur mit SumUp-Kartenterminal, Standard aus): Gäste bezahlen auf der Bezahlseite von SumUp (Hosted Checkout) mit Apple Pay, Google Pay oder Karte. Die Theke bleibt immer möglich.
+- **iPad:** Die Bestätigung zeigt den QR-Code „📱 Mit dem Handy bezahlen“ und wechselt nach der Zahlung auf „✓ Bezahlt“. **Handy:** „Zahlungspflichtig bestellen“, danach „📱 Jetzt am Handy bezahlen“; die Erfolgsseite führt zurück zur Bestellung, wenn das Handy die App erreicht.
+- **Kein https und keine Domain nötig:** Der Server legt die Zahlung an und fragt das Ergebnis selbst ab (die ersten 5 Minuten alle 4 Sekunden, dann alle 20 Sekunden, bis 40 Minuten). Er braucht nur ausgehendes Internet.
+- **Bar:** „📱 am Handy bezahlt“, Hinweis bei offener Bezahlseite. Terminal, „Karte anderes Gerät“, „Erlassen“ und Storno schließen die Bezahlseite; ist schon am Handy bezahlt, startet das Terminal nicht. Lässt sich die Seite nicht schließen und der Gast zahlt doppelt, zeigt die Bar „Zusätzlich am Handy bezahlt“ zum Erstatten.
+- **Pfand** über SumUp zurück wie beim Terminal (Zahlart `sumup_online`). Umsatz-Export: „Karte online (SumUp, Handy)“ mit Checkout-ID.
+- Sandbox-Probe 2026-12-16 (Laptop): Anlegen ohne Freischaltung, Schließen (DELETE → EXPIRED), redirect_url mit http-Adresse angenommen.
+- Der Abgleich nach einem unklaren Terminal-Start übergeht Onlinezahlungen (`payment_type` ECOM), die SumUp in derselben Zahlungsliste führt (Sandbox 2026-12-16).
+- **Behoben:** „Pfand spenden“ ging beim Speichern in der Administration verloren (seit 1.17.0 nur über Datenimport wirksam).
+- Neue Tests `test/onlinezahlung.test.js` und `test/e2e.onlinezahlung.browser.js`, nachgebaute SumUp-API um Checkouts erweitert.
+
 ## 1.24.1 – 2026-12-16
 - **Neue Veranstaltungen starten mit dem einfachen Ablauf an der Bar** (2 Tipps: Fertig, Ausgegeben). Max 2026-12-16 per Karte, Anlass war die Frage aus der Führung, wozu „Übernehmen“ gut ist. Bestehende Veranstaltungen behalten ihren Ablauf; Exportdateien ohne Angabe werden mit dem ausführlichen Ablauf importiert wie bisher. Umschalten weiter unter Grunddaten → „Ablauf an der Bar“.
 

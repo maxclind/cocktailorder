@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.24.1',
+    version: '1.25.0',
     topics: [
       {
         id: 'start',
@@ -239,7 +239,7 @@ Preise, Verkäufer und Bezahlung erscheinen erst, wenn unter „Grunddaten“ **
 ## Stationen, Mengen und Bezahlung
 - **Stationen:** wo Artikel zubereitet bzw. ausgegeben werden. Ab zwei Stationen gibt es an der Bar einen Stationsfilter.
 - **Artikel pro Bestellung:** wie viele Artikel Gäste ohne bevorzugte Gruppe auf einmal bestellen dürfen (1 bis 10).
-- **Bezahlung:** „Karte an eigenem Gerät, an der Bar bestätigen“ oder SumUp-Kartenterminal (Solo, siehe unten). Zeitpunkt: vor der Zubereitung oder bei der Ausgabe. Mit „vor der Zubereitung“ lässt sich eine unbezahlte Bestellung nicht weiterschalten.
+- **Bezahlung:** „Karte an eigenem Gerät, an der Bar bestätigen“ oder SumUp-Kartenterminal (Solo, siehe unten), mit SumUp optional zusätzlich **Bezahlen am Handy** (siehe unten). Zeitpunkt: vor der Zubereitung oder bei der Ausgabe. Mit „vor der Zubereitung“ lässt sich eine unbezahlte Bestellung nicht weiterschalten.
 - **Pfand spenden** (Standard aus): Gäste dürfen ihr Pfand dem Stand überlassen, statt es zurückzubekommen. Näheres unter „♻️ Pfand zurück“.
 - **Währung** ist Euro.
 
@@ -252,10 +252,20 @@ Preise, Verkäufer und Bezahlung erscheinen erst, wenn unter „Grunddaten“ **
 - Server und Terminal brauchen Internet. Ohne Internet kassiert die Bar an einem anderen Kartengerät (z. B. SumUp-App) und tippt **Karte anderes Gerät**.
 - **Artikel verschiedener Verkäufer in einer Bestellung** (z. B. an der Theke): Kassieren alle Verkäufer über ein gemeinsames SumUp-Konto (SUMUP_API_KEY), geht das am Terminal ohne festen Verkäufer („alle Verkäufer“). Haben Verkäufer eigene Konten (SUMUP_ACCOUNTS), zeigt die Bar den Hinweis, je Verkäufer am eigenen Kartengerät zu kassieren und dann **Karte anderes Gerät** zu tippen.
 
+## Bezahlen am Handy (SumUp-Bezahlseite)
+- **Bezahlen am Handy** (unter „Stationen, Mengen und Bezahlung“, nur mit SumUp-Kartenterminal, Standard aus): Gäste dürfen zusätzlich am eigenen Handy bezahlen. Die Theke mit dem Terminal bleibt immer möglich.
+- **Am iPad** zeigt die Bestätigung einen QR-Code **📱 Mit dem Handy bezahlen**. Der Gast scannt ihn und bezahlt auf der Seite von SumUp mit Apple Pay, Google Pay oder Karte (mit Karte meist mit Bestätigung in der Banking-App). **Am eigenen Handy** heißt der Knopf im Warenkorb **Zahlungspflichtig bestellen**, danach **📱 Jetzt am Handy bezahlen**. Nach der Zahlung führt die Erfolgsseite zurück zur Bestellung, wenn das Handy die App erreicht (Stand-WLAN oder öffentliche Adresse).
+- **Was der Stand braucht:** Internet am Server (wie fürs Terminal). Keine eigene Domain, kein https: Die Bezahlseite liegt bei SumUp, das Handy erreicht sie über sein eigenes Netz. Ohne Internet am Stand gibt es keinen QR-Code, Gäste zahlen an der Theke.
+- **An der Bar** steht nach der Zahlung von selbst „bezahlt“ mit **📱 am Handy bezahlt**. Solange eine Bezahlseite offen ist, steht darunter ein Hinweis. Kassiert die Theke selbst (Terminal, „Karte anderes Gerät“ oder „Erlassen“), schließt die App die Bezahlseite. Hat der Gast schon am Handy bezahlt, startet das Terminal nicht, die Bestellung ist dann einfach bezahlt.
+- **Doppelt bezahlt:** Ließ sich die Bezahlseite nicht schließen (z. B. kein Internet) und der Gast bezahlt trotzdem, zeigt die Bar in Rot **Zusätzlich am Handy bezahlt** mit Betrag und SumUp-Code. Diesen Betrag im SumUp-Konto erstatten.
+- **Pfand** geht wie beim Terminal über **Auf die Karte erstatten (SumUp)** zurück auf das Zahlmittel vom Handy.
+- **Gebühren:** SumUp nimmt für Onlinezahlungen 2,5 % statt 1,39 % am Terminal (Stand Dezember 2026), auch auf das Pfand; bei einer Erstattung gibt SumUp die Gebühr nicht zurück.
+- Eine Bezahlseite gilt 30 Minuten. Bestellungen mit Artikeln mehrerer Verkäufer mit eigenen SumUp-Konten werden an der Theke bezahlt. Technik und Probe in der Sandbox: docs/SUMUP.md.
+
 ## An der Bar
 Ist die Bezahlung eingeschaltet, zeigt jede kostenpflichtige Bestellung Betrag und Zahlstatus:
 - **💳 Karte bezahlt** (bzw. **Karte anderes Gerät** neben dem SumUp-Terminal, mit kurzer Rückfrage „Ja, bezahlt“): Der Gast hat an einem Kartengerät bezahlt. Kein Bargeld annehmen. Mit Pfand sagt die Rückfrage dazu: Die Rückgabe wird weiter der Bestellung zugeordnet, das Pfand aber nicht aus der App erstattet, sondern am selben Kartengerät, dann in der Bar festhalten.
-- **Gäste** sehen im Warenkorb und auf der Bestätigung, dass an der Theke am Kartenterminal bezahlt wird, nicht am iPad oder Handy.
+- **Gäste** sehen im Warenkorb und auf der Bestätigung, dass an der Theke am Kartenterminal bezahlt wird. Mit **Bezahlen am Handy** steht dort zusätzlich der Weg zur Bezahlseite (siehe oben).
 - **Ausgegeben** ist ausgegraut („Erst bezahlen lassen“), solange eine Bestellung mit Preis noch nicht bezahlt ist.
 - **Erlassen:** Der Gast bekommt den Artikel gratis, z. B. ohne Karte. Das ist kein Umsatz.
 - **Geld erstattet? Festhalten …:** Erst das Geld im SumUp-Konto (bei SumUp-Terminal-Zahlungen unter Transaktionen → Erstatten) oder am Kartengerät zurückbuchen, dann hier mit eigenem Grund festhalten. Die App bucht dabei selbst nichts zurück, nur das Pfand geht per Knopf über SumUp. Mit dem SumUp-Terminal bezahlte Bestellungen lassen sich nicht „zurück auf offen“ setzen. Eine erfasste Erstattung bleibt bestehen, auch wenn SumUp die Zahlung danach noch einmal meldet.

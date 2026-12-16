@@ -53,6 +53,19 @@ Mit mehreren Stationen lässt sich jedes Terminal einer Station zuordnen.
 
 Der Stand-Server braucht keine aus dem Internet erreichbare Adresse: Er fragt das Ergebnis selbst ab, statt auf einen Rückruf (`return_url`) zu warten.
 
+## Bezahlen am Handy (seit 1.25.0)
+
+Zusätzlich zur Theke können Gäste auf der Bezahlseite von SumUp bezahlen ([Hosted Checkout](https://developer.sumup.com/online-payments/checkouts/hosted-checkout/)). Einschalten unter „Stationen, Mengen und Bezahlung“ → **Bezahlen am Handy** (nur mit „SumUp-Kartenterminal (Solo)“). Derselbe API-Schlüssel wie fürs Terminal.
+
+- Ablauf: Gast bestellt → die App legt mit `POST /v0.1/checkouts` (`hosted_checkout.enabled`, Betrag in Euro, Beschreibung wie beim Terminal, eindeutige `checkout_reference`) eine Zahlung an → iPad zeigt die `hosted_checkout_url` als QR-Code, das bestellende Handy springt hin → Gast zahlt mit Apple Pay, Google Pay oder Karte (3-D Secure) → der Server fragt `GET /v0.1/checkouts/{id}` ab (die ersten 5 Minuten alle 4 Sekunden, dann alle 20 Sekunden, bis 40 Minuten) und setzt bei `PAID` die Bestellung auf bezahlt (`method` `sumup_online`, Transaktions-ID aus `transactions[]`).
+- **Kein Rückruf, keine öffentliche Adresse:** `return_url` (Webhook) wird nicht genutzt. Die Bezahlseite gilt 30 Minuten; die App legt nach 25 Minuten eine neue an.
+- **Rücksprung** (`redirect_url`): die öffentliche Gäste-Adresse (Gästezugang bzw. `PUBLIC_BASE_URL`), sonst die Verfolgen-Seite des bestellenden Handys im Stand-WLAN. Vom iPad-QR ohne öffentliche Adresse gibt es keinen Rücksprung; der Gast sieht die Erfolgsseite von SumUp.
+- **Doppelt zahlen verhindern:** Terminal, „Karte anderes Gerät“, „Erlassen“ und Storno schließen die Bezahlseite (`DELETE /v0.1/checkouts/{id}`, Status danach `EXPIRED`). Vor dem Terminal-Start fragt der Server zuerst ab, ob schon am Handy bezahlt wurde. Lässt sich die Seite nicht schließen und der Gast zahlt trotzdem, steht `payment.onlineIssue` an der Bestellung und die Bar zeigt „Zusätzlich am Handy bezahlt“ zum Erstatten im SumUp-Konto.
+- **Pfand** geht wie beim Terminal über `POST /v0.1/me/refund/{Transaktions-ID}` zurück.
+- Mehrere Verkäufer mit eigenen Konten: Eine Bezahlseite gehört zu einem Konto, solche Bestellungen bezahlen Gäste an der Theke.
+- Gebühr laut [SumUp-Preisseite](https://www.sumup.com/de-de/online-zahlungen/) 2,5 % je Onlinezahlung (Terminal 1,39 %), bei Erstattung nicht zurück.
+- **Sandbox-Probe 2026-12-16** (Laptop, Sandbox-Konto): Anlegen ohne Freischaltung (201, `merchant_sandbox: true`), `DELETE` setzt `EXPIRED` (danach weiter abrufbar), `redirect_url` mit http-Adresse im Stand-WLAN angenommen. Apple Pay mit echten Karten lehnt die Sandbox ab (Checkout danach `FAILED`, ein weiterer Versuch auf derselben Seite bleibt möglich; die App wertet `FAILED` deshalb nicht als endgültig). Onlinezahlungen stehen mit `payment_type` ECOM auch in `/v2.1/merchants/{code}/transactions/history`; der Terminal-Abgleich übergeht sie. Bezahlt mit Testkarte nach zwei Fehlversuchen auf derselben Seite: Checkout `PAID`, eine `SUCCESSFUL`-Transaktion neben den `FAILED` (die App sucht die erfolgreiche). Teilerstattung 1 € per API-Schlüssel: 204, danach `events`/`transaction_events` mit REFUND; der Checkout selbst zeigt die Erstattung nicht. SumUp zog 0,08 € Gebühr von 3,00 €. Testkarten: [SumUp Testing](https://developer.sumup.com/online-payments/testing/), z. B. 4200 0000 0000 0091 ohne Rückfrage.
+
 ## Noch nicht enthalten
 
 Volle Erstattungen über die Schnittstelle (in der SumUp-App erstatten, in der App „Geld erstattet? Festhalten …“ mit Grund), Trinkgeld, Belege per E-Mail.

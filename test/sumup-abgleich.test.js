@@ -58,6 +58,8 @@ test('unklarer Terminal-Start und unklare Erstattung werden bei SumUp geklärt',
   let stored = await app.repo.getOrder(o.id);
   assert.equal(stored.payment.terminalStart.unclear, true);
   fake.st.history.push({ id: 'tid-t1', transaction_code: 'TXT1', amount: 5, status: 'SUCCESSFUL', type: 'PAYMENT', timestamp: new Date().toISOString() });
+  // Eine Onlinezahlung (Bezahlen am Handy) über denselben Betrag zählt nie als Terminal-Zahlung
+  fake.st.history.push({ id: 'tid-web', transaction_code: 'TXWEB', amount: 5, status: 'SUCCESSFUL', type: 'PAYMENT', payment_type: 'ECOM', timestamp: new Date().toISOString() });
   const vorher = fake.st.checkouts.length;
   // Das Team tippt erneut aufs Terminal: erst nachsehen, die Zahlung ist schon da → kein zweiter Start
   r = await staff('POST', `/api/bar/orders/${o.id}/terminal`, { station: 'Theke' });

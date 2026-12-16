@@ -463,6 +463,7 @@ table.t th { background: #f6f7f4; font-size: .85rem; }
 .still-there p { font-size: 1.2rem; }
 /* Bezahlhinweis für Gäste */
 .pay-hint-confirm { font-size: 1.15rem; margin: .75rem auto; max-width: 640px; padding: .6rem .9rem; border-radius: 12px; background: var(--warn-soft); color: var(--warn); }
+.pay-done { font-size: 1.15rem; margin: .75rem auto; max-width: 640px; padding: .6rem .9rem; border-radius: 12px; background: var(--ok-soft, #e6f6ea); color: var(--ok, #1d7a36); font-weight: 700; }
 /* Administration: welche Veranstaltung gerade bearbeitet wird */
 tr.row-editing td { background: var(--warn-soft); }
 .pill-edit { background: #e4deff; color: #3b2a85; }

@@ -100,9 +100,13 @@ const PAYMENT_DONE = [...PAYMENT_SETTLED, 'refunded'];
 // Zahlungsarten. Die App nimmt kein Bargeld an (sonst wäre sie eine Kasse mit TSE-Pflicht nach § 146a AO):
 // sumup_cloud = Karte am gekoppelten SumUp-Terminal, card_external = Karte an einem anderen Gerät,
 // von Hand bestätigt. manual = Altbestand vor 1.15.0 (Zahlungsart unbekannt).
-const PAYMENT_METHOD_LABELS = { sumup_cloud: 'Karte (SumUp-Terminal)', card_external: 'Karte (anderes Gerät)', manual: 'von Hand bestätigt' };
+// sumup_online = Gast hat am eigenen Handy auf der Bezahlseite von SumUp bezahlt (seit 1.25.0).
+const PAYMENT_METHOD_LABELS = { sumup_cloud: 'Karte (SumUp-Terminal)', sumup_online: 'Karte online (SumUp, Handy)', card_external: 'Karte (anderes Gerät)', manual: 'von Hand bestätigt' };
+// Über SumUp bezahlt: Transaktions-ID bekannt, Pfand und Abgleich laufen über die Schnittstelle
+const SUMUP_METHODS = ['sumup_cloud', 'sumup_online'];
 // depositDonation: Gäste dürfen ihr Pfand dem Stand überlassen („Pfand spenden“) statt es zurückzubekommen
-const DEFAULT_PAYMENT = { mode: 'none', timing: 'at_pickup', readers: [], depositDonation: false };
+// online: Gäste dürfen zusätzlich am eigenen Handy bezahlen (SumUp-Bezahlseite), nur mit SumUp-Terminal-Modus
+const DEFAULT_PAYMENT = { mode: 'none', timing: 'at_pickup', readers: [], depositDonation: false, online: false };
 const DEFAULT_STATIONS = [{ id: 'bar', name: 'Bar' }];
 // DATEV-Export (Buchungsstapel). Leere Konten = Standardkonten des Kontenrahmens.
 const DATEV_CHARTS = {
@@ -203,6 +207,7 @@ function paymentSettings(event, { raw = false } = {}) {
   if (!PAYMENT_TIMINGS.includes(p.timing)) p.timing = 'at_pickup';
   p.readers = Array.isArray(p.readers) ? p.readers : [];
   p.depositDonation = !!p.depositDonation;
+  p.online = !!p.online && p.mode === 'sumup_cloud';
   return p;
 }
 
@@ -1069,6 +1074,7 @@ function validateEvent(event) {
     if (paidSellers.size && !pay.readers.length) issues.push(issue('settings.payment.readers', 'Kartenzahlung per SumUp: Es ist noch kein Terminal gekoppelt. Bis dahin kassiert die Bar von Hand.', 'warning'));
     for (const id of paidSellers) if (pay.readers.length && !pay.readers.some((r) => !r.sellerOrgId || r.sellerOrgId === id)) issues.push(issue('settings.payment.readers', `Kartenzahlung: Für ${(orgs.find((o) => o.id === id) || {}).name || 'einen Verkäufer'} ist kein Terminal gekoppelt.`, 'warning'));
     if (paidSellers.size > 1 && Number(s.maxItemsPerOrder || 1) > 1) issues.push(issue('settings.payment.readers', 'Mehrere Verkäufer und Warenkorb: Bestellungen mit Artikeln verschiedener Verkäufer kassiert die Bar von Hand, weil ein Terminal nur für ein Konto kassiert.', 'warning'));
+    if (pay.online && paidSellers.size > 1) issues.push(issue('settings.payment.online', 'Bezahlen am Handy: Haben die Verkäufer eigene SumUp-Konten, bezahlen Gäste Bestellungen mit Artikeln mehrerer Verkäufer an der Theke. Mit einem gemeinsamen Konto geht alles am Handy.', 'warning'));
   }
   if (s.privacy && s.privacy.retentionDays != null && !(Number.isInteger(Number(s.privacy.retentionDays)) && Number(s.privacy.retentionDays) >= 1 && Number(s.privacy.retentionDays) <= 365)) issues.push(issue('settings.privacy.retentionDays', 'Aufbewahrungsfrist: 1 bis 365 Tage.'));
   if (!(Number(s.maxItemsPerOrder || 1) >= 1 && Number(s.maxItemsPerOrder || 1) <= 10)) issues.push(issue('settings.maxItemsPerOrder', 'Artikel pro Bestellung: 1 bis 10.'));
@@ -1185,6 +1191,7 @@ function publicEventView(event) {
     mobileOrdering: s.mobileOrdering,
     trackOnPhone: s.trackOnPhone !== false,
     depositDonation: paymentSettings(event).mode !== 'none' && paymentSettings(event).depositDonation,
+    payOnline: paymentSettings(event).online,
     phoneUrl: (s.guestAccess && (s.guestAccess.publicUrl || s.guestAccess.localUrl)) || '',
     priority: (() => {
       const groups = priorityGroups(event).filter((g) => groupOn(event, g));
@@ -1500,7 +1507,7 @@ function salesRows(event, orders) {
       method: PAYMENT_METHOD_LABELS[p.method] || p.method || '',
       transactionCode: p.transactionCode || '',
       transactionId: p.transactionId || '',
-      clientTransactionId: p.method === 'sumup_cloud' ? p.clientTransactionId || '' : '',
+      clientTransactionId: p.method === 'sumup_cloud' ? p.clientTransactionId || '' : p.method === 'sumup_online' ? (p.online && p.online.checkoutId) || '' : '',
       cancelled: o.status === 'cancelled',
       cancelReason: o.cancelReason || '',
       refundReason: p.refundReason || '',
@@ -1761,6 +1768,7 @@ module.exports = {
   PAYMENT_DONE,
   guestPageUrlOk,
   PAYMENT_METHOD_LABELS,
+  SUMUP_METHODS,
   splitVat,
   salesRows,
   depositSummary,

@@ -161,11 +161,11 @@
       ? html`<button class="btn btn-sm" data-swapnow="${o.id}" title="Gast bringt einen Becher zurück: kein neues Pfand. Ein Tipp genügt." ${dis}>♻️ Becher getauscht</button>`
       : html`<button class="btn btn-sm" data-orderinfo="${o.id}" title="Gast bringt Becher zurück: kein neues Pfand" ${dis}>♻️ Becher getauscht${swapped ? ` (${swapped})` : ''}</button>`);
     if (p.status === 'paid') {
-      if (p.method !== 'sumup_cloud') after.push(html`<button class="btn btn-sm btn-ghost" data-pay="open" data-id="${o.id}" ${dis}>Zurück auf offen</button>`);
+      if (!['sumup_cloud', 'sumup_online'].includes(p.method)) after.push(html`<button class="btn btn-sm btn-ghost" data-pay="open" data-id="${o.id}" ${dis}>Zurück auf offen</button>`);
       if (state.confirmRefund !== o.id) after.push(html`<button class="btn btn-sm btn-ghost" data-do="refund-ask" data-id="${o.id}" ${dis}>Geld erstattet? Festhalten …</button>`);
     } else if (p.status === 'waived') after.push(html`<button class="btn btn-sm btn-ghost" data-pay="open" data-id="${o.id}" ${dis}>Zurück auf offen</button>`);
-    const methodLabel = p.status === 'paid' || p.status === 'refunded' ? { sumup_cloud: 'Karte', card_external: 'Karte, anderes Gerät' }[p.method] || '' : '';
-    const refundForm = state.confirmRefund === o.id ? html`<div class="stack pay-refund"><div class="small">Geld zuerst ${p.method === 'sumup_cloud' ? 'im SumUp-Konto' : 'am Kartengerät'} erstatten, dann hier mit Grund festhalten.</div>
+    const methodLabel = p.status === 'paid' || p.status === 'refunded' ? { sumup_cloud: 'Karte', sumup_online: '📱 am Handy bezahlt', card_external: 'Karte, anderes Gerät' }[p.method] || '' : '';
+    const refundForm = state.confirmRefund === o.id ? html`<div class="stack pay-refund"><div class="small">Geld zuerst ${['sumup_cloud', 'sumup_online'].includes(p.method) ? 'im SumUp-Konto' : 'am Kartengerät'} erstatten, dann hier mit Grund festhalten.</div>
       <div class="row"><input type="text" maxlength="200" data-refund-reason="${o.id}" value="${state.reasons[`r:${o.id}`] || ''}" placeholder="Grund, z. B. falscher Betrag" aria-label="Grund der Erstattung"><button class="btn btn-sm btn-danger" data-do="refund" data-id="${o.id}" ${dis}>Erstattung speichern</button><button class="btn btn-sm" data-do="refund-abort">Abbrechen</button></div></div>` : '';
     const dep = depositInfo(o);
     const hold = held(p);
@@ -176,8 +176,10 @@
     if (dep.units && p.status === 'paid' && (dep.openUnits - hold > 0 || !hold)) after.push(html`<button class="btn btn-sm" data-orderinfo="${o.id}" ${dis}>♻️ Pfand ${dep.openUnits ? `zurück (${dep.openUnits - hold} offen)` : 'erledigt'}</button>`);
     if (o.receiptToken && (p.status === 'paid' || p.status === 'refunded')) after.push(html`<button class="btn btn-sm btn-ghost" data-orderinfo="${o.id}" data-showreceipt="1">🧾 Beleg</button>`);
     return html`<div class="row pay-row ${open ? 'pay-open' : ''}"><strong>${money(p.amountCents, p.currency)}</strong>${dep.units ? html`<span class="small muted">inkl. Pfand ${money(dep.cents, p.currency)}</span>` : ''}${disc ? html`<span class="small muted discount-note">${discLabel}: ${money(disc, p.currency)} weniger</span>` : ''}<span class="pill ${open ? 'pill-warn' : ''}">${PAY_LABEL[p.status] || p.status}</span>${methodLabel ? html`<span class="small muted">${methodLabel}</span>` : ''}${p.status === 'refunded' && p.refundReason ? html`<span class="small muted">${p.refundReason}</span>` : ''}<span class="spacer"></span>${terminal}${cardBtn}${after}</div>
-      ${!active && p.status === 'paid' ? html`<div class="small pay-error">Storniert, aber bezahlt: Geld ${p.method === 'sumup_cloud' ? 'im SumUp-Konto' : 'am Kartengerät'} erstatten, dann „Geld erstattet? Festhalten …“ tippen.</div>` : ''}
+      ${!active && p.status === 'paid' ? html`<div class="small pay-error">Storniert, aber bezahlt: Geld ${['sumup_cloud', 'sumup_online'].includes(p.method) ? 'im SumUp-Konto' : 'am Kartengerät'} erstatten, dann „Geld erstattet? Festhalten …“ tippen.</div>` : ''}
       ${terminalNote ? html`<div class="small pay-error">${terminalNote}</div>` : ''}
+      ${open && active && p.online && p.online.checkoutId && !p.online.closed ? html`<div class="small muted pay-online-open">📱 Bezahlseite am Handy ist offen. Zahlt der Gast hier, wird sie geschlossen.</div>` : ''}
+      ${p.onlineIssue ? html`<div class="small pay-error pay-online-issue">📱 Zusätzlich am Handy bezahlt: ${money(p.onlineIssue.amountCents, p.currency)} (SumUp ${p.onlineIssue.transactionCode || p.onlineIssue.transactionId || ''}). ${p.onlineIssue.kind === 'amount' ? 'Der Betrag passte nicht mehr zur Bestellung. ' : ''}Diesen Betrag im SumUp-Konto erstatten.</div>` : ''}
       ${open && active ? html`<div class="small muted">Nur Kartenzahlung, kein Bargeld annehmen.</div>` : ''}
       ${state.confirmPaid === o.id && manual ? html`<div class="row pay-refund"><span class="small">Wurde ${money(p.amountCents, p.currency)} wirklich an einem anderen Kartengerät bezahlt?${dep.units ? ' Das Pfand lässt sich dann nicht aus der App erstatten: Bei der Rückgabe am selben Gerät erstatten und hier festhalten.' : ''}</span><button class="btn btn-sm btn-primary" data-pay="paid" data-id="${o.id}" ${dis}>Ja, bezahlt</button><button class="btn btn-sm" data-pay="paid-abort" data-id="${o.id}">Nein</button></div>` : ''}
       ${refundForm}
@@ -219,7 +221,7 @@
     const cur = p.currency;
     const dep = depositInfo(o);
     const paid = p.status === 'paid';
-    const sumupPaid = paid && p.method === 'sumup_cloud' && p.transactionId; // der Server erstattet über die Transaktions-ID
+    const sumupPaid = paid && ['sumup_cloud', 'sumup_online'].includes(p.method) && p.transactionId; // der Server erstattet über die Transaktions-ID
     const free = dep.openUnits - held(p); // Becher, die noch draußen sind
     modal.innerHTML = String(html`<div class="sheet-backdrop"><div class="sheet stack" id="orderSheet" data-id="${o.id}">
       <h2>Bestellung ${o.number}</h2>

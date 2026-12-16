@@ -17,6 +17,7 @@
 
   const state = {
     event: null,
+    online: null, // Bezahlen am Handy: { key, url, loading, error }
     screen: 'loading', // loading | intro | menu | closed | pending | confirm
     category: 'all',
     modal: null, // { type: 'detail'|'summary', drinkId }
@@ -500,7 +501,7 @@
         return html`<li class="cart-line"><div><strong>${d.name}</strong>${label ? html` <span class="choice-text">${label}</span>` : ''}${d.soldOut ? html` <span class="pill pill-danger">ausverkauft</span>` : ''}<div class="small muted">${d.priceText || d.depositText ? [priceTextOf(d), d.volume, d.depositText].filter(Boolean).join(' · ') : d.sponsorLine}</div></div>
           <button type="button" class="btn btn-sm btn-ghost" data-act="cart-remove" data-index="${i}" aria-label="${d.name} entfernen">Entfernen</button></li>`;
       })}</ul>
-      ${total ? html`<p class="cart-total">Zu zahlen: <strong>${money(total)}</strong><br><span class="small muted pay-hint">💳 Bezahlt wird nicht hier, sondern an der Theke am Kartenterminal (Karte oder Handy), kein Bargeld.</span>${state.cart.some((x) => (drinkById(x.id) || {}).depositCents > 0) ? html`<br><span class="small muted deposit-hint">♻️ Pfand gibt es nur auf die Karte zurück, mit der bezahlt wurde. Die Gutschrift kann einige Tage dauern.</span>` : ''}</p>` : ''}
+      ${total ? html`<p class="cart-total">Zu zahlen: <strong>${money(total)}</strong><br><span class="small muted pay-hint">${payHintText()}</span>${state.cart.some((x) => (drinkById(x.id) || {}).depositCents > 0) ? html`<br><span class="small muted deposit-hint">♻️ Pfand gibt es nur auf die Karte zurück, mit der bezahlt wurde. Die Gutschrift kann einige Tage dauern.</span>` : ''}</p>` : ''}
       <form id="orderForm" class="stack" style="margin-top:1rem" autocomplete="off">
         <div class="field">
           <label for="callName">Wie dürfen wir dich bei der Abholung rufen?</label>
@@ -511,7 +512,7 @@
         <div class="sheet-actions">
           <button type="button" class="btn btn-lg" data-act="close-modal" ${state.submitting ? 'disabled' : ''}>Noch etwas auswählen</button>
           <button type="submit" class="btn btn-primary btn-xl" ${state.submitting || blocked || !state.cart.length ? 'disabled' : ''} aria-busy="${state.submitting}">
-            ${state.submitting ? html`<span class="spinner" style="width:24px;height:24px;border-width:3px;margin:0"></span> Wird gesendet …` : 'Jetzt bestellen'}
+            ${state.submitting ? html`<span class="spinner" style="width:24px;height:24px;border-width:3px;margin:0"></span> Wird gesendet …` : total && ev().payOnline ? 'Zahlungspflichtig bestellen' : 'Jetzt bestellen'}
           </button>
         </div>
       </form>
@@ -584,7 +585,7 @@
       <p style="font-size:1.6rem;font-weight:800;margin:.25rem 0">${d.name}</p>
       ${choiceLabel(d) ? html`<p class="choice-text" style="font-size:1.2rem;margin:0 0 .5rem">${choiceLabel(d)}</p>` : ''}
       ${sponsorBlock(d, { big: true })}
-      ${d.priceText || d.depositText ? html`<p class="cart-total">Zu zahlen: <strong>${d.priceCents ? money(payPrice(d) + (d.depositCents || 0)) : d.depositText}</strong>${d.priceCents && d.depositCents ? html` <span class="small muted">(${money(payPrice(d))} + ${money(d.depositCents)} Pfand)</span>` : ''}${discountOf(d) ? html` <span class="small muted discount-hint">statt ${d.priceText}, ${discountOf(d).label}</span>` : ''}${d.volume ? html` <span class="small muted">· ${d.volume}</span>` : ''}<br><span class="small muted pay-hint">💳 Bezahlt wird nicht hier, sondern an der Theke am Kartenterminal (Karte oder Handy), kein Bargeld.</span>${d.depositCents > 0 ? html`<br><span class="small muted deposit-hint">♻️ Pfand gibt es nur auf die Karte zurück, mit der bezahlt wurde. Die Gutschrift kann einige Tage dauern.</span>` : ''}</p>` : ''}
+      ${d.priceText || d.depositText ? html`<p class="cart-total">Zu zahlen: <strong>${d.priceCents ? money(payPrice(d) + (d.depositCents || 0)) : d.depositText}</strong>${d.priceCents && d.depositCents ? html` <span class="small muted">(${money(payPrice(d))} + ${money(d.depositCents)} Pfand)</span>` : ''}${discountOf(d) ? html` <span class="small muted discount-hint">statt ${d.priceText}, ${discountOf(d).label}</span>` : ''}${d.volume ? html` <span class="small muted">· ${d.volume}</span>` : ''}<br><span class="small muted pay-hint">${payHintText()}</span>${d.depositCents > 0 ? html`<br><span class="small muted deposit-hint">♻️ Pfand gibt es nur auf die Karte zurück, mit der bezahlt wurde. Die Gutschrift kann einige Tage dauern.</span>` : ''}</p>` : ''}
       ${privileged() ? html`<p class="member-note">★ ${accGroup().name}: Wir bereiten deine Bestellung bevorzugt zu.</p>${renderExtraDrinks(d)}` : ''}
       <form id="orderForm" class="stack" style="margin-top:1.25rem" autocomplete="off">
         <div class="field">
@@ -596,7 +597,7 @@
         <div class="sheet-actions">
           <button type="button" class="btn btn-lg" data-act="back-detail" ${state.submitting ? 'disabled' : ''}>Zurück</button>
           <button type="submit" class="btn btn-primary btn-xl" ${state.submitting || orderBlocked ? 'disabled' : ''} aria-busy="${state.submitting}">
-            ${state.submitting ? html`<span class="spinner" style="width:24px;height:24px;border-width:3px;margin:0"></span> Wird gesendet …` : isDrink(d) ? 'Drink bestellen' : 'Jetzt bestellen'}
+            ${state.submitting ? html`<span class="spinner" style="width:24px;height:24px;border-width:3px;margin:0"></span> Wird gesendet …` : (d.priceCents || d.depositCents) && ev().payOnline ? 'Zahlungspflichtig bestellen' : isDrink(d) ? 'Drink bestellen' : 'Jetzt bestellen'}
           </button>
         </div>
       </form>
@@ -649,7 +650,9 @@
         ? html`<p class="small muted sound-note">🔔 Ton ist an. Lass diese Seite offen und den Bildschirm an, dann meldet sich dein Handy, sobald ${whatLower} abholbereit ${isAre}.</p>`
         : html`<p class="sound-note"><button class="btn btn-lg" data-act="sound-on">🔔 Ton einschalten</button><span class="small muted" style="display:block;margin-top:.4rem">Dann meldet sich dein Handy mit einem Signalton, sobald ${whatLower} abholbereit ${isAre}. Seite bitte offen lassen.</span></p>`) : ''}
       <p class="muted" style="font-size:1.1rem">${e.texts.pickupHint}</p>
-      ${o.payment && o.payment.amountCents > 0 && !['paid', 'waived', 'free', 'refunded'].includes(o.payment.status) && o.status !== 'cancelled' ? html`<p class="pay-hint pay-hint-confirm">💳 Bitte an der Theke mit Karte oder Handy bezahlen: <strong>${money(o.payment.amountCents)}</strong></p>` : ''}
+      ${payable(o) && e.payOnline ? renderOnlinePay(o) : ''}
+      ${payable(o) && !e.payOnline ? html`<p class="pay-hint pay-hint-confirm">💳 Bitte an der Theke mit Karte oder Handy bezahlen: <strong>${money(o.payment.amountCents)}</strong></p>` : ''}
+      ${o.payment && o.payment.amountCents > 0 && o.payment.status === 'paid' && e.payOnline ? html`<p class="pay-done">✓ Bezahlt: ${money(o.payment.amountCents)}</p>` : ''}
       ${MODE === 'mobile' && o.receiptUrl && (o.depositOpenUnits > 0 || o.depositHeldUnits > 0) ? html`<div class="card deposit-card"><strong>♻️ Pfand zurückholen</strong>${depositQr({ key: o.idempotencyKey, picked: o.status === 'picked_up', held: o.depositHeldUnits || 0, requested: o.depositRequestUnits, number: o.number, receiptUrl: o.receiptUrl, units: o.depositOpenUnits, returns: o.depositReturns, donations: o.depositDonations, currency: o.payment.currency })}<p class="small muted" style="margin:0">Becher zur Bar bringen und diesen Code zeigen. Du findest ihn später oben unter „Pfand zurückholen“. Das Pfand kommt auf die Karte zurück.</p></div>` : ''}
       ${MODE === 'mobile' && o.receiptUrl && !(o.depositOpenUnits > 0) && ((o.depositReturns || []).length || (o.depositDonations || []).length) ? html`<div class="card deposit-card">${depositQr({ number: o.number, receiptUrl: o.receiptUrl, units: 0, returns: o.depositReturns, donations: o.depositDonations, currency: o.payment.currency })}</div>` : ''}
       ${MODE === 'mobile' && o.receiptUrl ? html`<p><a class="btn" href="${o.receiptUrl}" target="_blank" rel="noopener">🧾 Beleg ansehen</a></p>` : ''}
@@ -671,6 +674,63 @@
       </div>
       ${MODE === 'kiosk' ? html`<p class="countdown">Diese Ansicht schließt sich in <span id="cd">${state.countdown}</span> Sekunden, wenn niemand etwas antippt.</p>` : ''}
     </div></main>`;
+  }
+
+  // Bezahlen am Handy (seit 1.25.0): Die Bezahlseite liegt bei SumUp (https). Das iPad zeigt sie als
+  // QR-Code, das Handy des Gastes öffnet sie über sein eigenes Netz. Das Handy, das selbst bestellt hat,
+  // springt direkt hin. Die Theke bleibt immer möglich.
+  function payHintText() {
+    return ev() && ev().payOnline
+      ? '💳 Bezahlen nach dem Bestellen: am Handy (Apple Pay, Google Pay oder Karte) oder an der Theke am Kartenterminal. Kein Bargeld.'
+      : '💳 Bezahlt wird nicht hier, sondern an der Theke am Kartenterminal (Karte oder Handy), kein Bargeld.';
+  }
+  function payable(o) {
+    return !!(o && o.payment && o.payment.amountCents > 0 && ['open', 'failed'].includes(o.payment.status) && o.status !== 'cancelled');
+  }
+  function renderOnlinePay(o) {
+    const op = state.online && state.online.key === o.idempotencyKey ? state.online : null;
+    const amount = html`<strong>${money(o.payment.amountCents)}</strong>`;
+    if (MODE === 'kiosk') {
+      return html`<div class="card offer pay-online" style="max-width:640px;margin:1rem auto 0;text-align:left">
+        ${op && op.url ? html`<img class="qr" src="${qrUrl(op.url)}" alt="QR-Code: Mit dem Handy bezahlen">` : ''}
+        <div><strong>📱 Mit dem Handy bezahlen: ${amount}</strong>
+        <p class="small muted" style="margin:.3rem 0 0">${op && op.url ? 'Scannen und auf der Seite von SumUp mit Apple Pay, Google Pay oder Karte bezahlen.' : op && op.error ? op.error : 'Bezahlseite wird vorbereitet …'}</p>
+        <p class="small muted" style="margin:.3rem 0 0">Oder an der Theke am Kartenterminal bezahlen. Kein Bargeld.</p></div></div>`;
+    }
+    return html`<div class="card pay-online stack" style="max-width:640px;margin:1rem auto 0">
+      <button class="btn btn-primary btn-lg" data-act="pay-online" ${op && op.loading ? 'disabled' : ''}>${op && op.loading ? 'Bezahlseite wird geöffnet …' : `📱 Jetzt am Handy bezahlen · ${money(o.payment.amountCents)}`}</button>
+      ${op && op.error ? html`<p class="banner banner-danger" style="margin:0">${op.error}</p>` : ''}
+      <p class="small muted" style="margin:0">Du bezahlst auf der Seite von SumUp mit Apple Pay, Google Pay oder Karte und kommst danach hierher zurück. Oder an der Theke am Kartenterminal bezahlen. Kein Bargeld.</p></div>`;
+  }
+  async function prepareOnlinePay(o) {
+    if (!ev() || !ev().payOnline || !payable(o)) return null;
+    if (state.online && state.online.key === o.idempotencyKey && (state.online.url || state.online.loading)) return state.online;
+    state.online = { key: o.idempotencyKey, loading: true, url: '', error: '' };
+    render();
+    try {
+      const r = await api(`/api/guest/orders/by-key/${encodeURIComponent(o.idempotencyKey)}/pay-online`, { method: 'POST', timeout: 20000, body: { eventId: ev().id, returnUrl: MODE === 'mobile' ? trackLink(o) : '' } });
+      if (!state.online || state.online.key !== o.idempotencyKey) return null;
+      state.online = { key: o.idempotencyKey, loading: false, url: r.url || '', error: r.url ? '' : 'Bereits bezahlt.' };
+      if (r.order && state.order && state.order.idempotencyKey === o.idempotencyKey) state.order = r.order;
+    } catch (err) {
+      if (state.online && state.online.key === o.idempotencyKey) state.online = { key: o.idempotencyKey, loading: false, url: '', error: err.message || 'Bezahlseite nicht erreichbar. Bitte an der Theke bezahlen.' };
+    }
+    render();
+    return state.online;
+  }
+  // iPad: solange der QR-Code steht, nachsehen, ob am Handy bezahlt wurde
+  let onlineWatch = null;
+  function watchOnlinePay() {
+    clearInterval(onlineWatch);
+    if (MODE !== 'kiosk') return;
+    onlineWatch = setInterval(async () => {
+      const o = state.order;
+      if (state.screen !== 'confirm' || !o || !payable(o) || !ev() || !ev().payOnline) { clearInterval(onlineWatch); return; }
+      try {
+        const { order } = await api(`/api/guest/orders/by-key/${encodeURIComponent(o.idempotencyKey)}?eventId=${encodeURIComponent(o.eventId)}`);
+        if (state.order && state.order.idempotencyKey === order.idempotencyKey && order.payment.status !== o.payment.status) { state.order = order; render(); }
+      } catch { /* nächster Versuch */ }
+    }, 4000);
   }
 
   // Freiwillige Spende (nur Anzeige; bezahlt wird beim jeweiligen Anbieter)
@@ -907,6 +967,7 @@
     startCountdown();
     render();
     window.scrollTo(0, 0); // Bestätigung beginnt oben, nicht an der Scrollstelle des Warenkorbs
+    if (MODE === 'kiosk' && payable(order) && ev() && ev().payOnline) { prepareOnlinePay(order); watchOnlinePay(); }
   }
 
   // Handy: Bestellung vom iPad verfolgen (/m?bestellung=SCHLÜSSEL aus dem QR-Code der iPad-Bestätigung)
@@ -1156,7 +1217,13 @@
       if (state.modal && state.modal.returnTo) { state.modal = state.modal.returnTo; render(); return; }
       state.modal = null; state.error = ''; render(); return;
     }
-    if (act === 'pfand-request') {
+    if (act === 'pay-online') {
+      const o = state.order;
+      if (!o) return;
+      prepareOnlinePay(o).then((r) => { if (r && r.url) location.href = r.url; });
+      return;
+    }
+        if (act === 'pfand-request') {
       const key = t.dataset.key;
       const sel = t.parentElement.querySelector('[data-request-units]');
       const units = t.dataset.units === '0' ? 0 : Number(sel ? sel.value : t.dataset.units);
