@@ -371,6 +371,7 @@ table.t th { background: #f6f7f4; font-size: .85rem; }
 /* Bezahlzeile und Stationsfilter (Bar) */
 .pay-row { gap: .4rem; margin: .4rem 0; padding: .35rem .5rem; border-radius: 8px; background: rgba(0,0,0,.04); }
 .pay-row.pay-open { background: #fff4d6; }
+.terminal-busy { opacity: .65; border-style: dashed; }
 .station-filter { display: inline-flex; align-items: center; gap: .4rem; margin: .4rem 0; }
 
 /* Grundentscheidungen (Admin → Grunddaten) */

@@ -2,6 +2,9 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.25.1 – 2026-12-16
+- **Bar: belegte Terminals erkennbar** (Max 2026-12-16): Läuft an einem SumUp-Terminal gerade eine Zahlung, ist sein Knopf bei anderen Bestellungen gestrichelt und zeigt „belegt (A-001)“. Er bleibt antippbar, weil SumUp ein beschäftigtes Terminal ohnehin mit Meldung ablehnt. `test/e2e.sumup.browser.js` prüft das.
+
 ## 1.25.0 – 2026-12-16
 Bezahlen am Handy (Max 2026-12-16 per Karte „Sandbox-Probe, dann bauen“).
 - **Neue Einstellung „Bezahlen am Handy“** (`settings.payment.online`, nur mit SumUp-Kartenterminal, Standard aus): Gäste bezahlen auf der Bezahlseite von SumUp (Hosted Checkout) mit Apple Pay, Google Pay oder Karte. Die Theke bleibt immer möglich.

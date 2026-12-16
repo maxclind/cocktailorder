@@ -117,6 +117,12 @@
     return [...new Set(o.lines.filter((l) => (l.unitPriceCents || 0) > 0 || (l.depositCents || 0) > 0).map((l) => l.sellerOrgId || null))];
   }
 
+  // Terminals mit laufender Zahlung: Terminal-ID → Bestellnummer
+  function busyReaders() {
+    const m = new Map();
+    for (const x of state.orders) if (x.payment && x.payment.status === 'pending' && x.payment.readerId) m.set(x.payment.readerId, x.number);
+    return m;
+  }
   function terminalsFor(o) {
     const all = (state.event && state.event.payment && state.event.payment.readers) || [];
     const sellers = orderSellers(o);
@@ -147,7 +153,10 @@
       if (p.status === 'pending') terminal = html`<span class="small pay-wait">💳 Terminal wartet auf die Karte …</span><button class="btn btn-sm" data-terminal-cancel="${o.id}" ${dis}>Abbrechen</button>`;
       else if (open) {
         const ts = terminalsFor(o);
-        terminal = ts.length ? ts.map((r) => html`<button class="btn btn-sm btn-primary" data-terminal="${o.id}" data-reader="${r.id}" ${dis}>💳 ${ts.length > 1 ? r.name : 'Karte am Terminal'}</button>`) : '';
+        // Belegt = an diesem Terminal läuft gerade die Zahlung einer anderen Bestellung (1.25.1). Bleibt antippbar:
+        // SumUp lehnt ein belegtes Terminal ohnehin mit Meldung ab, und die Anzeige kann einen Moment hinterherhinken.
+        const busy = busyReaders();
+        terminal = ts.length ? ts.map((r) => { const b = busy.get(r.id); return html`<button class="btn btn-sm ${b ? 'terminal-busy' : 'btn-primary'}" data-terminal="${o.id}" data-reader="${r.id}" ${b ? `title="Hier läuft gerade die Zahlung von ${b}"` : ''} ${dis}>💳 ${ts.length > 1 ? r.name : 'Karte am Terminal'}${b ? html` <small style="white-space:nowrap">· belegt (${b})</small>` : ''}</button>`; }) : '';
         if (!ts.length) terminalNote = orderSellers(o).length > 1
           ? 'Artikel von mehreren Verkäufern mit eigenen SumUp-Konten: Das Terminal kassiert nur für ein Konto. Bitte je Verkäufer am eigenen Kartengerät kassieren, dann „Karte anderes Gerät“ tippen.'
           : 'Für diesen Verkäufer ist kein Terminal gekoppelt (Administration, Bezahlung). Am Kartengerät kassieren, dann „Karte anderes Gerät“ tippen.';

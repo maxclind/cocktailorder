@@ -93,8 +93,15 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await bar.waitForSelector('text=Terminal wartet auf die Karte');
     await shot(bar, '61-bar-terminal-wartet');
     assert.equal(fake.st.checkouts[0].body.total_amount.value, 350);
+    // Zweite Bestellung, während das Terminal noch wartet: Knopf zeigt „belegt“ (1.25.1)
+    const ev2 = await app.repo.getEvent(ev.id);
+    await fetch(`${base}/api/guest/orders`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ eventId: ev2.id, itemId: 'snk', idempotencyKey: 'zweite', channel: 'kiosk' }) });
+    await bar.waitForSelector('.terminal-busy >> text=belegt (A-001)', { timeout: 10000 });
+    await shot(bar, '63-bar-terminal-belegt');
+    step('Bar: zweite Bestellung zeigt das Terminal als belegt');
     fake.st.tx.set('ctx_1', { status: 'SUCCESSFUL', transaction_code: 'TX1' });
     await bar.waitForSelector('.pay-row >> text=bezahlt', { timeout: 10000 });
+    await bar.waitForSelector('.terminal-busy', { state: 'detached', timeout: 10000 });
     await shot(bar, '62-bar-bezahlt');
     step('Bar: Karte am Terminal, bezahlt');
     assert.deepEqual(errors, []);

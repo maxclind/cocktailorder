@@ -41,7 +41,7 @@ Mit mehreren Stationen lässt sich jedes Terminal einer Station zuordnen.
 
 ## 3. An der Bar
 
-- Offene Zahlung: **💳 Karte am Terminal** (bei mehreren passenden Terminals ein Knopf je Terminal). Die Karte zeigt „Terminal wartet auf die Karte …“ mit **Abbrechen**.
+- Offene Zahlung: **💳 Karte am Terminal** (bei mehreren passenden Terminals ein Knopf je Terminal; seit 1.25.1 mit „belegt (Bestellnummer)“, solange dort eine Zahlung läuft). Die App nimmt bis zu 20 Terminals je Veranstaltung auf. Die Karte zeigt „Terminal wartet auf die Karte …“ mit **Abbrechen**.
 - Ergebnis: Der Server fragt alle 3 Sekunden bei SumUp nach (`client_transaction_id`) und speichert bei Erfolg Transaktionscode und Transaktions-ID; beide stehen im Umsatz-Export zum Abgleich mit dem SumUp-Konto. Erfolgreich → „bezahlt“; abgelehnt, am Terminal abgebrochen oder nach 2,5 Minuten ohne Karte → „fehlgeschlagen“ mit Grund, dann erneut starten oder an einem anderen Kartengerät kassieren.
 - Beschreibung der Zahlung bei SumUp (seit 1.15.0): Bestellnummer und kostenpflichtige Artikel mit Preis, z. B. „A-001: 2× Mule 4,50; 1× Brezel 2,50“, höchstens 100 Zeichen, sonst mit „…“ gekürzt. Die SumUp-Schnittstelle nimmt keine Positionen oder Steuersätze an, nur Betrag und diesen Text. Steuersätze und Netto liefert der Umsatz-Export der App.
 - Bricht die Bar ab und der Gast zahlt trotzdem noch, zählt die Zahlung (es wird 10 Minuten nachgeschaut).
