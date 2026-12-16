@@ -26,7 +26,7 @@
   // Grundentscheidungen der Veranstaltung (Grunddaten, ganz oben). Spende nutzt settings.donation.enabled.
   const feat = (d = state.draft) => {
     const f0 = (d && d.settings && d.settings.features) || {};
-    return { paid: !!f0.paid, groups: !!f0.groups, stations: !!f0.stations, cocktailberry: !!f0.cocktailberry, machine: !!f0.machine, discounts: !!f0.discounts && !!f0.paid && !!f0.groups, donation: !!(d && d.settings && d.settings.donation && d.settings.donation.enabled) };
+    return { paid: !!f0.paid, groups: !!f0.groups, stations: !!f0.stations, cocktailberry: !!f0.cocktailberry, machine: !!f0.machine, discounts: !!f0.discounts && !!f0.paid && !!f0.groups, feedback: !!f0.feedback, donation: !!(d && d.settings && d.settings.donation && d.settings.donation.enabled) };
   };
   // Bereiche, die nur bei eingeschalteter Grundentscheidung in der Navigation stehen
   const SECTION_FEATURE = { groups: 'groups', donation: 'donation', machine: 'machine' };
@@ -73,6 +73,9 @@
     memberEventId: null,
     memberImport: null, // { csv, fileName, preview }
     planPaket: null, // { paket, vorschau } beim Import eines Veranstaltungspakets aus der Planung
+    feedback: null, // { items, file } Rückmeldungen (Rückmelde-Knopf)
+    feedbackOpen: 0,
+    feedbackFilter: 'open', // open | all
   };
 
   const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -116,6 +119,7 @@
     const data = await api('/api/admin/events');
     state.events = data.events;
     state.activeEventId = data.activeEventId;
+    state.feedbackOpen = data.feedbackOpen || 0;
     if (state.selectedId && !state.events.some((e) => e.id === state.selectedId)) state.selectedId = null;
     if (!state.selectedId) state.selectedId = data.activeEventId || (state.events[0] && state.events[0].id) || null;
   }
@@ -147,6 +151,7 @@
       state.sponsorPreview = null;
       savebar.classList.add('hidden');
       CB.toast('Gespeichert.', 'ok');
+      if (window.CB_RUECKMELDUNG) window.CB_RUECKMELDUNG.check(); // Rückmelde-Knopf sofort ein- oder ausblenden
       await loadEvents();
       render();
     } catch (err) {
@@ -171,6 +176,7 @@
       ${d ? html`<div class="navsep">${d.name}</div>${SECTIONS.filter((s) => !SECTION_FEATURE[s.id] || feat(d)[SECTION_FEATURE[s.id]] || state.section === s.id).map((s) => html`<button data-section="${s.id}" aria-current="${state.section === s.id}">${s.label}</button>`)}` : ''}
       <div class="navsep">Alle Veranstaltungen</div>
       <button data-section="members" aria-current="${state.section === 'members'}">★ Mitgliederlisten</button>
+      ${state.events.some((e) => e.feedback) || state.feedbackOpen || state.section === 'feedback' ? html`<button data-section="feedback" aria-current="${state.section === 'feedback'}">💬 Rückmeldungen${state.feedbackOpen ? ` (${state.feedbackOpen})` : ''}</button>` : ''}
       <div class="navsep">System</div>
       <button data-section="system" aria-current="${state.section === 'system'}">Passwörter & Netzwerk</button>
       <a class="help-link" href="/hilfe#${helpTopic(state.section)}" target="_blank" rel="noopener">? Hilfe zu diesem Bereich</a>`);
@@ -183,6 +189,7 @@
     if (state.section === 'stats') await loadStats();
     if (state.section === 'access' || state.section === 'system') await loadNetwork();
     if (state.section === 'members' || state.section === 'groups') await loadMembers();
+    if (state.section === 'feedback') await loadFeedback();
     render();
     window.scrollTo(0, 0);
   });
@@ -361,6 +368,7 @@
           <label class="check"><input type="checkbox" data-bind="settings.features.cocktailberry" data-rerender ${d.settings.features.cocktailberry ? 'checked' : ''}> <span><strong>Rezepte mit CocktailBerry austauschen</strong> <small class="muted">Zutaten mit Mengen in ml, Import und Export für Cocktailmaschinen mit CocktailBerry.</small></span></label>
           <label class="check"><input type="checkbox" data-bind="settings.features.machine" data-rerender ${d.settings.features.machine ? 'checked' : ''}> <span><strong>Cocktailmaschine und Zutatenbestand</strong> <small class="muted">Warteschlange für eine CocktailBerry-Maschine (oder eine nachgebaute zum Testen), Größe und Stärke für Gäste, Bestand pro Zutat mit Hinweis „Flasche wechseln“.</small></span></label>
           <label class="check"><input type="checkbox" data-bind="settings.features.discounts" data-rerender ${d.settings.features.discounts ? 'checked' : ''} ${d.settings.features.paid && d.settings.features.groups ? '' : 'disabled'}> <span><strong>Rabatte für bevorzugte Gruppen</strong> <small class="muted">z. B. 25 % für Vereinsmitglieder auf Artikel mit Preis. ${d.settings.features.paid && d.settings.features.groups ? 'Rabatt je Gruppe unter „★ Bevorzugte Gruppen“.' : 'Braucht „Auch kostenpflichtige Artikel“ und „★ Bevorzugte Gruppen“.'}</small></span></label>
+          <label class="check"><input type="checkbox" data-bind="settings.features.feedback" data-rerender ${d.settings.features.feedback ? 'checked' : ''}> <span><strong>💬 Rückmelde-Knopf zum Testen</strong> <small class="muted">Lasche am rechten Rand in allen Ansichten: antippen, Notiz sprechen oder tippen, senden. Die App merkt sich die Stelle. Sammlung unter „💬 Rückmeldungen“. Gäste sehen ihn auch, deshalb nur zum Ausprobieren.</small></span></label>
           <label class="check"><input type="checkbox" data-bind="settings.features.stations" data-rerender ${d.settings.features.stations ? 'checked' : ''}> <span><strong>Mehrere Ausgabestationen</strong> <small class="muted">z. B. Bar und Snacktheke, mit Stationsfilter an der Bar.</small></span></label>
         </div>
       </section>
@@ -1034,6 +1042,41 @@ Bis bald am Stand!`;
     </section>`;
   }
 
+  // ---------------------------------------------------------------- Rückmeldungen (Rückmelde-Knopf)
+  async function loadFeedback() {
+    state.feedback = await api('/api/admin/feedback');
+    state.feedbackOpen = state.feedback.items.filter((f) => !f.done).length;
+  }
+
+  function viewFeedback() {
+    const fb = state.feedback || { items: [], file: '' };
+    const items = state.feedbackFilter === 'open' ? fb.items.filter((f) => !f.done) : fb.items;
+    const doneCount = fb.items.filter((f) => f.done).length;
+    const when = (iso) => new Date(iso).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    const whereOf = (c) => [c.page, ...(c.marked || []).slice(0, 3), c.heading && !(c.marked || []).includes(c.heading) ? c.heading : '', c.dialog ? `Fenster „${c.dialog}“` : ''].filter(Boolean).join(' › ');
+    const on = state.events.filter((e) => e.feedback);
+    return html`<h2>💬 Rückmeldungen</h2>
+      <p class="muted">Notizen aus dem Rückmelde-Knopf, über alle Veranstaltungen. Jede Notiz weiß, wo sie entstanden ist: Ansicht, Reiter, Abschnitt und der zuletzt angetippte Knopf. Der Knopf erscheint nur bei Veranstaltungen, bei denen er unter „Grunddaten“ eingeschaltet ist${on.length ? html` (jetzt: ${on.map((e) => e.name).join(', ')})` : ' (zurzeit bei keiner)'}.</p>
+      <section class="card stack">
+        <div class="row" style="flex-wrap:wrap">
+          <h3 style="margin:0">${fb.items.length - doneCount} offen, ${doneCount} erledigt</h3><span class="spacer"></span>
+          <select id="feedbackFilter"><option value="open" ${state.feedbackFilter === 'open' ? 'selected' : ''}>Nur offene</option><option value="all" ${state.feedbackFilter === 'all' ? 'selected' : ''}>Alle</option></select>
+          <a class="btn btn-sm" href="/api/admin/feedback.md">Als Markdown</a>
+          <a class="btn btn-sm" href="/api/admin/feedback.csv">Als CSV</a>
+          ${doneCount ? html`<button class="btn btn-sm btn-ghost" data-act="feedback-delete-done">Erledigte löschen</button>` : ''}
+        </div>
+        <p class="small muted" style="margin:0">Alle Rückmeldungen stehen zusätzlich als Datei neben der Datenbank: <code>${fb.file}</code>. So lassen sie sich auch ohne Anmeldung einsammeln.</p>
+        ${items.length ? html`<div class="stack">${items.map((f) => { const c = f.context || {}; return html`<article class="card fb-item ${f.done ? 'muted' : ''}" style="box-shadow:none;border:1px solid var(--line)">
+          <div class="row" style="flex-wrap:wrap;gap:.4rem"><strong>${when(f.createdAt)}</strong><span>${whereOf(c) || 'unbekannte Stelle'}</span><span class="spacer"></span>
+            <button class="btn btn-sm" data-fbdone="${f.id}" data-value="${f.done ? '0' : '1'}">${f.done ? 'Wieder offen' : '✓ Erledigt'}</button>
+            <button class="btn btn-sm btn-ghost" data-fbdelete="${f.id}">Löschen</button></div>
+          <p style="white-space:pre-wrap;margin:.4rem 0">${f.text}</p>
+          <p class="small muted" style="margin:0"><a href="${c.url}" target="_blank" rel="noopener">${c.url}</a>${c.lastTap ? html` · zuletzt angetippt „${c.lastTap}“` : ''} · ${c.device || 'Gerät unbekannt'} ${c.viewport || ''} · ${f.role === 'admin' ? 'Admin' : f.role === 'bar' ? 'Bar' : 'ohne Anmeldung'} · ${f.eventName || '–'} · ${f.appVersion ? `Version ${f.appVersion}` : ''}</p>
+          ${(c.errors || []).length ? html`<p class="small" style="margin:.2rem 0 0;color:var(--danger)">Fehler im Browser: ${c.errors.join(' · ')}</p>` : ''}
+        </article>`; })}</div>` : html`<p class="muted">${fb.items.length ? 'Keine offenen Rückmeldungen.' : 'Noch keine Rückmeldungen. Grundentscheidung einschalten, dann in irgendeiner Ansicht rechts auf die Lasche 💬 tippen.'}</p>`}
+      </section>`;
+  }
+
   function viewMembers() {
     const list = state.members || [];
     const q = state.memberFilter.trim().toLowerCase();
@@ -1456,6 +1499,7 @@ Bis bald am Stand!`;
     const d = state.draft;
     let out;
     if (state.section === 'members') out = viewMembers();
+    else if (state.section === 'feedback') out = viewFeedback();
     else if (state.section === 'events' || !d) out = state.section === 'system' ? viewSystem() : viewEvents();
     else {
       out = {
@@ -1541,6 +1585,7 @@ Bis bald am Stand!`;
   main.addEventListener('change', async (e) => {
     const el = e.target;
     if (el.id === 'planPaketFile' && el.files && el.files[0]) { await planPaketFile(el.files[0]); return; }
+    if (el.id === 'feedbackFilter') { state.feedbackFilter = el.value; render(); return; }
     if (el.dataset.stock) {
       const name = el.dataset.stock; const field = el.dataset.field;
       const value = el.type === 'checkbox' ? el.checked : field === 'unit' ? el.value : Math.max(0, Number(el.value) || 0);
@@ -1775,6 +1820,15 @@ Bis bald am Stand!`;
       if (ds.issuego) { await goToIssue(ds.issuego); return; }
       if (ds.sectionGo) { if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return; } state.section = ds.sectionGo; if (ds.sectionGo === 'members') await loadMembers(); render(); window.scrollTo(0, 0); return; }
       if (ds.memberqr) { state.memberQr = ds.memberqr; render(); return; }
+      if (ds.fbdone) { await api(`/api/admin/feedback/${ds.fbdone}`, { method: 'PATCH', body: { done: ds.value === '1' } }); await loadFeedback(); render(); return; }
+      if (ds.fbdelete) {
+        if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Wirklich löschen?'; b.classList.add('btn-danger'); return; }
+        await api(`/api/admin/feedback/${ds.fbdelete}`, { method: 'DELETE' }); await loadFeedback(); render(); CB.toast('Rückmeldung gelöscht.', 'ok'); return;
+      }
+      if (ds.act === 'feedback-delete-done') {
+        if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Alle erledigten löschen?'; b.classList.add('btn-danger'); return; }
+        const r = await api('/api/admin/feedback/delete-done', { method: 'POST' }); await loadFeedback(); render(); CB.toast(`${r.deleted} erledigte Rückmeldungen gelöscht.`, 'ok'); return;
+      }
       if (ds.act === 'member-import-cancel') { state.memberImport = null; render(); return; }
       if (ds.act === 'member-import-apply') {
         const r = await api('/api/admin/members/import', { method: 'POST', body: { csv: state.memberImport.csv, eventId: state.memberEventId, organization: state.memberOrg } });

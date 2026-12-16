@@ -167,6 +167,22 @@ class JsonRepository {
   async addMedia(name) { this.#d.media.push({ name, tenantId: this.tenantId, createdAt: new Date().toISOString() }); this.#save(); }
   async listMedia() { return clone(this.#d.media.filter((m) => this.#mine(m))); }
 
+  // ---------------------------------------------------------------- Rückmeldungen (Rückmelde-Knopf, veranstaltungsübergreifend)
+  async listFeedback() { return clone(this.#d.feedback.filter((f) => this.#mine(f))); }
+  async getFeedback(id) { return clone(this.#d.feedback.find((f) => f.id === id && this.#mine(f))) || null; }
+  async insertFeedback(f) { this.#d.feedback.push({ ...clone(f), tenantId: this.tenantId }); this.#save(); }
+  async updateFeedback(f) {
+    const i = this.#d.feedback.findIndex((x) => x.id === f.id && this.#mine(x));
+    if (i < 0) throw new Error(`Rückmeldung ${f.id} nicht gefunden`);
+    this.#d.feedback[i] = { ...clone(f), tenantId: this.tenantId };
+    this.#save();
+  }
+  async deleteFeedback(id) {
+    const before = this.#d.feedback.length;
+    this.#d.feedback = this.#d.feedback.filter((f) => !(f.id === id && this.#mine(f)));
+    if (this.#d.feedback.length !== before) this.#save();
+  }
+
   // ---------------------------------------------------------------- Klickzähler
   async countClick(kind, eventId, id) {
     const bucket = kind === 'donation' ? this.#d.donationClicks : this.#d.offerClicks;

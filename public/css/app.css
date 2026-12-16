@@ -443,3 +443,15 @@ table.t th { background: #f6f7f4; font-size: .85rem; }
 .deposit-queue ul { list-style: none; margin: .5rem 0 0; padding: 0; }
 .deposit-queue li { padding: .4rem 0; border-top: 1px solid rgba(0,0,0,.08); gap: .4rem; flex-wrap: wrap; }
 .deposit-queue-late .deposit-queue-who { color: #b03a2e; }
+
+/* Rückmelde-Knopf (Grundentscheidung „Rückmelde-Knopf zum Testen“): Lasche am rechten Rand */
+.fb-tab { position: fixed; right: 0; top: 50%; transform: translateY(-50%); z-index: 1900; width: 40px; height: 48px; border: 1px solid var(--line); border-right: 0; border-radius: 12px 0 0 12px; background: rgba(255,255,255,.85); box-shadow: var(--shadow); font-size: 1.3rem; line-height: 1; padding: 0; cursor: pointer; opacity: .7; }
+.fb-tab:hover, .fb-tab:focus-visible { opacity: 1; }
+.fb-overlay { position: fixed; inset: 0; z-index: 2200; background: rgba(0,0,0,.45); display: flex; justify-content: center; align-items: flex-start; padding: 6vh 1rem 1rem; }
+.fb-panel { background: #fff; color: var(--ink); border-radius: 16px; box-shadow: var(--shadow); width: min(560px, 100%); padding: 1rem 1.1rem; display: grid; gap: .6rem; }
+.fb-head { display: flex; align-items: center; justify-content: space-between; font-size: 1.1rem; }
+.fb-where { margin: 0; overflow-wrap: anywhere; }
+.fb-panel textarea { width: 100%; font: inherit; font-size: 1rem; padding: .6rem .7rem; border: 1px solid #cfd6cf; border-radius: 10px; resize: vertical; min-height: 9rem; }
+.fb-actions { display: flex; justify-content: flex-end; gap: .5rem; }
+@media print { .fb-tab, .fb-overlay { display: none !important; } }
+.fb-hint { margin: 0; }

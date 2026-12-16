@@ -158,11 +158,11 @@ function purgeOrderPersonalData(order) {
 // Grundentscheidungen pro Veranstaltung (Admin → Grunddaten, ganz oben). Ausgeschaltete Bereiche
 // behalten ihre Daten, wirken aber nicht und sind in der Oberfläche ausgeblendet.
 // donation nutzt den vorhandenen Schalter settings.donation.enabled.
-const FEATURE_KEYS = ['paid', 'groups', 'stations', 'cocktailberry', 'machine', 'discounts'];
+const FEATURE_KEYS = ['paid', 'groups', 'stations', 'cocktailberry', 'machine', 'discounts', 'feedback'];
 function features(event) {
   const s = (event && event.settings) || {};
   const f = s.features || {};
-  return { paid: !!f.paid, groups: !!f.groups, stations: !!f.stations, cocktailberry: !!f.cocktailberry, machine: !!f.machine, discounts: !!f.discounts && !!f.paid && !!f.groups, donation: !!(s.donation && s.donation.enabled) };
+  return { paid: !!f.paid, groups: !!f.groups, stations: !!f.stations, cocktailberry: !!f.cocktailberry, machine: !!f.machine, discounts: !!f.discounts && !!f.paid && !!f.groups, feedback: !!f.feedback, donation: !!(s.donation && s.donation.enabled) };
 }
 
 // Ältere Veranstaltungen ohne settings.features: aus dem bisherigen Stand ableiten, damit nichts verschwindet.
@@ -177,6 +177,7 @@ function migrateFeatures(event) {
     cocktailberry: (event.drinks || []).some((d) => d.recipe && Array.isArray(d.recipe.items) && d.recipe.items.length > 0),
     machine: false,
     discounts: false,
+    feedback: false,
   };
   return true;
 }
@@ -737,7 +738,7 @@ function emptyEvent(name) {
       monitorReadyMinutes: 10,
       monitor: { ...DEFAULT_MONITOR },
       priorityGroups: [],
-      features: { paid: false, groups: false, stations: false, cocktailberry: false, machine: false }, // Grundentscheidungen, siehe features()
+      features: { paid: false, groups: false, stations: false, cocktailberry: false, machine: false, discounts: false, feedback: false }, // Grundentscheidungen, siehe features()
       machine: { ...M.DEFAULT_MACHINE, sizes: M.DEFAULT_MACHINE.sizes.map((x) => ({ ...x })), strengths: M.DEFAULT_MACHINE.strengths.map((x) => ({ ...x })) }, // Cocktailmaschine, siehe server/machine.js
       stations: DEFAULT_STATIONS.map((x) => ({ ...x })),
       currency: 'EUR',
@@ -1107,6 +1108,7 @@ function validateEvent(event) {
     else if (st === 'after') issues.push(issue(`settings.exclusiveWindows.#${w.id}.until`, 'Ein exklusives Zeitfenster liegt in der Vergangenheit.', 'warning'));
   }
   if (exclusiveWindows(event).length && !groups.length) issues.push(issue('settings.exclusiveWindows', 'Es gibt exklusive Zeitfenster, aber keine aktive bevorzugte Gruppe. In diesen Fenstern könnte niemand bestellen.', 'warning'));
+  if (features(event).feedback) issues.push(issue('settings.features.feedback', 'Der Rückmelde-Knopf ist eingeschaltet. Gäste sehen ihn auch auf iPad und Handy. Für den Betrieb mit Gästen unter „Grunddaten“ ausschalten.', 'warning'));
   const don = donationSettings(event);
   don.options.forEach((o, i) => {
     if (o.active === false) return;

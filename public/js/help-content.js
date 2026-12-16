@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.22.1',
+    version: '1.23.0',
     topics: [
       {
         id: 'start',
@@ -49,6 +49,7 @@ Ganz oben unter „Grunddaten & Einstieg“ legst du fest, welche Möglichkeiten
 - **Freiwillige Spende**
 - **Mehrere Ausgabestationen** (z. B. Bar und Snacktheke)
 - **Rezepte mit CocktailBerry austauschen** (Zutaten mit Mengen in ml, Import und Export)
+- **💬 Rückmelde-Knopf zum Testen** (Notizen zur App per Sprache oder Tastatur, siehe „Rückmeldungen beim Ausprobieren“)
 
 Was aus ist, verschwindet aus Navigation, Formularen, Bar und Auswertung. Eingetragene Daten bleiben erhalten und sind beim Wiedereinschalten wieder da. Neue Veranstaltungen starten mit allem aus; ältere bekommen die Schalter passend zu dem, was schon eingerichtet war.
 
@@ -435,6 +436,30 @@ Unter „Passwörter & Netzwerk“ stehen die Adressen dieses Laptops für iPads
 - **Daten sichern:** Die Daten liegen in data/db.sqlite. Alle 5 Minuten entsteht eine vollständige Kopie in data/backups/ (db-…sqlite). Für eine eigene Sicherung im laufenden Betrieb die neueste Datei aus backups/ nehmen, dazu den Ordner media/ (Bilder, Videos). Der Server schreibt Änderungen spätestens nach einer Minute und beim Beenden vollständig in db.sqlite, so reicht diese eine Datei als Kopie. Den ganzen Ordner data/ am besten trotzdem nur kopieren, wenn der Server aus ist.
 - **Nach einem Update** stellt der Server ein älteres Speicherformat beim Start selbst um und legt vorher eine Kopie in backups/ an (db-vor-schema-…json bzw. db-vor-sqlite-…json beim Wechsel auf SQLite).
 - **„Zu viele Live-Verbindungen“ oder „Anfrage zu groß“:** Schutzgrenzen für den Onlinebetrieb. Lokal sind sie großzügig; wer sie ändern muss, findet die Einstellungen in docs/BETRIEB.md.`,
+      },
+      {
+        id: 'rueckmeldung',
+        title: 'Rückmeldungen beim Ausprobieren',
+        sections: ['feedback'],
+        covers: [],
+        text: `Wer die App am Handy oder iPad durchgeht, kann an jeder Stelle eine Notiz hinterlassen, ohne Bildschirmfoto.
+
+## Einschalten
+Unter „Grunddaten & Einstieg“ → **💬 Rückmelde-Knopf zum Testen** ankreuzen und speichern (Standard: aus). Der Knopf gilt für die Seiten dieser Veranstaltung. Administration, Hilfe und Anmeldung folgen der aktiven Veranstaltung. Über die öffentliche Internetadresse erscheint er nie, nur im Stand-WLAN.
+
+## So geht es
+- Rechts am Bildschirmrand sitzt eine kleine Lasche **💬**. Antippen.
+- Es öffnet sich ein Notizfeld. Zum Sprechen auf der Bildschirmtastatur das **Mikrofon** antippen (Diktieren auf iPad und iPhone, Spracheingabe bei Android). Tippen geht natürlich auch.
+- **Senden.** Fertig, weiter durch die App.
+- Die App merkt sich dazu von selbst, **wo** du warst: Ansicht (z. B. Bar, Gäste-iPad), Adresse, gewählter Reiter, Abschnitt auf dem Bildschirm, offenes Fenster und den **zuletzt angetippten Knopf**. Dazu Gerät, Bildschirmgröße, Anmeldung und Programmversion. Fehlermeldungen des Browsers kommen mit, falls es welche gab.
+- Ist das WLAN weg, bleibt der Text auf dem Gerät stehen und lässt sich später senden.
+
+## Sammeln
+- Administration → **💬 Rückmeldungen** (unter „Alle Veranstaltungen“, erscheint, sobald der Knopf irgendwo an ist oder offene Rückmeldungen da sind). Dort: als erledigt markieren, löschen, **als Markdown oder CSV herunterladen**.
+- Zusätzlich schreibt der Server alles in die Datei **data/rueckmeldungen.md** neben der Datenbank. So kann Claude die Notizen direkt vom Laptop einsammeln.
+
+## Vor Gästen ausschalten
+Gäste sehen die Lasche auch. Die Prüfung der Veranstaltung weist darauf hin, solange der Knopf an ist. Eine Tonaufnahme gibt es bewusst nicht: Browser erlauben das Mikrofon nur über HTTPS, am Stand läuft die App über einfaches HTTP. Das Diktieren der Tastatur funktioniert dagegen überall.`,
       },
       {
         id: 'datenschutz',

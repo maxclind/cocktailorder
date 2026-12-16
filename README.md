@@ -59,6 +59,7 @@ Optionen: `--port 8080`, `--host 0.0.0.0`, `--data ./data`, `--admin-password �
 * **Monitor und Gäste-iPad** zeigen keine Wechselleiste. Für das Team gibt es ein verstecktes Menü: **oben links 2 Sekunden gedrückt halten** (am Rechner auch Taste **M**). Ohne Anmeldung führt es nur zur Anmeldung. Es schließt sich nach 20 Sekunden von selbst.
 * **Eigene Adressen pro Veranstaltung**: `/e/<kurzname>/kiosk`, `/e/<kurzname>/m`, `/e/<kurzname>/monitor` und `/e/<kurzname>/bar` zeigen immer diese Veranstaltung, auch wenn eine andere aktiv ist. Den Kurznamen und die Links gibt es unter „Gästezugang & QR-Codes“. Gäste erreichen nur die aktive und geöffnete Veranstaltungen, Entwürfe sieht nur das angemeldete Team. Die bisherigen Adressen ohne `/e/…` zeigen weiterhin die aktive Veranstaltung.
 * Bar und Ausgabe sind dieselbe Seite mit Tabs. Direkt aufrufbar sind sie auch über `/bar?view=prep`, `/bar?view=pickup` und `/bar?view=avail`.
+* **💬 Rückmelde-Knopf (ab 1.23.0, Grundentscheidung, Standard aus):** zum Ausprobieren der App am Handy oder iPad. Lasche rechts am Rand, Notiz diktieren oder tippen, die App hält die Stelle (Ansicht, Reiter, Abschnitt, zuletzt angetippter Knopf) selbst fest. Sammlung unter Administration → 💬 Rückmeldungen und als Datei `data/rueckmeldungen.md`.
 
 ## Bevorzugte Gruppen (Mitglieder, Ehrengäste, Zeitfenster)
 

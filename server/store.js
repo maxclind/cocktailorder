@@ -20,6 +20,7 @@ const MIGRATIONS = {
     for (const sess of Object.values(data.sessions)) sess.tenantId = sess.tenantId || DEFAULT_TENANT;
     const known = new Set((data.media || []).map((x) => x.name));
     data.media = data.media || [];
+    data.feedback = data.feedback || [];
     let files = [];
     try { files = fs.readdirSync(mediaDir); } catch { /* kein Medienordner */ }
     for (const name of files) {
@@ -46,7 +47,7 @@ class Store {
 
   load() {
     if (!fs.existsSync(this.file)) {
-      return { schemaVersion: SCHEMA_VERSION, tenants: [{ id: DEFAULT_TENANT, name: 'Lokal' }], activeEventId: null, events: [], orders: [], offerClicks: {}, donationClicks: {}, sessions: {}, config: {}, members: [], media: [] };
+      return { schemaVersion: SCHEMA_VERSION, tenants: [{ id: DEFAULT_TENANT, name: 'Lokal' }], activeEventId: null, events: [], orders: [], offerClicks: {}, donationClicks: {}, sessions: {}, config: {}, members: [], media: [], feedback: [] };
     }
     const raw = fs.readFileSync(this.file, 'utf8');
     const data = JSON.parse(raw);

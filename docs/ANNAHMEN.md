@@ -211,3 +211,11 @@ Grundlage: Konzept „Produktkatalog, Steuersätze, SumUp und Rabatte“, Etappe
 - Aufgabenplanung statt Verknüpfung im Autostart-Ordner: Windows startet den Server selbst, er hängt damit an keiner anderen Anwendung, und die Aufgabe lässt sich auch ohne Neuanmeldung auslösen.
 - Start bei der Anmeldung, nicht beim Hochfahren: Letzteres bräuchte Adminrechte oder ein gespeichertes Passwort.
 - Sichtbares, minimiertes Fenster statt verstecktem Prozess: Dort steht, wenn der Wächter aufgibt, und der Server lässt sich durch Schließen beenden.
+
+## Rückmelde-Knopf (Version 1.23.0, Max 2026-12-16)
+Max: am Handy oder iPad lässt sich schlecht ein Bildschirmfoto schicken; per Karte „Ja, Knopf bauen“.
+- Hinter einer Grundentscheidung der Veranstaltung (`settings.features.feedback`, Standard aus), wie alle neuen Bereiche. Administration, Hilfe und Anmeldung folgen der aktiven Veranstaltung. Über die öffentliche Internetadresse nie (dort könnten Fremde schreiben).
+- Text statt Tonaufnahme: `getUserMedia` (Mikrofon) und die Spracherkennung der Browser gibt es nur über HTTPS; am Stand läuft die App über HTTP. Das Diktieren der Bildschirmtastatur (iPad, iPhone, Android) geht überall und liefert gleich Text.
+- Statt eines Bildschirmfotos hält die App die Stelle fest: Adresse, aktive Reiter/Navigation (`aria-current`, `aria-selected`, `.active` …), letzte Überschrift oberhalb der Bildschirmmitte, offenes Fenster, zuletzt angetippter Knopf, Gerät, Bildschirmgröße, letzte drei Fehlermeldungen des Browsers. Der Server ergänzt Anmeldung, Veranstaltung und Programmversion.
+- Gespeichert veranstaltungsübergreifend (eigene Tabelle `feedback`), weil es um die Software geht, nicht um eine Veranstaltung. Zusätzlich Markdown-Kopie `data/rueckmeldungen.md` (Mandant ≠ local: `rueckmeldungen-<mandant>.md`), damit Claude die Notizen per Ordnerzugriff vom Laptop lesen kann, ohne Anmeldung.
+- Grenze gegen Missbrauch: 30 Rückmeldungen je Gerät-IP in 10 Minuten, Text bis 4000 Zeichen. Die Prüfung warnt, solange der Knopf an ist.
