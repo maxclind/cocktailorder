@@ -64,7 +64,7 @@ Zusätzlich zur Theke können Gäste auf der Bezahlseite von SumUp bezahlen ([Ho
 - **Pfand** geht wie beim Terminal über `POST /v0.1/me/refund/{Transaktions-ID}` zurück.
 - Mehrere Verkäufer mit eigenen Konten: Eine Bezahlseite gehört zu einem Konto, solche Bestellungen bezahlen Gäste an der Theke.
 - Gebühr laut [SumUp-Preisseite](https://www.sumup.com/de-de/online-zahlungen/) 2,5 % je Onlinezahlung (Terminal 1,39 %), bei Erstattung nicht zurück.
-- **Sandbox-Probe 2026-12-16** (Laptop, Sandbox-Konto): Anlegen ohne Freischaltung (201, `merchant_sandbox: true`), `DELETE` setzt `EXPIRED` (danach weiter abrufbar), `redirect_url` mit http-Adresse im Stand-WLAN angenommen. Testkarten: [SumUp Testing](https://developer.sumup.com/online-payments/testing/), z. B. 4200 0000 0000 0091 ohne Rückfrage.
+- **Sandbox-Probe 2026-12-16** (Laptop, Sandbox-Konto): Anlegen ohne Freischaltung (201, `merchant_sandbox: true`), `DELETE` setzt `EXPIRED` (danach weiter abrufbar), `redirect_url` mit http-Adresse im Stand-WLAN angenommen. Apple Pay mit echten Karten lehnt die Sandbox ab (Checkout danach `FAILED`, ein weiterer Versuch auf derselben Seite bleibt möglich; die App wertet `FAILED` deshalb nicht als endgültig). Onlinezahlungen stehen mit `payment_type` ECOM auch in `/v2.1/merchants/{code}/transactions/history`; der Terminal-Abgleich übergeht sie. Testkarten: [SumUp Testing](https://developer.sumup.com/online-payments/testing/), z. B. 4200 0000 0000 0091 ohne Rückfrage.
 
 ## Noch nicht enthalten
 

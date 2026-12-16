@@ -130,7 +130,10 @@ function createSumUp({ apiUrl = 'https://api.sumup.com', apiKey = '', merchantCo
       return ((d && d.items) || []).map((t) => ({
         transactionId: t.id || '', transactionCode: t.transaction_code || '', clientTransactionId: t.client_transaction_id || '', status: String(t.status || '').toUpperCase(),
         amountCents: Math.round((Number(t.amount) || 0) * 100), timestamp: t.timestamp || '', type: String(t.type || 'PAYMENT').toUpperCase(),
-      })).filter((t) => t.type === 'PAYMENT');
+        paymentType: String(t.payment_type || '').toUpperCase(),
+      // Onlinezahlungen (Bezahlen am Handy, payment_type ECOM) stehen auch in dieser Liste (Sandbox 2026-12-16)
+      // und gehören nie zu einem Terminal-Vorgang
+      })).filter((t) => t.type === 'PAYMENT' && t.paymentType !== 'ECOM');
     },
     // Bezahlen am Handy (Hosted Checkout, seit 1.25.0): SumUp zeigt die Bezahlseite (https, Apple Pay,
     // Google Pay, Karte). Der Stand-Server fragt das Ergebnis selbst ab, ein Rückruf ist nicht nötig.

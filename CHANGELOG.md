@@ -10,6 +10,7 @@ Bezahlen am Handy (Max 2026-12-16 per Karte „Sandbox-Probe, dann bauen“).
 - **Bar:** „📱 am Handy bezahlt“, Hinweis bei offener Bezahlseite. Terminal, „Karte anderes Gerät“, „Erlassen“ und Storno schließen die Bezahlseite; ist schon am Handy bezahlt, startet das Terminal nicht. Lässt sich die Seite nicht schließen und der Gast zahlt doppelt, zeigt die Bar „Zusätzlich am Handy bezahlt“ zum Erstatten.
 - **Pfand** über SumUp zurück wie beim Terminal (Zahlart `sumup_online`). Umsatz-Export: „Karte online (SumUp, Handy)“ mit Checkout-ID.
 - Sandbox-Probe 2026-12-16 (Laptop): Anlegen ohne Freischaltung, Schließen (DELETE → EXPIRED), redirect_url mit http-Adresse angenommen.
+- Der Abgleich nach einem unklaren Terminal-Start übergeht Onlinezahlungen (`payment_type` ECOM), die SumUp in derselben Zahlungsliste führt (Sandbox 2026-12-16).
 - **Behoben:** „Pfand spenden“ ging beim Speichern in der Administration verloren (seit 1.17.0 nur über Datenimport wirksam).
 - Neue Tests `test/onlinezahlung.test.js` und `test/e2e.onlinezahlung.browser.js`, nachgebaute SumUp-API um Checkouts erweitert.
 
