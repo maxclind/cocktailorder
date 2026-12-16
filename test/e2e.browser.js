@@ -19,7 +19,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
   fs.mkdirSync(shots, { recursive: true });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-e2e-'));
   const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'messe-admin-2026', barPassword: 'messe-bar-2026', log: () => {} });
-  await seedDemoEvent(app.repo);
+  { const ev = await seedDemoEvent(app.repo); ev.settings.workflow = 'full'; await app.repo.saveEvent(ev); } // ausführlicher Ablauf mit „Übernehmen“
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const browser = await playwright.chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});

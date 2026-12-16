@@ -2489,6 +2489,8 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
     const body = await readJson(req, limits.importBytes);
     if (!body || !body.event || !Array.isArray(body.event.drinks)) throw new HttpError(400, 'Keine gültige Exportdatei.');
     const settings = { ...D.emptyEvent().settings, ...body.event.settings };
+    // Ältere Exportdateien ohne Ablauf behalten den damaligen Standard (ausführlich)
+    if (!body.event.settings || !body.event.settings.workflow) settings.workflow = 'full';
     if (!Array.isArray((body.event.settings || {}).priorityGroups)) delete settings.priorityGroups; // altes Format → umwandeln
     if (!(body.event.settings || {}).features) delete settings.features; // aus dem Inhalt ableiten
     const ev = D.duplicateEvent({ ...D.emptyEvent(), ...body.event, settings }, body.name || `${body.event.name} (Import)`);

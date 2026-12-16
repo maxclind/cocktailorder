@@ -856,7 +856,7 @@ test('Einfacher Ablauf: Fertig/Ausgegeben bzw. direkt Ausgegeben', async (t) => 
   const staff = client(base);
   await staff('POST', '/api/login', { password: 'admin-geheim-1' });
   let ev = (await staff('GET', `/api/admin/events/${await app.repo.getActiveEventId()}`)).data.event;
-  assert.equal((await staff('GET', '/api/bar/state')).data.event.workflow, 'full');
+  assert.equal((await staff('GET', '/api/bar/state')).data.event.workflow, 'simple'); // Standard für neue Veranstaltungen seit 1.24.1
   let r = await staff('PUT', `/api/admin/events/${ev.id}`, { rev: ev.rev, settings: { workflow: 'quatsch' } });
   assert.equal(r.data.event.settings.workflow, 'full');
   ev = r.data.event;

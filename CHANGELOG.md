@@ -14,6 +14,9 @@ Bezahlen am Handy (Max 2026-12-16 per Karte „Sandbox-Probe, dann bauen“).
 - **Behoben:** „Pfand spenden“ ging beim Speichern in der Administration verloren (seit 1.17.0 nur über Datenimport wirksam).
 - Neue Tests `test/onlinezahlung.test.js` und `test/e2e.onlinezahlung.browser.js`, nachgebaute SumUp-API um Checkouts erweitert.
 
+## 1.24.1 – 2026-12-16
+- **Neue Veranstaltungen starten mit dem einfachen Ablauf an der Bar** (2 Tipps: Fertig, Ausgegeben). Max 2026-12-16 per Karte, Anlass war die Frage aus der Führung, wozu „Übernehmen“ gut ist. Bestehende Veranstaltungen behalten ihren Ablauf; Exportdateien ohne Angabe werden mit dem ausführlichen Ablauf importiert wie bisher. Umschalten weiter unter Grunddaten → „Ablauf an der Bar“.
+
 ## 1.24.0 – 2026-12-16
 Punkte aus der gemeinsamen Führung am 2026-12-14 (Max 2026-12-16 per Karte „Führungsnotizen umsetzen“).
 - **Gäste-iPad, Bestätigung beginnt oben:** Nach „Jetzt bestellen“ blieb die Scrollstelle des Warenkorbs stehen, man sah zuerst einen QR-Code statt der Bestellnummer.

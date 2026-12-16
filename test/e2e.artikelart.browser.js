@@ -27,6 +27,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
   ev.settings.maxItemsPerOrder = 1; // Einzelbestellung ohne Warenkorb
   ev.settings.mobileOrdering = true;
   ev.status = 'open';
+  ev.settings.workflow = 'full'; // Ablauf mit „Abholbereit“
   await app.repo.saveEvent(ev);
   await app.repo.setActiveEventId(ev.id);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
