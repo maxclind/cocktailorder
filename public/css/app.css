@@ -455,3 +455,16 @@ table.t th { background: #f6f7f4; font-size: .85rem; }
 .fb-actions { display: flex; justify-content: flex-end; gap: .5rem; }
 @media print { .fb-tab, .fb-overlay { display: none !important; } }
 .fb-hint { margin: 0; }
+
+/* Kiosk: „Noch da?“ kurz vor dem automatischen Rücksprung */
+.still-there { position: fixed; inset: 0; z-index: 900; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .45); padding: 1rem; }
+.still-there .card { max-width: 520px; width: 100%; text-align: center; padding: 2rem 1.5rem; }
+.still-there .still-title { font-size: 2.2rem; font-weight: 800; margin: 0 0 .5rem; }
+.still-there p { font-size: 1.2rem; }
+/* Bezahlhinweis für Gäste */
+.pay-hint-confirm { font-size: 1.15rem; margin: .75rem auto; max-width: 640px; padding: .6rem .9rem; border-radius: 12px; background: var(--warn-soft); color: var(--warn); }
+/* Administration: welche Veranstaltung gerade bearbeitet wird */
+tr.row-editing td { background: var(--warn-soft); }
+.pill-edit { background: #e4deff; color: #3b2a85; }
+.editing-banner { margin: 0 0 1rem; }
+.editing-banner .btn { margin-left: .5rem; }

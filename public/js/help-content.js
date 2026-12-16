@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.23.0',
+    version: '1.24.0',
     topics: [
       {
         id: 'start',
@@ -53,6 +53,14 @@ Ganz oben unter „Grunddaten & Einstieg“ legst du fest, welche Möglichkeiten
 
 Was aus ist, verschwindet aus Navigation, Formularen, Bar und Auswertung. Eingetragene Daten bleiben erhalten und sind beim Wiedereinschalten wieder da. Neue Veranstaltungen starten mit allem aus; ältere bekommen die Schalter passend zu dem, was schon eingerichtet war.
 
+## Welche Veranstaltung bearbeite ich?
+Zwei Dinge sind zu unterscheiden: **„aktiv auf den Geräten“** ist die Veranstaltung, die Gäste-iPads, Handys, Bar und Monitor zeigen. **„Wird gerade bearbeitet“** ist die, die links in der Administration offen ist. Das kann eine andere sein. Ist die bearbeitete nicht aktiv, steht über jedem Bereich ein gelber Hinweis mit den Knöpfen „Zur aktiven“ und „Diese auf Geräten aktivieren“. In der Liste der Veranstaltungen ist die bearbeitete Zeile markiert.
+
+## Rücksprung am Gäste-iPad
+- **Nach der Bestätigung** (Standard 45 Sekunden): Die Zeit läuft ab der letzten Berührung. Wer liest, scrollt oder etwas antippt, bleibt auf der Seite.
+- **Auf der Karte** (Standard 120 Sekunden): zurück zum Start, wenn so lange niemand etwas angetippt hat.
+- In beiden Fällen erscheint 10 Sekunden vorher groß **„Noch da?“** mit dem Knopf **„Ich lese noch“**.
+
 ## Reihenfolge
 - **Grunddaten & Einstieg:** Name, Gastgeberzeile, Präfix der Bestellnummer, Rücksprungzeiten des iPads, Ablauf an der Bar und was das iPad vor der Karte zeigt (Text, Bild oder Video).
 - **1. Organisationen:** wer am Stand dabei ist, mit Logo und Website.
@@ -80,13 +88,13 @@ Unter „Drinks & Kategorien“ unten:
 
 ## Ablauf an der Bar
 Einstellbar unter Grunddaten („Ablauf an der Bar“), jederzeit änderbar:
-- **Ausführlich (3 Tipps):** Übernehmen, Abholbereit, Ausgegeben. Gut, wenn eine Person mixt und eine andere ausgibt.
+- **Ausführlich (3 Tipps):** Übernehmen, Abholbereit, Ausgegeben. Gut, wenn mehrere mixen: „Übernehmen“ zeigt den anderen, wer welchen Drink macht. „Abholbereit“ geht auch direkt, ohne zu übernehmen.
 - **Einfacher Ablauf (2 Tipps):** Fertig (ruft die Nummer auf dem Monitor auf), Ausgegeben.
 - **Sehr einfach (1 Tipp):** nur Ausgegeben, wenn der Gast an der Theke wartet. Der Monitor zeigt dann keine Abholnummern.
 
 ## Tabs
 - **Zubereitung:** neue und laufende Bestellungen mit Rezept.
-- **Ausgabe:** abholbereite Bestellungen. Bei der Übergabe den grünen Sponsortext sagen, so hat ihn auch der Gast gesehen.
+- **Ausgabe:** abholbereite Bestellungen. Den Sponsor nennst du bei der Übergabe einfach so („geht aufs Haus, gesponsert von …“). Die Barkarte zeigt den Satz nicht, um Platz zu sparen.
 - **Alle offenen, Verlauf:** Überblick, Storno und Storno zurücknehmen.
 - **Verfügbarkeit:** Drink ausverkauft, Restbestand, **Annahme pausieren** (Gäste sehen den Pausentext) und Handybestellung an/aus.
 
@@ -163,6 +171,9 @@ Mit der Grundentscheidung **Rabatte für bevorzugte Gruppen** hat jede Gruppe ei
 - **QR-Code „Bestellung am Handy verfolgen“:** steht auf der Bestätigung am Gäste-iPad. Wer ihn scannt, sieht den Status seiner iPad-Bestellung am Handy. Das geht auch, wenn die Handybestellung aus ist. Der Code führt zur öffentlichen Adresse, sonst zur WLAN-Adresse, sonst zur Adresse des iPads.
 - **Adresse der Bestellseite:** muss auf **/m** enden, z. B. „http://192.168.1.10:8080/m“ bzw. „https://drinks.example.org/m“. Ohne /m führen Verfolgen-QR, persönliche Links und Gruppenlinks auf die Geräteauswahl; die Prüfung vor dem Öffnen warnt dann.
 - **Poster:** druckbare Seite mit WLAN- und Bestell-QR-Code.
+- **Gäste-iPad-Seite auf einem Handy:** Wer /kiosk am Handy öffnet, sieht unter dem Verfolgen-QR-Code zusätzlich **„Auf diesem Handy öffnen“**. Für Gäste am eigenen Handy ist aber /m gedacht.
+- **Warenkorb am Handy** übersteht Neuladen. Fehlt ein Artikel beim Absenden (nicht mehr im Angebot), sagt die Seite das, statt ihn still wegzulassen.
+- **Im Stand-WLAN (http)** funktionieren die Kopieren-Knöpfe (IBAN, Verwendungszweck) über einen Ersatzweg; die übliche Zwischenablage gibt es im Browser nur über https.
 
 ## Signalton am Handy
 Wird eine Bestellung abholbereit, zeigt das Handy das groß an, spielt einen Signalton und vibriert (nur Android). Das klappt nur, solange die Bestellseite offen und der Bildschirm an ist; bei gesperrtem Handy kommt nichts an. Browser spielen Ton erst nach einem Antippen ab: Wer am Handy bestellt hat, hat schon getippt. Wer per QR-Code vom iPad kommt, tippt „🔔 Ton einschalten“. Beim iPhone ist der Ton stumm, wenn der Stummschalter an ist.`,
@@ -235,13 +246,16 @@ Preise, Verkäufer und Bezahlung erscheinen erst, wenn unter „Grunddaten“ **
 ## Kartenzahlung mit SumUp Solo
 - Der SumUp-Zugang wird beim Start des Servers gesetzt (SUMUP_API_KEY und SUMUP_MERCHANT_CODE, oder SUMUP_ACCOUNTS je Verkäufer), nie in der Administration. Anleitung: docs/SUMUP.md.
 - Terminal koppeln: Am Solo Menü → Verbindungen → API → Verbinden, den Code unter „Kartenterminals (SumUp Solo)“ eintragen. Jedes Terminal kassiert für einen Verkäufer (oder alle) und optional eine Station.
+- **Mehrere Terminals:** Die Bar zeigt je passendem Terminal einen Knopf mit seinem Namen. Unter „Verfügbarkeit“ → **Kartenterminal an diesem Gerät** merkt sich ein Bar-iPad „sein“ Terminal; dann erscheint dort nur dessen Knopf (passt es nicht zum Verkäufer der Bestellung, wieder alle passenden). Zum Testen lassen sich in der Sandbox mehrere virtuelle Solos koppeln.
+- **Virtuelles Solo (Sandbox):** ist nur „online“, solange virtual-solo.sumup.com in einem Browser offen ist. Sonst meldet die Bar „Das Terminal ist offline“.
 - An der Bar: **💳 Karte am Terminal**, der Betrag erscheint auf dem Solo. Nach der Zahlung steht die Bestellung von selbst auf „bezahlt“. In SumUp steht bei jeder Zahlung die Bestellnummer mit den Artikeln und Preisen. Abgelehnt oder ohne Karte nach 2,5 Minuten: „fehlgeschlagen“, neu starten oder an einem anderen Kartengerät kassieren und **Karte anderes Gerät** tippen.
 - Server und Terminal brauchen Internet. Ohne Internet kassiert die Bar an einem anderen Kartengerät (z. B. SumUp-App) und tippt **Karte anderes Gerät**.
 - **Artikel verschiedener Verkäufer in einer Bestellung** (z. B. an der Theke): Kassieren alle Verkäufer über ein gemeinsames SumUp-Konto (SUMUP_API_KEY), geht das am Terminal ohne festen Verkäufer („alle Verkäufer“). Haben Verkäufer eigene Konten (SUMUP_ACCOUNTS), zeigt die Bar den Hinweis, je Verkäufer am eigenen Kartengerät zu kassieren und dann **Karte anderes Gerät** zu tippen.
 
 ## An der Bar
 Ist die Bezahlung eingeschaltet, zeigt jede kostenpflichtige Bestellung Betrag und Zahlstatus:
-- **💳 Karte bezahlt** (bzw. **Karte anderes Gerät** neben dem SumUp-Terminal, mit kurzer Rückfrage „Ja, bezahlt“): Der Gast hat an einem Kartengerät bezahlt. Kein Bargeld annehmen.
+- **💳 Karte bezahlt** (bzw. **Karte anderes Gerät** neben dem SumUp-Terminal, mit kurzer Rückfrage „Ja, bezahlt“): Der Gast hat an einem Kartengerät bezahlt. Kein Bargeld annehmen. Mit Pfand sagt die Rückfrage dazu: Die Rückgabe wird weiter der Bestellung zugeordnet, das Pfand aber nicht aus der App erstattet, sondern am selben Kartengerät, dann in der Bar festhalten.
+- **Gäste** sehen im Warenkorb und auf der Bestätigung, dass an der Theke am Kartenterminal bezahlt wird, nicht am iPad oder Handy.
 - **Ausgegeben** ist ausgegraut („Erst bezahlen lassen“), solange eine Bestellung mit Preis noch nicht bezahlt ist.
 - **Erlassen:** Der Gast bekommt den Artikel gratis, z. B. ohne Karte. Das ist kein Umsatz.
 - **Geld erstattet? Festhalten …:** Erst das Geld im SumUp-Konto (bei SumUp-Terminal-Zahlungen unter Transaktionen → Erstatten) oder am Kartengerät zurückbuchen, dann hier mit eigenem Grund festhalten. Die App bucht dabei selbst nichts zurück, nur das Pfand geht per Knopf über SumUp. Mit dem SumUp-Terminal bezahlte Bestellungen lassen sich nicht „zurück auf offen“ setzen. Eine erfasste Erstattung bleibt bestehen, auch wenn SumUp die Zahlung danach noch einmal meldet.
@@ -285,7 +299,7 @@ Beide Dateien nach jeder Veranstaltung an die Buchhaltung beider Verkäufer gebe
         text: `Mit dem Schalter **Cocktailmaschine und Zutatenbestand** in den Grunddaten erscheint der Bereich „Maschine & Zutaten“. Er bereitet die Anbindung einer CocktailBerry-Maschine vor und funktioniert auch ohne Maschine: Bestand pro Zutat, Größe und Stärke für Gäste und die Rangliste.
 
 ## Anbindung
-- **Keine Maschine:** Die Bar mixt von Hand.
+- **Keine Maschine:** Die Bar mixt von Hand. Die Bar zeigt dann keine Maschinenanzeige (früher stand dort „offline“), nur Bestandswarnungen.
 - **Nachgebaute Maschine:** Ein Simulator im Server mixt jeden Auftrag in einigen Sekunden. Damit lassen sich Warteschlange, Glaserkennung und Fehler am Stand üben. An der Bar gibt es Knöpfe „Glas wegnehmen“, „Ausfall“ und „Nächster Drink scheitert“.
 - **CocktailBerry-Addon:** Ein kleines Programm auf der Maschine holt Aufträge hier ab und meldet den Fortschritt. Es braucht den Schlüssel MACHINE_TOKEN (Einrichtung in docs/MASCHINE.md).
 - **Direkt:** Die App spricht die Schnittstelle der Maschine an (Adresse eintragen, Passwort als COCKTAILBERRY_PASSWORD). Noch nicht mit echter Maschine geprüft.

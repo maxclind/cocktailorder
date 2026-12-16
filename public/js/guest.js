@@ -12,6 +12,7 @@
   const CLIENT_KEY = 'cb.clientId';
   const MEMBER_KEY = 'cb.member';
   const GROUP_KEY = 'cb.guestGroup';
+  const CART_KEY = 'cb.cart'; // Handy: Warenkorb übersteht Neuladen
   const app = document.getElementById('app');
 
   const state = {
@@ -30,7 +31,7 @@
     countdown: 0,
     member: MODE === 'mobile' ? loadJson(MEMBER_KEY) : null, // { code, firstName, drinksPerOrder, left }
     extraItems: [], // weitere Drinks einer Mitgliederbestellung (für Gäste)
-    cart: [], // Warenkorb bei mehreren Artikeln pro Bestellung: [{ id, choice }]
+    cart: MODE === 'mobile' ? (loadJson(CART_KEY) || []) : [], // Warenkorb bei mehreren Artikeln pro Bestellung: [{ id, choice }]
     memberError: '',
     group: MODE === 'mobile' ? loadJson(GROUP_KEY) : null, // { code, name, label, welcomeText, from, until }
     clockOffset: 0, // Serverzeit - Gerätezeit
@@ -499,7 +500,7 @@
         return html`<li class="cart-line"><div><strong>${d.name}</strong>${label ? html` <span class="choice-text">${label}</span>` : ''}${d.soldOut ? html` <span class="pill pill-danger">ausverkauft</span>` : ''}<div class="small muted">${d.priceText || d.depositText ? [priceTextOf(d), d.volume, d.depositText].filter(Boolean).join(' · ') : d.sponsorLine}</div></div>
           <button type="button" class="btn btn-sm btn-ghost" data-act="cart-remove" data-index="${i}" aria-label="${d.name} entfernen">Entfernen</button></li>`;
       })}</ul>
-      ${total ? html`<p class="cart-total">Zu zahlen: <strong>${money(total)}</strong><br><span class="small muted">Bezahlt wird an der Theke, nur mit Karte oder Handy.</span>${state.cart.some((x) => (drinkById(x.id) || {}).depositCents > 0) ? html`<br><span class="small muted deposit-hint">♻️ Pfand gibt es nur auf die Karte zurück, mit der bezahlt wurde. Die Gutschrift kann einige Tage dauern.</span>` : ''}</p>` : ''}
+      ${total ? html`<p class="cart-total">Zu zahlen: <strong>${money(total)}</strong><br><span class="small muted pay-hint">💳 Bezahlt wird nicht hier, sondern an der Theke am Kartenterminal (Karte oder Handy), kein Bargeld.</span>${state.cart.some((x) => (drinkById(x.id) || {}).depositCents > 0) ? html`<br><span class="small muted deposit-hint">♻️ Pfand gibt es nur auf die Karte zurück, mit der bezahlt wurde. Die Gutschrift kann einige Tage dauern.</span>` : ''}</p>` : ''}
       <form id="orderForm" class="stack" style="margin-top:1rem" autocomplete="off">
         <div class="field">
           <label for="callName">Wie dürfen wir dich bei der Abholung rufen?</label>
@@ -583,7 +584,7 @@
       <p style="font-size:1.6rem;font-weight:800;margin:.25rem 0">${d.name}</p>
       ${choiceLabel(d) ? html`<p class="choice-text" style="font-size:1.2rem;margin:0 0 .5rem">${choiceLabel(d)}</p>` : ''}
       ${sponsorBlock(d, { big: true })}
-      ${d.priceText || d.depositText ? html`<p class="cart-total">Zu zahlen: <strong>${d.priceCents ? money(payPrice(d) + (d.depositCents || 0)) : d.depositText}</strong>${d.priceCents && d.depositCents ? html` <span class="small muted">(${money(payPrice(d))} + ${money(d.depositCents)} Pfand)</span>` : ''}${discountOf(d) ? html` <span class="small muted discount-hint">statt ${d.priceText}, ${discountOf(d).label}</span>` : ''}${d.volume ? html` <span class="small muted">· ${d.volume}</span>` : ''}<br><span class="small muted">Bezahlt wird an der Theke, nur mit Karte oder Handy.</span>${d.depositCents > 0 ? html`<br><span class="small muted deposit-hint">♻️ Pfand gibt es nur auf die Karte zurück, mit der bezahlt wurde. Die Gutschrift kann einige Tage dauern.</span>` : ''}</p>` : ''}
+      ${d.priceText || d.depositText ? html`<p class="cart-total">Zu zahlen: <strong>${d.priceCents ? money(payPrice(d) + (d.depositCents || 0)) : d.depositText}</strong>${d.priceCents && d.depositCents ? html` <span class="small muted">(${money(payPrice(d))} + ${money(d.depositCents)} Pfand)</span>` : ''}${discountOf(d) ? html` <span class="small muted discount-hint">statt ${d.priceText}, ${discountOf(d).label}</span>` : ''}${d.volume ? html` <span class="small muted">· ${d.volume}</span>` : ''}<br><span class="small muted pay-hint">💳 Bezahlt wird nicht hier, sondern an der Theke am Kartenterminal (Karte oder Handy), kein Bargeld.</span>${d.depositCents > 0 ? html`<br><span class="small muted deposit-hint">♻️ Pfand gibt es nur auf die Karte zurück, mit der bezahlt wurde. Die Gutschrift kann einige Tage dauern.</span>` : ''}</p>` : ''}
       ${privileged() ? html`<p class="member-note">★ ${accGroup().name}: Wir bereiten deine Bestellung bevorzugt zu.</p>${renderExtraDrinks(d)}` : ''}
       <form id="orderForm" class="stack" style="margin-top:1.25rem" autocomplete="off">
         <div class="field">
@@ -648,12 +649,13 @@
         ? html`<p class="small muted sound-note">🔔 Ton ist an. Lass diese Seite offen und den Bildschirm an, dann meldet sich dein Handy, sobald ${whatLower} abholbereit ${isAre}.</p>`
         : html`<p class="sound-note"><button class="btn btn-lg" data-act="sound-on">🔔 Ton einschalten</button><span class="small muted" style="display:block;margin-top:.4rem">Dann meldet sich dein Handy mit einem Signalton, sobald ${whatLower} abholbereit ${isAre}. Seite bitte offen lassen.</span></p>`) : ''}
       <p class="muted" style="font-size:1.1rem">${e.texts.pickupHint}</p>
+      ${o.payment && o.payment.amountCents > 0 && !['paid', 'waived', 'free', 'refunded'].includes(o.payment.status) && o.status !== 'cancelled' ? html`<p class="pay-hint pay-hint-confirm">💳 Bitte an der Theke mit Karte oder Handy bezahlen: <strong>${money(o.payment.amountCents)}</strong></p>` : ''}
       ${MODE === 'mobile' && o.receiptUrl && (o.depositOpenUnits > 0 || o.depositHeldUnits > 0) ? html`<div class="card deposit-card"><strong>♻️ Pfand zurückholen</strong>${depositQr({ key: o.idempotencyKey, picked: o.status === 'picked_up', held: o.depositHeldUnits || 0, requested: o.depositRequestUnits, number: o.number, receiptUrl: o.receiptUrl, units: o.depositOpenUnits, returns: o.depositReturns, donations: o.depositDonations, currency: o.payment.currency })}<p class="small muted" style="margin:0">Becher zur Bar bringen und diesen Code zeigen. Du findest ihn später oben unter „Pfand zurückholen“. Das Pfand kommt auf die Karte zurück.</p></div>` : ''}
       ${MODE === 'mobile' && o.receiptUrl && !(o.depositOpenUnits > 0) && ((o.depositReturns || []).length || (o.depositDonations || []).length) ? html`<div class="card deposit-card">${depositQr({ number: o.number, receiptUrl: o.receiptUrl, units: 0, returns: o.depositReturns, donations: o.depositDonations, currency: o.payment.currency })}</div>` : ''}
       ${MODE === 'mobile' && o.receiptUrl ? html`<p><a class="btn" href="${o.receiptUrl}" target="_blank" rel="noopener">🧾 Beleg ansehen</a></p>` : ''}
       ${o.member ? html`<p class="member-note">★ Mitgliederbestellung: Du bist an der Bar vorgezogen. Danke, dass du dabei bist!</p>` : ''}
       ${o.test ? html`<p class="pill pill-warn">Testbestellung</p>` : ''}
-      ${MODE === 'kiosk' && e.trackOnPhone && o.idempotencyKey && o.status !== 'cancelled' ? html`<div class="card offer track-phone" data-track="${trackLink(o)}" style="max-width:640px;margin:1.5rem auto 0;text-align:left"><img class="qr" src="${qrUrl(trackLink(o))}" alt="QR-Code: Bestellung am Handy verfolgen"><div><strong>📱 Bestellung am Handy verfolgen${o.payment && o.payment.amountCents > 0 && e.drinks.some((d) => d.depositCents > 0 && o.lines.some((l) => l.itemId === d.id)) ? ' und Pfand-Code mitnehmen' : ''}</strong><p class="small muted" style="margin:.3rem 0 0">Scannen und die Seite offen lassen: Dein Handy meldet sich mit einem Signalton, sobald ${o.number} abholbereit ist.</p></div></div>` : ''}
+      ${MODE === 'kiosk' && e.trackOnPhone && o.idempotencyKey && o.status !== 'cancelled' ? html`<div class="card offer track-phone" data-track="${trackLink(o)}" style="max-width:640px;margin:1.5rem auto 0;text-align:left"><img class="qr" src="${qrUrl(trackLink(o))}" alt="QR-Code: Bestellung am Handy verfolgen"><div><strong>📱 Bestellung am Handy verfolgen${o.payment && o.payment.amountCents > 0 && e.drinks.some((d) => d.depositCents > 0 && o.lines.some((l) => l.itemId === d.id)) ? ' und Pfand-Code mitnehmen' : ''}</strong><p class="small muted" style="margin:.3rem 0 0">Scannen und die Seite offen lassen: Dein Handy meldet sich mit einem Signalton, sobald ${o.number} abholbereit ist.</p>${phoneSized() ? html`<p style="margin:.5rem 0 0"><a class="btn btn-sm" href="${trackLink(o)}">Auf diesem Handy öffnen</a></p>` : ''}</div></div>` : ''}
       ${o.status !== 'cancelled' ? renderDonation(o) : ''}
       ${offers.length ? html`<h3 style="margin-top:2rem">Magst du noch mehr erfahren? Ganz freiwillig:</h3>
         <div class="offers">${offers.map((of) => {
@@ -667,7 +669,7 @@
           <button class="btn btn-lg" data-act="more-time">Mehr Zeit</button>` : ''}
         ${MODE === 'mobile' && ['picked_up', 'cancelled'].includes(o.status) ? html`<button class="btn btn-primary btn-lg" data-act="done">Neue Bestellung</button>` : ''}
       </div>
-      ${MODE === 'kiosk' ? html`<p class="countdown">Diese Ansicht schließt sich in <span id="cd">${state.countdown}</span> Sekunden.</p>` : ''}
+      ${MODE === 'kiosk' ? html`<p class="countdown">Diese Ansicht schließt sich in <span id="cd">${state.countdown}</span> Sekunden, wenn niemand etwas antippt.</p>` : ''}
     </div></main>`;
   }
 
@@ -727,6 +729,7 @@
   ['pointerup', 'pointercancel'].forEach((ty) => window.addEventListener(ty, () => setTimeout(releasePress, 0), { capture: true, passive: true }));
 
   function render() {
+    if (MODE === 'mobile') saveJson(CART_KEY, state.cart.length ? state.cart : null);
     if (pressing) { renderWaiting = true; return; }
     let out = '';
     switch (state.screen) {
@@ -790,6 +793,13 @@
   async function submitCart() {
     const items = state.cart.filter((x) => drinkById(x.id));
     if (!items.length) return;
+    if (items.length < state.cart.length) {
+      // Ein Artikel ist inzwischen nicht mehr im Angebot: nie still weglassen, sondern sagen
+      state.cart = items;
+      state.error = 'Ein Artikel aus deinem Warenkorb ist gerade nicht mehr zu haben und wurde entfernt. Bitte prüf deine Bestellung und tipp dann noch einmal auf „Jetzt bestellen“.';
+      render();
+      return;
+    }
     state.submitting = true;
     state.error = '';
     const attempt = {
@@ -896,6 +906,7 @@
     state.extraItems = [];
     startCountdown();
     render();
+    window.scrollTo(0, 0); // Bestätigung beginnt oben, nicht an der Scrollstelle des Warenkorbs
   }
 
   // Handy: Bestellung vom iPad verfolgen (/m?bestellung=SCHLÜSSEL aus dem QR-Code der iPad-Bestätigung)
@@ -1036,21 +1047,63 @@
   // -------------------------------------------------------------------------
   // Kiosk-Rücksprung
 
+  // Bestätigung: Die Zeit läuft ab der letzten Berührung. Die letzten Sekunden fragt ein
+  // großer Hinweis „Noch da?“, ein Tipp darauf (oder irgendwo) lässt die Seite stehen.
+  const WARN_SECONDS = 10;
+  let countdownBase = 45;
+  let idleWarnTimer = null;
+  let stillEl = null;
+
+  function phoneSized() {
+    return window.matchMedia && window.matchMedia('(max-width: 600px)').matches;
+  }
+
+  function showStillThere(n) {
+    if (n > WARN_SECONDS || n <= 0) { hideStillThere(); return; }
+    if (!stillEl) {
+      stillEl = document.createElement('div');
+      stillEl.className = 'still-there';
+      stillEl.setAttribute('role', 'alertdialog');
+      stillEl.innerHTML = '<div class="card"><p class="still-title">Noch da?</p><p>Zurück zum Start in <strong data-n></strong> Sekunden.</p><button class="btn btn-primary btn-xl" type="button">Ich lese noch</button></div>';
+      document.body.appendChild(stillEl);
+    }
+    stillEl.querySelector('[data-n]').textContent = n;
+  }
+
+  function hideStillThere() {
+    if (stillEl) { stillEl.remove(); stillEl = null; }
+  }
+
   function startCountdown(seconds) {
     clearInterval(countdownTimer);
     if (MODE !== 'kiosk') return;
-    state.countdown = seconds || ev().kioskResetSeconds || 45;
+    countdownBase = seconds || ev().kioskResetSeconds || 45;
+    state.countdown = countdownBase;
     countdownTimer = setInterval(() => {
       state.countdown -= 1;
       const el = document.getElementById('cd');
       if (el) el.textContent = state.countdown;
+      showStillThere(state.countdown);
       if (state.countdown <= 0) resetKiosk();
     }, 1000);
+  }
+
+  // Jede Berührung auf der Bestätigung setzt die Zeit zurück
+  function touchCountdown() {
+    if (MODE !== 'kiosk' || state.screen !== 'confirm') return;
+    if (state.countdown < countdownBase) {
+      state.countdown = countdownBase;
+      const el = document.getElementById('cd');
+      if (el) el.textContent = state.countdown;
+    }
   }
 
   function resetKiosk() {
     if (state.pending) return; // nie eine mögliche Bestellung automatisch verwerfen
     clearInterval(countdownTimer);
+    clearTimeout(idleTimer);
+    clearInterval(idleWarnTimer);
+    hideStillThere();
     state.order = null;
     state.modal = null;
     state.callName = MODE === 'mobile' && state.member && acc() === state.member ? state.member.firstName || '' : '';
@@ -1066,12 +1119,26 @@
 
   function bumpIdle() {
     clearTimeout(idleTimer);
+    clearInterval(idleWarnTimer);
+    hideStillThere();
     if (MODE !== 'kiosk' || !ev()) return;
+    touchCountdown();
     if (!['menu'].includes(state.screen)) return;
+    // Karte: nach soundso vielen Sekunden ohne Eingabe erst fragen, dann zurück zum Start
+    const total = ev().idleResetSeconds || 120;
     idleTimer = setTimeout(() => {
       if (state.submitting || state.pending) return;
-      resetKiosk();
-    }, (ev().idleResetSeconds || 120) * 1000);
+      let n = Math.min(WARN_SECONDS, total);
+      showStillThere(n);
+      idleWarnTimer = setInterval(() => {
+        n -= 1;
+        showStillThere(n);
+        if (n <= 0) {
+          clearInterval(idleWarnTimer);
+          if (!state.submitting && !state.pending && state.screen === 'menu') resetKiosk();
+        }
+      }, 1000);
+    }, Math.max(0, total - WARN_SECONDS) * 1000);
   }
 
   // -------------------------------------------------------------------------
@@ -1112,7 +1179,7 @@
     if (act === 'pfand') { state.modal = { type: 'pfand' }; render(); refreshDeposits(); return; }
     if (act === 'privacy') { state.modal = { type: 'privacy', returnTo: state.modal || null }; render(); return; }
     if (act === 'menu') { state.screen = 'menu'; render(); bumpIdle(); return; }
-    if (t.dataset.copy) { navigator.clipboard.writeText(t.dataset.copy).then(() => CB.toast('Kopiert.', 'success', 2000), () => CB.toast('Kopieren nicht möglich. Bitte markieren und kopieren.', 'error')); return; }
+    if (t.dataset.copy) { CB.copy(t.dataset.copy).then(() => CB.toast('Kopiert.', 'success', 2000), () => CB.toast('Kopieren nicht möglich. Bitte markieren und kopieren.', 'error')); return; }
     if (act === 'member-enter') { state.modal = { type: 'member' }; state.memberError = ''; render(); setTimeout(() => { const i = document.getElementById('memberCode'); if (i) i.focus(); }, 50); return; }
     if (act === 'member-logout') { state.member = null; saveJson(MEMBER_KEY, null); state.callName = ''; render(); return; }
     if (act === 'intro') { resetKiosk(); return; }

@@ -23,6 +23,7 @@
     knownIds: null,
     sound: localStorage.getItem('cb.bar.sound') === '1',
     stationFilter: localStorage.getItem('cb.bar.stationFilter') || '',
+    myTerminal: localStorage.getItem('cb.bar.terminal') || '',
   };
   stationInput.value = localStorage.getItem('cb.bar.station') || '';
   stationInput.addEventListener('change', () => localStorage.setItem('cb.bar.station', stationInput.value.trim()));
@@ -125,7 +126,10 @@
     const st = new Set(o.lines.map((l) => l.stationId || 'bar'));
     const bySeller = all.filter((r) => !r.sellerOrgId || (sellers.length === 1 && r.sellerOrgId === sellers[0]));
     const atStation = bySeller.filter((r) => !r.stationId || st.has(r.stationId));
-    return atStation.length ? atStation : bySeller;
+    const fit = atStation.length ? atStation : bySeller;
+    // Dieses Bar-Gerät hat „sein“ Terminal: dann nur dessen Knopf, sofern es passt
+    const mine = fit.find((r) => r.id === state.myTerminal);
+    return mine ? [mine] : fit;
   }
 
   function paymentRow(o) {
@@ -175,7 +179,7 @@
       ${!active && p.status === 'paid' ? html`<div class="small pay-error">Storniert, aber bezahlt: Geld ${p.method === 'sumup_cloud' ? 'im SumUp-Konto' : 'am Kartengerät'} erstatten, dann „Geld erstattet? Festhalten …“ tippen.</div>` : ''}
       ${terminalNote ? html`<div class="small pay-error">${terminalNote}</div>` : ''}
       ${open && active ? html`<div class="small muted">Nur Kartenzahlung, kein Bargeld annehmen.</div>` : ''}
-      ${state.confirmPaid === o.id && manual ? html`<div class="row pay-refund"><span class="small">Wurde ${money(p.amountCents, p.currency)} wirklich an einem anderen Kartengerät bezahlt?</span><button class="btn btn-sm btn-primary" data-pay="paid" data-id="${o.id}" ${dis}>Ja, bezahlt</button><button class="btn btn-sm" data-pay="paid-abort" data-id="${o.id}">Nein</button></div>` : ''}
+      ${state.confirmPaid === o.id && manual ? html`<div class="row pay-refund"><span class="small">Wurde ${money(p.amountCents, p.currency)} wirklich an einem anderen Kartengerät bezahlt?${dep.units ? ' Das Pfand lässt sich dann nicht aus der App erstatten: Bei der Rückgabe am selben Gerät erstatten und hier festhalten.' : ''}</span><button class="btn btn-sm btn-primary" data-pay="paid" data-id="${o.id}" ${dis}>Ja, bezahlt</button><button class="btn btn-sm" data-pay="paid-abort" data-id="${o.id}">Nein</button></div>` : ''}
       ${refundForm}
       ${p.error && open ? html`<div class="small pay-error">${p.error}</div>` : ''}`;
   }
@@ -321,12 +325,14 @@
 
   function machinePanel() {
     const m = mach();
-    if (!m || (!m.on && !(m.alerts || []).length)) return '';
+    // Ohne Anbindung („Keine Maschine“) gibt es nichts zu melden, nur die Bestandswarnungen
+    const linked = m && m.on && m.mode && m.mode !== 'off';
+    if (!m || (!linked && !(m.alerts || []).length)) return '';
     const MODE = { simulator: 'Nachgebaute Maschine', addon: 'CocktailBerry (Addon)', api: 'CocktailBerry (direkt)' };
     const alerts = m.alerts || [];
-    const status = !m.on ? '' : !m.online ? html`<span class="pill pill-danger">offline</span>` : m.busy ? html`<span class="pill pill-warn">mixt gerade</span>` : html`<span class="pill">bereit</span>`;
+    const status = !linked ? '' : !m.online ? html`<span class="pill pill-danger">offline</span>` : m.busy ? html`<span class="pill pill-warn">mixt gerade</span>` : html`<span class="pill">bereit</span>`;
     return html`<section class="card stack machine-panel" style="margin:1rem">
-      ${m.on ? html`<div class="row"><strong>⚙ ${MODE[m.mode] || 'Maschine'}</strong>${status}${m.glass === false ? html`<span class="pill pill-warn">kein Glas</span>` : ''}<span class="spacer"></span>
+      ${linked ? html`<div class="row"><strong>⚙ ${MODE[m.mode] || 'Cocktailmaschine'}</strong>${status}${m.glass === false ? html`<span class="pill pill-warn">kein Glas</span>` : ''}<span class="spacer"></span>
         ${m.mode === 'simulator' ? html`<span class="small muted">Testen:</span><button class="btn btn-sm" data-sim="glass" data-value="${m.glass === false ? '1' : '0'}">${m.glass === false ? 'Glas hinstellen' : 'Glas wegnehmen'}</button><button class="btn btn-sm" data-sim="online" data-value="${m.online ? '0' : '1'}">${m.online ? 'Ausfall' : 'Wieder an'}</button><button class="btn btn-sm" data-sim="fail">Nächster Drink scheitert</button>` : ''}
       </div>` : ''}
       ${m.mode === 'addon' && !m.tokenSet ? html`<div class="small">Maschinen-Schlüssel fehlt (MACHINE_TOKEN). Das Addon kann keine Aufträge abholen.</div>` : ''}
@@ -373,7 +379,7 @@
       // Einfacher Ablauf, 2 Tipps: Fertig ruft die Nummer auf dem Monitor auf
       actions = html`<div class="actions"><button class="btn btn-primary btn-lg" data-do="ready" data-id="${o.id}" ${dis}>Fertig · Nummer aufrufen</button></div>`;
     } else if (o.status === 'new') {
-      actions = html`<div class="actions"><button class="btn" data-do="in_progress" data-id="${o.id}" ${dis}>Übernehmen</button><button class="btn btn-primary" data-do="ready" data-id="${o.id}" ${dis}>Abholbereit</button></div>`;
+      actions = html`<div class="actions"><button class="btn" data-do="in_progress" data-id="${o.id}" title="Zeigt den anderen an der Bar, wer diesen Drink mixt. Allein an der Bar direkt „Abholbereit“ tippen." ${dis}>Übernehmen</button><button class="btn btn-primary" data-do="ready" data-id="${o.id}" ${dis}>Abholbereit</button></div>`;
     } else if (o.status === 'in_progress') {
       actions = html`<div class="actions"><button class="btn btn-primary btn-lg" data-do="ready" data-id="${o.id}" ${dis}>Abholbereit</button></div><div class="row small"><button class="btn btn-sm btn-ghost" data-do="new" data-id="${o.id}" ${dis}>Freigeben</button></div>`;
     } else if (o.status === 'ready') {
@@ -391,7 +397,6 @@
       <div class="drinkname">${l.name} ${l.alcoholFree ? html`<span class="pill badge-af">alkoholfrei</span>` : (l.kind || 'drink') === 'drink' && !(l.choice && l.choice.virgin) ? html`<span class="pill pill-age" title="Jugendschutz: Alkohol nur an Volljährige, im Zweifel Ausweis zeigen lassen">ab 18</span>` : ''}</div>
       ${l.choiceText ? html`<div class="choice-text"><strong>${l.choiceText}</strong></div>` : ''}
       ${machineBadge(o, l)}
-      <div class="handover"><div class="say">Bei der Übergabe sagen · so sah es der Gast</div><div class="text">${l.sponsorText}</div></div>
       ${showRecipe && (recipe.amounts || recipe.steps || recipe.garnish || recipe.glass) ? html`<details ${o.status === 'in_progress' ? 'open' : ''}><summary>Rezept</summary><div class="recipe">${recipe.glass ? html`<div><strong>Glas:</strong> ${recipe.glass}</div>` : ''}${recipe.amounts ? html`<div><strong>Mengen:</strong> ${recipe.amounts}</div>` : ''}${recipe.steps ? html`<div><strong>Zubereitung:</strong> ${recipe.steps}</div>` : ''}${recipe.garnish ? html`<div><strong>Garnitur:</strong> ${recipe.garnish}</div>` : ''}</div></details>` : ''}
       ${showRecipe && (l.ingredients || []).length ? html`<div class="small muted">Zutaten: ${l.ingredients.join(', ')}</div>` : ''}
       ${(() => { const d = drinkOf(l); return d && d.allergens && ['food', 'snack'].includes(d.kind) ? html`<div class="small"><strong>Allergene:</strong> ${d.allergens}</div>` : ''; })()}
@@ -421,6 +426,15 @@
         <label class="switch"><input type="checkbox" data-toggle="mobile" ${e.mobileOrdering ? 'checked' : ''}> Handybestellung per QR-Code aktiv</label>
         <label class="switch"><input type="checkbox" data-toggle="sound" ${state.sound ? 'checked' : ''}> Ton bei neuer Bestellung</label>
       </div>
+      ${(() => {
+        const rs = (payMode() === 'sumup_cloud' && e.payment && e.payment.readers) || [];
+        if (rs.length < 2) return '';
+        return html`<div class="card row"><label class="small">Kartenterminal an diesem Gerät
+          <select data-myterminal>
+            <option value="" ${!state.myTerminal ? 'selected' : ''}>alle passenden zeigen</option>
+            ${rs.map((r) => html`<option value="${r.id}" ${state.myTerminal === r.id ? 'selected' : ''}>${r.name}</option>`)}
+          </select></label><span class="small muted">Gilt nur für dieses Gerät. Passt das Terminal nicht zur Bestellung (anderer Verkäufer), erscheinen die passenden.</span></div>`;
+      })()}
       <div class="avail">${e.drinks.filter((d) => d.status === 'published').map((d) => html`<div class="card stack">
         <div class="row"><strong style="font-size:1.2rem">${d.name}</strong><span class="spacer"></span>${d.soldOut || d.stock === 0 ? html`<span class="pill pill-danger">ausverkauft</span>` : d.noStock ? html`<span class="pill pill-danger">Zutat fehlt</span>` : html`<span class="pill">verfügbar</span>`}</div>
         <div class="small muted">${d.sponsors.join(' & ')}</div>
@@ -488,7 +502,9 @@
     // Begonnene Eingabe eines Grundes (Storno/Erstattung) übersteht das Neuzeichnen
     const act = document.activeElement;
     const keep = act && main.contains(act) && (act.dataset.cancelReason || act.dataset.refundReason) ? { sel: act.dataset.cancelReason ? `[data-cancel-reason="${act.dataset.cancelReason}"]` : `[data-refund-reason="${act.dataset.refundReason}"]`, pos: act.selectionStart } : null;
-    main.innerHTML = String(html`${depositQueuePanel()}${machinePanel()}${list.length ? html`<div class="orders">${list.map(orderCard)}</div>` : html`<p class="empty">${empty}</p>`}`);
+    const claimHint = state.tab === 'prep' && workflow() === 'full' && list.some((o) => o.status === 'new')
+      ? html`<p class="small muted claim-hint" style="margin:.5rem 1rem 0">„Übernehmen“ zeigt den anderen an der Bar, wer mixt. Allein an der Bar geht „Abholbereit“ direkt, oder in den Grunddaten den Ablauf „Einfach“ wählen.</p>` : '';
+    main.innerHTML = String(html`${depositQueuePanel()}${machinePanel()}${claimHint}${list.length ? html`<div class="orders">${list.map(orderCard)}</div>` : html`<p class="empty">${empty}</p>`}`);
     if (keep) { const el = main.querySelector(keep.sel); if (el) { el.focus(); try { el.setSelectionRange(keep.pos, keep.pos); } catch { /* egal */ } } }
   }
 
@@ -605,6 +621,12 @@
         await api(`/api/bar/drinks/${t.dataset.stock}`, { method: 'PATCH', body: { stock: t.value === '' ? null : Number(t.value) } });
         await load();
       } catch (err) { CB.toast(err.message, 'error'); }
+    }
+    if (t.dataset.myterminal !== undefined) {
+      state.myTerminal = t.value;
+      localStorage.setItem('cb.bar.terminal', t.value);
+      render();
+      return;
     }
     if (t.dataset.toggle === 'sound') {
       state.sound = t.checked;
