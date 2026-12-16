@@ -733,7 +733,7 @@ function emptyEvent(name) {
       mobileOrdering: false,
       mobileMaxActiveOrders: 1,
       trackOnPhone: true, // iPad-Bestätigung zeigt QR-Code „Bestellung am Handy verfolgen“
-      workflow: 'full', // full = Zubereitung, Abholbereit, Ausgegeben | simple = Fertig, Ausgegeben | direct = nur Ausgegeben
+      workflow: 'simple', // Standard seit 1.24.1 (Max 2026-12-16). full = Übernehmen, Abholbereit, Ausgegeben | simple = Fertig, Ausgegeben | direct = nur Ausgegeben
       monitorShowNames: false,
       monitorReadyMinutes: 10,
       monitor: { ...DEFAULT_MONITOR },

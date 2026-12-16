@@ -75,7 +75,7 @@ Optionen: `--port 8080`, `--host 0.0.0.0`, `--data ./data`, `--admin-password �
 
 Ohne Abholmonitor: Handys melden „abholbereit“ mit Signalton, solange die Bestellseite offen ist. Die Bestätigung am Gäste-iPad zeigt dazu den QR-Code „Bestellung am Handy verfolgen“ (abschaltbar unter „Gästezugang & QR-Codes“).
 
-Unter „Grunddaten & Einstieg → Ablauf an der Bar“: *Ausführlich* (Übernehmen, Abholbereit, Ausgegeben), *Einfacher Ablauf* (Fertig ruft die Nummer auf, Ausgegeben) oder *Sehr einfach* (nur Ausgegeben, ohne Monitor-Aufruf).
+Unter „Grunddaten & Einstieg → Ablauf an der Bar“ (neue Veranstaltungen starten mit *Einfacher Ablauf*): *Ausführlich* (Übernehmen, Abholbereit, Ausgegeben), *Einfacher Ablauf* (Fertig ruft die Nummer auf, Ausgegeben) oder *Sehr einfach* (nur Ausgegeben, ohne Monitor-Aufruf).
 
 ## Snacks und Bezahlung
 

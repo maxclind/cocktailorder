@@ -26,6 +26,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
   ev.settings.maxItemsPerOrder = 3;
   ev.settings.maxDrinksPerOrder = 2;
   ev.settings.mobileOrdering = true;
+  ev.settings.workflow = 'full'; // Hinweis zu „Übernehmen“ gibt es nur im ausführlichen Ablauf
   ev.settings.trackOnPhone = true;
   ev.settings.kioskResetSeconds = 45;
   ev.settings.idleResetSeconds = 120;
