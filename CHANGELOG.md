@@ -2,6 +2,12 @@
 
 Jede Funktionsänderung bekommt hier einen Eintrag (neueste oben). Die oberste Version muss mit `version` in `public/js/help-content.js` übereinstimmen; `npm test` prüft das. Siehe CLAUDE.md.
 
+## 1.27.0 – 2026-12-17
+Zugangsdaten nach Ort, verdeckt, geprüft vor dem Öffnen (Max 2026-12-17: „Ok, dann A“).
+- **Ort je Zugangsdaten-Eintrag** (leer = überall) und **„Ort (für Zugangsdaten)“** in den Grunddaten der Veranstaltung (`settings.zugangOrt`). Die Terminal-Hilfe zeigt die Einträge „überall“ und die des Orts, ohne Ort wie bisher alle. Terminal-PINs und SumUp-Anmeldung pflegt man so nur einmal; beim Duplizieren wandert nur der Ort mit, keine Passwörter.
+- **Verdeckt in der Administration:** Passwörter und PINs unter „🔑 Zugangsdaten“ stehen als ••• da, „Zeigen“ je Eintrag.
+- **Vor dem Öffnen** (nur mit SumUp-Terminal): Kasten „🔑 Zugangsdaten am Stand“ unter „Übersicht & Öffnen“ mit Hinweis, wenn für den Ort kein WLAN hinterlegt ist, und beim Öffnen die Frage „Stimmen die Zugangsdaten noch?“ mit „Stimmt so“, „Ändern“ und „Später prüfen“. Blockiert nie.
+
 ## 1.26.0 – 2026-12-16
 Geführte Terminal-Hilfe (Max 2026-12-16: „häufiger Probleme, SumUp-Terminals zu pairen oder neu zu starten“).
 - **🛠 Terminal-Hilfe** in der Bar (oben, nur mit SumUp-Terminal; außerdem an jeder Fehlermeldung der Kartenzahlung) und in der Administration (Kartenterminals, Zugangsdaten). Vier Wege: **Terminal geht nicht** (6 Schritte: an und geladen, Internet am Terminal, Internet am Server, Neustart, noch gekoppelt, Notlösung), **Terminal koppeln**, **Terminal neu starten**, **Zugangsdaten zeigen**.

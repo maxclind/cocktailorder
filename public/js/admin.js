@@ -187,6 +187,7 @@
     const b = e.target.closest('[data-section]');
     if (!b) return;
     state.section = b.dataset.section;
+    state.zgConfirm = false;
     if (state.section === 'stats') await loadStats();
     if (state.section === 'access' || state.section === 'system') await loadNetwork();
     if (state.section === 'members' || state.section === 'groups') await loadMembers();
@@ -327,6 +328,52 @@
       </section>`;
   }
 
+  const D_pay = (ev) => (ev && ev.settings && ev.settings.payment && ev.settings.payment.mode) || 'none';
+  // Zugangsdaten, die am Stand dieser Veranstaltung in der Terminal-Hilfe erscheinen
+  function zgListe(ev, { secrets = true } = {}) {
+    const list = zgFuer(ev);
+    state.zgShowO = state.zgShowO || new Set();
+    const KL = Object.fromEntries(ZG_KINDS.map((k) => [k.id, k.label]));
+    return list.length ? html`<table class="table"><tbody>${list.map((z) => html`<tr>
+      <td><strong>${z.label || KL[z.kind]}</strong><br><span class="small muted">${KL[z.kind]} · ${z.ort || 'überall'}${z.bar ? '' : ' · nicht an der Bar'}</span></td>
+      <td>${z.user ? html`<code>${z.user}</code>` : ''}</td>
+      <td>${secrets && z.secret ? html`<code>${state.zgShowO.has(z.id) ? z.secret : '••••••••'}</code> <button class="btn btn-sm btn-ghost" data-zgshowo="${z.id}">${state.zgShowO.has(z.id) ? 'Verbergen' : 'Zeigen'}</button>` : ''}</td>
+    </tr>`)}</tbody></table>` : html`<p class="small muted" style="margin:0">Keine Zugangsdaten für diesen Ort hinterlegt.</p>`;
+  }
+  function zgHinweis(ev) {
+    const list = zgFuer(ev);
+    const ort = (ev.settings.zugangOrt || '').trim();
+    const out = [];
+    if (!list.some((z) => z.kind === 'wlan')) out.push(ort ? `Für „${ort}“ ist kein WLAN hinterlegt.` : 'Es ist kein WLAN hinterlegt.');
+    if (!ort && zgOrte().length) out.push('Unter Grunddaten ist kein Ort gewählt, die Terminal-Hilfe zeigt deshalb die Zugangsdaten aller Orte.');
+    return out;
+  }
+  function zgCard(ev) {
+    if (D_pay(ev) !== 'sumup_cloud') return '';
+    const ort = (ev.settings.zugangOrt || '').trim();
+    const hint = zgHinweis(ev);
+    return html`<section class="card stack" style="box-shadow:none;border:1px solid var(--line)">
+      <div class="row" style="flex-wrap:wrap"><h3 style="margin:0">🔑 Zugangsdaten am Stand</h3><span class="pill">${ort || 'kein Ort gewählt'}</span><span class="spacer"></span><button class="btn btn-sm" data-section-go="zugaenge">Bearbeiten</button></div>
+      ${hint.map((h) => html`<div class="banner banner-warn" style="margin:0">${h}</div>`)}
+      ${zgListe(ev)}
+    </section>`;
+  }
+  function zgConfirmSheet(ev) {
+    const hint = zgHinweis(ev);
+    return html`<div class="sheet-backdrop"><div class="sheet stack" id="zgConfirm" role="dialog" aria-label="Zugangsdaten prüfen">
+      <h2 style="font-size:1.5rem;margin:0">Stimmen die Zugangsdaten noch?</h2>
+      <p>Diese Einträge zeigt die Terminal-Hilfe am Stand${ev.settings.zugangOrt ? html` (Ort „${ev.settings.zugangOrt}“ und überall)` : ''}. Ein falsches WLAN-Passwort oder eine alte PIN fällt sonst erst auf, wenn das Terminal hakt.</p>
+      ${hint.map((h) => html`<div class="banner banner-warn" style="margin:0">${h}</div>`)}
+      ${zgListe(ev)}
+      <div class="sheet-actions">
+        <button class="btn" data-act="zg-confirm-cancel">Abbrechen</button>
+        <button class="btn" data-section-go="zugaenge">Zugangsdaten ändern</button>
+        <button class="btn" data-act="open" data-zgok="later">Später prüfen, öffnen</button>
+        <button class="btn btn-primary" data-act="open" data-zgok="ok">Stimmt so, öffnen</button>
+      </div>
+    </div></div>`;
+  }
+
   function viewOverview() {
     const s = state.saved;
     const issues = state.lastIssues || s.issues;
@@ -357,6 +404,8 @@
           <button class="btn" data-duplicate="${s.id}">Für Folgeveranstaltung duplizieren</button>
         </div>
         ${depositCard(s)}
+        ${zgCard(s)}
+        ${state.zgConfirm ? zgConfirmSheet(s) : ''}
         ${s.status === 'open' ? html`<p class="small muted">Während der Veranstaltung werden Änderungen sofort live übernommen, aber nur gespeichert, wenn sie gültig bleiben. Bereits angenommene Bestellungen behalten ihren Sponsor.</p>` : ''}
       </section>`;
   }
@@ -387,6 +436,7 @@
       <section class="card"><div class="form-grid">
         ${f('Name der Veranstaltung', text('name'))}
         ${f('Gastgeberzeile (Monitor, Poster)', text('settings.hostLabel'), 'z. B. „verdigado eG & netzbegrünung e.V.“ – ersetzt nicht den Sponsor am Drink.')}
+        ${f('Ort (für Zugangsdaten)', html`${text('settings.zugangOrt', 'maxlength="60" list="zgOrte" placeholder="z. B. Messe Frankfurt"')}<datalist id="zgOrte">${zgOrte().map((o) => html`<option value="${o}">`)}</datalist>`, 'Die Terminal-Hilfe zeigt die Zugangsdaten „überall“ und die dieses Orts (Administration → 🔑 Zugangsdaten). Leer = alle.')}
         ${f('Präfix der Bestellnummer', text('settings.orderPrefix', 'maxlength="2"'), 'Ergibt z. B. A-042. Leer lassen für 042.')}
         ${f('Ablauf an der Bar', select('settings.workflow', [
           { value: 'full', label: 'Ausführlich: Übernehmen, Abholbereit, Ausgegeben (3 Tipps)' },
@@ -1067,25 +1117,34 @@ Bis bald am Stand!`;
   async function loadZugaenge() {
     try { state.zugaenge = (await api('/api/admin/zugaenge')).items; state.zgDirty = false; } catch (err) { CB.toast(err.message, 'error'); }
   }
+  const zgOrte = () => [...new Set((state.zugaenge || []).map((z) => (z.ort || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
+  // Einträge, die eine Veranstaltung zeigt: „überall“ und ihr Ort (ohne Ort alle), wie auf dem Server
+  const zgFuer = (ev) => {
+    const ort = ((ev && ev.settings && ev.settings.zugangOrt) || '').trim().toLowerCase();
+    return (state.zugaenge || []).filter((z) => !ort || !z.ort || z.ort.trim().toLowerCase() === ort);
+  };
   function viewZugaenge() {
     const items = state.zugaenge || [];
+    state.zgShow = state.zgShow || new Set();
     const userLabel = (k) => ({ wlan: 'Netzname (SSID)', sumup: 'E-Mail / Benutzer' }[k] || 'Benutzer / Gerät');
     const secretLabel = (k) => (k === 'pin' ? 'PIN / Code' : 'Passwort');
     return html`<h2>🔑 Zugangsdaten für Geräte</h2>
       <p class="muted">WLAN-Passwörter, die SumUp-Anmeldung der Terminals und PINs, damit am Stand niemand suchen muss. Die <strong>🛠 Terminal-Hilfe</strong> (Bar oben, und unter „Drinks & Kategorien“ → Kartenterminals) zeigt sie genau in dem Schritt, in dem man sie braucht. Gilt für alle Veranstaltungen.</p>
-      <div class="banner banner-warn" style="margin:0 0 1rem">Die Daten liegen lesbar in der Datenbank des Servers (und in deren Sicherungen), damit man sie abtippen kann. Einträge mit „An der Bar zeigen“ sieht jeder mit dem Bar-Passwort. Das SumUp-Passwort deshalb nur dann für die Bar freigeben, wenn das Team es wirklich braucht.</div>
+      <div class="banner banner-warn" style="margin:0 0 1rem">Die Daten liegen lesbar in der Datenbank des Servers (und in deren Sicherungen), damit man sie abtippen kann. Einträge mit Haken bei „Bar“ (an der Bar zeigen) sieht jeder mit dem Bar-Passwort. Das SumUp-Passwort deshalb nur dann für die Bar freigeben, wenn das Team es wirklich braucht.</div>
       <section class="card stack">
-        ${items.length ? html`<div style="overflow-x:auto"><table class="table zg-table"><thead><tr><th>Art</th><th>Bezeichnung</th><th>Netzname / Benutzer</th><th>Passwort / PIN</th><th>Hinweis</th><th>An der Bar zeigen</th><th></th></tr></thead><tbody>
+        ${items.length ? html`<div style="overflow-x:auto"><table class="table zg-table"><thead><tr><th>Art</th><th>Ort</th><th>Bezeichnung</th><th>Netzname / Benutzer</th><th>Passwort / PIN</th><th>Hinweis</th><th title="An der Bar zeigen">Bar</th><th></th></tr></thead><tbody>
           ${items.map((z, i) => html`<tr>
             <td><select data-zg="${i}" data-field="kind" aria-label="Art">${ZG_KINDS.map((k) => html`<option value="${k.id}" ${z.kind === k.id ? 'selected' : ''}>${k.label}</option>`)}</select></td>
+            <td><input data-zg="${i}" data-field="ort" maxlength="60" value="${z.ort || ''}" placeholder="überall" list="zgOrteListe" aria-label="Ort" style="min-width:6.5rem"></td>
             <td><input data-zg="${i}" data-field="label" maxlength="60" value="${z.label}" placeholder="z. B. Stand-WLAN" style="min-width:9rem"></td>
             <td><input data-zg="${i}" data-field="user" maxlength="120" value="${z.user}" placeholder="${userLabel(z.kind)}" autocomplete="off" spellcheck="false" style="min-width:9rem"></td>
-            <td><input data-zg="${i}" data-field="secret" maxlength="200" value="${z.secret}" placeholder="${secretLabel(z.kind)}" autocomplete="off" spellcheck="false" style="min-width:9rem"></td>
-            <td><textarea data-zg="${i}" data-field="note" maxlength="500" rows="1" placeholder="optional, z. B. 2,4 GHz, Router im Koffer" style="min-width:10rem">${z.note}</textarea></td>
+            <td><div class="row" style="gap:.3rem;flex-wrap:nowrap"><input type="${state.zgShow.has(i) ? 'text' : 'password'}" data-zg="${i}" data-field="secret" maxlength="200" value="${z.secret}" placeholder="${secretLabel(z.kind)}" autocomplete="new-password" spellcheck="false" style="min-width:6.5rem"><button class="btn btn-sm btn-ghost" data-zgshow="${i}">${state.zgShow.has(i) ? 'Verbergen' : 'Zeigen'}</button></div></td>
+            <td><textarea data-zg="${i}" data-field="note" maxlength="500" rows="1" placeholder="optional, z. B. 2,4 GHz, Router im Koffer" style="min-width:7rem">${z.note}</textarea></td>
             <td style="text-align:center"><input type="checkbox" data-zg="${i}" data-field="bar" ${z.bar ? 'checked' : ''} aria-label="An der Bar zeigen"></td>
             <td><button class="btn btn-sm btn-ghost" data-zgremove="${i}" aria-label="Eintrag entfernen">✕</button></td>
           </tr>`)}
-        </tbody></table></div>` : html`<p class="muted" style="margin:0">Noch nichts hinterlegt.</p>`}
+        </tbody></table></div><datalist id="zgOrteListe">${zgOrte().map((o) => html`<option value="${o}">`)}</datalist>
+        <p class="small muted" style="margin:0"><strong>Ort:</strong> leer = überall (z. B. Terminal-PINs, SumUp-Anmeldung, eigener Router). Mit Ort, z. B. „Messe Frankfurt“, erscheint der Eintrag nur bei Veranstaltungen, die unter Grunddaten diesen Ort haben.</p>` : html`<p class="muted" style="margin:0">Noch nichts hinterlegt.</p>`}
         <div class="row" style="flex-wrap:wrap">
           ${ZG_KINDS.map((k) => html`<button class="btn btn-sm" data-zgadd="${k.id}">+ ${k.label}</button>`)}
           <span class="spacer"></span>
@@ -1876,10 +1935,12 @@ Bis bald am Stand!`;
     try {
       if (await planClick(b)) return;
       if (ds.issuego) { await goToIssue(ds.issuego); return; }
-      if (ds.sectionGo) { if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return; } state.section = ds.sectionGo; if (ds.sectionGo === 'members') await loadMembers(); render(); window.scrollTo(0, 0); return; }
+      if (ds.sectionGo) { if (state.dirty) { CB.toast('Bitte zuerst speichern oder verwerfen.', 'error'); return; } state.section = ds.sectionGo; state.zgConfirm = false; if (ds.sectionGo === 'members') await loadMembers(); if (ds.sectionGo === 'zugaenge') await loadZugaenge(); render(); window.scrollTo(0, 0); return; }
       if (ds.memberqr) { state.memberQr = ds.memberqr; render(); return; }
-      if (ds.zgadd) { state.zugaenge.push({ id: '', kind: ds.zgadd, label: '', user: '', secret: '', note: '', bar: ds.zgadd !== 'sumup' }); state.zgDirty = true; render(); return; }
-      if (ds.zgremove !== undefined) { state.zugaenge.splice(Number(ds.zgremove), 1); state.zgDirty = true; render(); return; }
+      if (ds.zgadd) { state.zugaenge.push({ id: '', kind: ds.zgadd, ort: '', label: '', user: '', secret: '', note: '', bar: ds.zgadd !== 'sumup' }); state.zgDirty = true; render(); return; }
+      if (ds.zgshowo) { state.zgShowO = state.zgShowO || new Set(); if (state.zgShowO.has(ds.zgshowo)) state.zgShowO.delete(ds.zgshowo); else state.zgShowO.add(ds.zgshowo); render(); return; }
+      if (ds.zgshow !== undefined) { const i = Number(ds.zgshow); state.zgShow = state.zgShow || new Set(); if (state.zgShow.has(i)) state.zgShow.delete(i); else state.zgShow.add(i); render(); return; }
+      if (ds.zgremove !== undefined) { state.zgShow = new Set(); state.zugaenge.splice(Number(ds.zgremove), 1); state.zgDirty = true; render(); return; }
       if (ds.fbdone) { await api(`/api/admin/feedback/${ds.fbdone}`, { method: 'PATCH', body: { done: ds.value === '1' } }); await loadFeedback(); render(); return; }
       if (ds.fbdelete) {
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Wirklich löschen?'; b.classList.add('btn-danger'); return; }
@@ -1994,6 +2055,7 @@ Bis bald am Stand!`;
         case 'add-strength': d.settings.machine.strengths.push({ id: `str_${CB.uuid().replace(/-/g, '').slice(0, 8)}`, label: 'Stark', factor: 1.5 }); changed({ rerender: true }); break;
         case 'stock-add-missing': await stockCall({ addMissing: true }); break;
         case 'sumup-status': await loadSumupInfo(); render(); break;
+        case 'zg-confirm-cancel': state.zgConfirm = false; render(); break;
         case 'terminal-help': TerminalHilfe.open({ eventId: d ? d.id : null }); break;
         case 'zg-save': {
           const r = await api('/api/admin/zugaenge', { method: 'PUT', body: { items: state.zugaenge } });
@@ -2056,6 +2118,10 @@ Bis bald am Stand!`;
         case 'reload-stats': await loadStats(); render(); break;
         case 'delete-tests': await api(`/api/admin/events/${d.id}/test-orders`, { method: 'DELETE' }); await loadEvent(d.id); render(); CB.toast('Testbestellungen gelöscht.', 'ok'); break;
         case 'open': {
+          // Mit SumUp-Terminal: vorher fragen, ob die Zugangsdaten für den Stand stimmen (blockiert nie)
+          if (D_pay(d) === 'sumup_cloud' && !ds.zgok) { state.zgConfirm = true; render(); break; }
+          state.zgConfirm = false;
+          if (ds.zgok === 'later') CB.toast('Zugangsdaten bitte vor dem Aufbau prüfen (🔑 Zugangsdaten).', 'ok', 6000);
           const res = await api(`/api/admin/events/${d.id}/open`, { method: 'POST', body: {} });
           await loadEvents(); await loadEvent(d.id); render();
           CB.toast(res.warnings && res.warnings.length ? 'Geöffnet – bitte die Hinweise beachten.' : 'Die Veranstaltung ist geöffnet. Viel Erfolg!', 'ok', 5000);
@@ -2132,7 +2198,8 @@ Bis bald am Stand!`;
     await loadEvents();
     await loadEvent(state.selectedId);
     state.section = state.draft ? 'overview' : 'events';
-    if (location.hash === '#zugaenge') { state.section = 'zugaenge'; await loadZugaenge(); }
+    await loadZugaenge();
+    if (location.hash === '#zugaenge') state.section = 'zugaenge';
     render();
   })().catch((err) => { main.innerHTML = String(html`<p class="banner banner-danger">${err.message}</p>`); });
   void esc;
