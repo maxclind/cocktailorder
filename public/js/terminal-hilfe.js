@@ -179,7 +179,7 @@ window.TerminalHilfe = (() => {
   function zugangCard(z) {
     const shown = st.showing.has(z.id);
     return html`<div class="card th-zugang" style="box-shadow:none;border:1px solid var(--line)">
-      <div class="row" style="flex-wrap:wrap"><strong>${z.label || KIND_LABEL[z.kind]}</strong><span class="pill">${KIND_LABEL[z.kind] || ''}</span></div>
+      <div class="row" style="flex-wrap:wrap"><strong>${z.label || KIND_LABEL[z.kind]}</strong><span class="pill">${KIND_LABEL[z.kind] || ''}</span>${z.ort ? html`<span class="small muted">${z.ort}</span>` : ''}</div>
       ${z.user ? html`<div class="row th-line"><span class="small muted">${z.kind === 'wlan' ? 'Netzname' : z.kind === 'sumup' ? 'E-Mail / Benutzer' : 'Benutzer'}</span><code class="th-value">${z.user}</code><button class="btn btn-sm btn-ghost" data-th-copy="${z.user}">Kopieren</button></div>` : ''}
       ${z.secret ? html`<div class="row th-line"><span class="small muted">${z.kind === 'pin' ? 'PIN / Code' : 'Passwort'}</span><code class="th-value th-secret">${shown ? z.secret : '••••••••'}</code><button class="btn btn-sm" data-th-show="${z.id}">${shown ? 'Verbergen' : 'Zeigen'}</button><button class="btn btn-sm btn-ghost" data-th-copy="${z.secret}">Kopieren</button></div>` : ''}
       ${z.note ? html`<div class="small" style="white-space:pre-wrap">${z.note}</div>` : ''}
@@ -193,7 +193,7 @@ window.TerminalHilfe = (() => {
     const list = d.zugaenge.filter((z) => kinds.includes(z.kind));
     const names = kinds.map((k) => KIND_LABEL[k]).join(', ');
     if (!list.length) return html`<p class="small muted">Keine Zugangsdaten (${names}) hinterlegt${d.admin ? html`. <a href="/admin#zugaenge" data-th-admin>In der Administration unter „🔑 Zugangsdaten“ eintragen</a>` : ' oder nicht für die Bar freigegeben (Administration → 🔑 Zugangsdaten)'}.</p>`;
-    return html`<div class="stack" style="gap:.5rem"><h4 style="margin:.5rem 0 0">Zugangsdaten</h4>${list.map(zugangCard)}</div>`;
+    return html`<div class="stack" style="gap:.5rem"><h4 style="margin:.5rem 0 0">Zugangsdaten${d.ort ? html` <span class="small muted">(${d.ort} und überall)</span>` : ''}</h4>${list.map(zugangCard)}</div>`;
   }
 
   function pairForm() {

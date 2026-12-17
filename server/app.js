@@ -728,6 +728,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       next.settings.idleResetSeconds = Number(next.settings.idleResetSeconds) || 120;
       next.settings.mobileMaxActiveOrders = Math.max(1, Number(next.settings.mobileMaxActiveOrders) || 1);
       next.settings.orderPrefix = String(next.settings.orderPrefix || '').toUpperCase().trim();
+      next.settings.zugangOrt = String(next.settings.zugangOrt || '').trim().slice(0, 60);
       next.settings.workflow = D.WORKFLOWS.includes(next.settings.workflow) ? next.settings.workflow : 'full';
       next.settings.currency = /^[A-Z]{3}$/.test(next.settings.currency || '') ? next.settings.currency : 'EUR';
       next.settings.maxItemsPerOrder = Math.max(1, Math.min(10, Math.floor(Number(next.settings.maxItemsPerOrder) || 1)));
@@ -1947,9 +1948,15 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       user: s(z.user, 120),
       secret: s(z.secret, 200),
       note: s(z.note, 500),
+      ort: s(z.ort, 60), // leer = überall
       bar: z.bar !== false,
     };
   }
+  // Was eine Veranstaltung zeigt: Einträge „überall“ und die ihres Orts. Ohne Ort alle.
+  const zugaengeFuer = (list, ev) => {
+    const ort = ((ev && ev.settings && ev.settings.zugangOrt) || '').trim().toLowerCase();
+    return ort ? list.filter((z) => !z.ort || z.ort.trim().toLowerCase() === ort) : list;
+  };
   route('GET', '/api/admin/zugaenge', async (req, res) => {
     requireStaff(req, 'admin');
     send(res, 200, { items: await loadZugaenge() }, { 'Cache-Control': 'no-store' });
@@ -1993,7 +2000,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       // Ohne gekoppeltes Terminal trotzdem prüfen, ob SumUp erreichbar ist und der Schlüssel gilt
       try { await sumup.listReaders(sumup.accountFor(null)); serverOk = true; } catch (err) { serverOk = err.code === 'NETWORK' ? false : true; }
     }
-    const zugaenge = (await loadZugaenge()).filter((z) => admin || z.bar);
+    const zugaenge = zugaengeFuer(await loadZugaenge(), ev).filter((z) => admin || z.bar);
     send(res, 200, {
       mode: pay.mode,
       configured: sumup.configured(),
@@ -2001,6 +2008,7 @@ async function createApp({ dataDir, port, barPassword, adminPassword, log = cons
       admin,
       readers,
       orgs: ev.organizations.map((o) => ({ id: o.id, name: o.name, account: !!sumup.accountFor(o) })),
+      ort: ev.settings.zugangOrt || '',
       zugaenge,
     }, { 'Cache-Control': 'no-store' });
   });

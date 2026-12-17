@@ -84,6 +84,33 @@ test('Terminal-Hilfe: Zugangsdaten, Zustand, Koppeln von der Bar', async (t) => 
   assert.equal(r.data.zugaenge.length, 4);
   assert.equal(r.data.admin, true);
 
+  // Orte (1.27.0): Veranstaltung mit Ort zeigt „überall“ und ihren Ort
+  r = await admin('PUT', '/api/admin/zugaenge', { items: [
+    ...(await admin('GET', '/api/admin/zugaenge')).data.items,
+    { kind: 'wlan', label: 'WLAN Messe', ort: 'Messe Frankfurt', secret: 'messe-1', bar: true },
+    { kind: 'wlan', label: 'WLAN Vereinsheim', ort: 'Vereinsheim', secret: 'verein-1', bar: true },
+  ] });
+  assert.equal(r.data.items.find((z) => z.label === 'WLAN Messe').ort, 'Messe Frankfurt');
+  assert.equal((await bar('GET', '/api/bar/terminal-hilfe')).data.zugaenge.length, 5, 'ohne Ort alle für die Bar freigegebenen');
+  {
+    const e2 = await app.repo.getEvent(ev.id);
+    e2.settings.zugangOrt = 'messe frankfurt';
+    await app.repo.saveEvent(e2);
+  }
+  r = await bar('GET', '/api/bar/terminal-hilfe');
+  assert.equal(r.data.ort, 'messe frankfurt');
+  assert.deepEqual(r.data.zugaenge.map((z) => z.label), ['Stand-WLAN', 'Solo Bar', 'Router', 'WLAN Messe']);
+  // Ort wird beim Speichern der Veranstaltung übernommen und gekürzt
+  {
+    const adm = (await admin('GET', `/api/admin/events/${ev.id}`)).data.event;
+    adm.settings.zugangOrt = '  Vereinsheim  ';
+    const put = await admin('PUT', `/api/admin/events/${ev.id}`, adm);
+    assert.equal(put.status, 200, JSON.stringify(put.data).slice(0, 300));
+    assert.equal((await app.repo.getEvent(ev.id)).settings.zugangOrt, 'Vereinsheim');
+  }
+  r = await bar('GET', '/api/bar/terminal-hilfe');
+  assert.deepEqual(r.data.zugaenge.map((z) => z.label), ['Stand-WLAN', 'Solo Bar', 'Router', 'WLAN Vereinsheim']);
+
   // Koppeln von der Bar: falscher Code, ungültiger Code, dann neu
   assert.equal((await bar('POST', '/api/bar/terminal-hilfe/koppeln', { eventId: ev.id, pairingCode: '!!' })).status, 400);
   r = await bar('POST', '/api/bar/terminal-hilfe/koppeln', { eventId: ev.id, pairingCode: 'XXX999' });

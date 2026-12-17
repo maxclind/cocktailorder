@@ -6,7 +6,7 @@
 // Format von text: Absätze, Zeilen mit „- “ als Liste, „## “ als Zwischenüberschrift, **fett**.
 (function (root) {
   const HELP = {
-    version: '1.26.0',
+    version: '1.27.0',
     topics: [
       {
         id: 'start',
@@ -437,7 +437,7 @@ Unter „Auswertung & Export“ → **DATEV-Export für die Steuerberatung** (nu
         id: 'terminal',
         title: 'Terminal-Hilfe und Zugangsdaten',
         sections: ['zugaenge'],
-        covers: [],
+        covers: ['zugangOrt'],
         text: `Wenn ein SumUp-Terminal nicht will, führt die **🛠 Terminal-Hilfe** Schritt für Schritt durch Koppeln, Neustart und Störungssuche. Die passenden WLAN-Passwörter, SumUp-Anmeldungen und PINs stehen genau in dem Schritt, in dem man sie braucht.
 
 ## Wo
@@ -451,8 +451,16 @@ Unter „Auswertung & Export“ → **DATEV-Export für die Steuerberatung** (nu
 - **Terminal neu starten** und **Zugangsdaten zeigen**.
 
 ## Zugangsdaten hinterlegen
-Administration → „🔑 Zugangsdaten“ (gilt für alle Veranstaltungen). Arten: WLAN, SumUp-Anmeldung, PIN / Code, Sonstiges. Je Eintrag Bezeichnung, Netzname oder Benutzer, Passwort oder PIN, ein Hinweis (z. B. „Router im Koffer, 2,4 GHz“) und **„An der Bar zeigen“**. Danach „Zugangsdaten speichern“.
-- In der Hilfe sind Passwörter verdeckt, bis man „Zeigen“ tippt; „Kopieren“ legt sie in die Zwischenablage.
+Administration → „🔑 Zugangsdaten“ (eine Liste für alle Veranstaltungen). Arten: WLAN, SumUp-Anmeldung, PIN / Code, Sonstiges. Je Eintrag **Ort**, Bezeichnung, Netzname oder Benutzer, Passwort oder PIN, ein Hinweis (z. B. „Router im Koffer, 2,4 GHz“) und **„An der Bar zeigen“**. Danach „Zugangsdaten speichern“.
+- Passwörter sind in der Administration und in der Hilfe verdeckt, bis man „Zeigen“ tippt; „Kopieren“ legt sie in die Zwischenablage.
+
+## Orte
+- **Ort leer = überall:** für alles, was überall gleich ist, z. B. Terminal-PINs, die SumUp-Anmeldung oder den eigenen Router im Koffer. Eine PIN änderst du so nur einmal.
+- **Ort eingetragen,** z. B. „Messe Frankfurt“ oder „Vereinsheim“: für das WLAN vor Ort.
+- Unter **Grunddaten → „Ort (für Zugangsdaten)“** wählt die Veranstaltung ihren Ort. Die Terminal-Hilfe zeigt dann die Einträge „überall“ und die dieses Orts. Ohne Ort zeigt sie alles. Beim Duplizieren wird nur der Ort mitkopiert, nie die Passwörter; im Veranstaltungsexport stehen keine Zugangsdaten.
+
+## Prüfen vor dem Öffnen
+Bei Veranstaltungen mit SumUp-Terminal zeigt „Übersicht & Öffnen“ den Kasten **„🔑 Zugangsdaten am Stand“** mit genau den Einträgen, die am Stand erscheinen, und warnt, wenn für den Ort kein WLAN hinterlegt ist. Beim Öffnen fragt die App **„Stimmen die Zugangsdaten noch?“**: „Stimmt so, öffnen“, „Zugangsdaten ändern“ oder „Später prüfen, öffnen“. Die Frage hält das Öffnen nie auf.
 - Die Daten liegen lesbar in der Datenbank des Servers und in deren Sicherungskopien, sonst könnte man sie nicht anzeigen. Wer das Bar-Passwort hat, sieht alle Einträge mit „An der Bar zeigen“. Neue SumUp-Anmeldungen sind deshalb zuerst nicht für die Bar freigegeben.
 - Über die öffentliche Internetadresse sind Hilfe und Zugangsdaten nicht erreichbar.`,
       },

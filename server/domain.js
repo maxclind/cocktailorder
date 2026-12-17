@@ -755,6 +755,7 @@ function emptyEvent(name) {
       exclusiveWindows: [],
       donation: { ...DEFAULT_DONATION, options: [] },
       hostLabel: '',
+      zugangOrt: '', // Ort für die Zugangsdaten der Terminal-Hilfe (leer = alle zeigen), siehe /api/admin/zugaenge
       texts: { ...DEFAULT_TEXTS },
       intro: { type: 'none', title: '', text: '', mediaUrl: '', posterUrl: '', captionsUrl: '', orgIds: [] },
       guestAccess: { localUrl: '', publicUrl: '', wifiSsid: '', wifiPassword: '', wifiSecurity: 'WPA' },

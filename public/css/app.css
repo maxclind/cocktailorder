@@ -225,7 +225,7 @@ body.admin { background: #f3f4f1; }
 .admin-nav button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: .6rem .8rem; border-radius: 10px; font-weight: 600; }
 .admin-nav button[aria-current="true"] { background: var(--brand-soft); color: var(--brand); }
 .admin-nav .navsep { margin: .75rem .8rem .25rem; font-size: .75rem; text-transform: uppercase; color: var(--muted); letter-spacing: .05em; }
-.admin-main { padding: 1.25rem 1.5rem 6rem; max-width: 1100px; }
+.admin-main { padding: 1.25rem 1.5rem 6rem; max-width: 1100px; min-width: 0; }
 .admin-main h2 { margin-top: 0; }
 .admin-main section + section { margin-top: 1.5rem; }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: .9rem 1rem; }
@@ -487,4 +487,5 @@ tr.row-editing td { background: var(--warn-soft); }
 .th-line > .small { min-width: 8rem; }
 .th-value { font-size: 1.35rem; letter-spacing: .04em; background: #f0f2ef; padding: .15rem .5rem; border-radius: 6px; word-break: break-all; user-select: all; }
 .zg-table input, .zg-table select, .zg-table textarea { width: 100%; }
-.zg-table select { min-width: 10.5rem; }
+.zg-table select { min-width: 7.5rem; }
+.zg-table td { padding-left: .25rem; padding-right: .25rem; }

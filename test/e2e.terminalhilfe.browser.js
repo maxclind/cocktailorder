@@ -27,7 +27,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
   const ev = await require('../server/seed').seedDemoEvent(app.repo);
   ev.settings.features.paid = true;
   ev.settings.payment = { mode: 'sumup_cloud', timing: 'at_pickup', readers: [{ id: 'rdr_alt', name: 'Solo Theke', stationId: null, sellerOrgId: null }] };
-  ev.status = 'open';
+  ev.status = 'draft';
   await app.repo.saveEvent(ev);
   await app.repo.setActiveEventId(ev.id);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
@@ -58,6 +58,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await admin.fill('[data-zg="0"][data-field="user"]', 'Thekenwerk');
     await admin.fill('[data-zg="0"][data-field="secret"]', 'Limette-2026');
     await admin.fill('[data-zg="0"][data-field="note"]', 'Router liegt im Koffer');
+    assert.equal(await admin.getAttribute('[data-zg="0"][data-field="secret"]', 'type'), 'password', 'Passwort verdeckt');
     await admin.click('button:has-text("+ PIN / Code")');
     await admin.fill('[data-zg="1"][data-field="label"]', 'Solo Theke');
     await admin.fill('[data-zg="1"][data-field="secret"]', '4711');
@@ -66,10 +67,33 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     await admin.fill('[data-zg="2"][data-field="user"]', 'kasse@example.org');
     await admin.fill('[data-zg="2"][data-field="secret"]', 'nur-fuer-admin');
     assert.equal(await admin.isChecked('[data-zg="2"][data-field="bar"]'), false, 'SumUp-Anmeldung zuerst nicht für die Bar');
+    await admin.click('button:has-text("+ WLAN")');
+    await admin.fill('[data-zg="3"][data-field="ort"]', 'Vereinsheim');
+    await admin.fill('[data-zg="3"][data-field="label"]', 'WLAN Vereinsheim');
+    await admin.fill('[data-zg="3"][data-field="secret"]', 'Vereinsheim-99');
+    await admin.click('[data-zgshow="3"]');
+    assert.equal(await admin.getAttribute('[data-zg="3"][data-field="secret"]', 'type'), 'text');
     await admin.click('button:has-text("Zugangsdaten speichern")');
     await admin.waitForSelector('text=Zugangsdaten gespeichert.');
     await shot(admin, '160-admin-zugangsdaten');
     step('Admin: Zugangsdaten gespeichert');
+
+    // Grunddaten: Ort „Messe“ (dort gibt es kein WLAN mit Ort), dann Öffnen mit Rückfrage
+    await admin.click('nav >> text=Grunddaten & Einstieg');
+    await admin.fill('[data-bind="settings.zugangOrt"]', 'Messe');
+    await admin.click('#save');
+    await admin.waitForSelector('#savebar.hidden, .savebar.hidden', { state: 'attached' }).catch(() => {});
+    await admin.waitForTimeout(500);
+    await admin.click('nav >> text=Übersicht & Öffnen');
+    await admin.waitForSelector('text=🔑 Zugangsdaten am Stand');
+    assert.equal(await admin.locator('section:has-text("Zugangsdaten am Stand") >> text=WLAN Vereinsheim').count(), 0, 'anderer Ort ausgeblendet');
+    await admin.click('[data-act="open"]');
+    await admin.waitForSelector('#zgConfirm >> text=Stimmen die Zugangsdaten noch?');
+    await admin.waitForSelector('#zgConfirm >> text=Stand-WLAN');
+    await shot(admin, '164-admin-zugangsdaten-pruefen');
+    await admin.click('#zgConfirm button:has-text("Stimmt so, öffnen")');
+    await admin.waitForSelector('text=Veranstaltung beenden');
+    step('Admin: Ort gewählt, Rückfrage beim Öffnen');
 
     // Bar: Terminal offline → Hilfe
     fake.st.offline = true;
