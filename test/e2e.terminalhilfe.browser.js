@@ -21,8 +21,8 @@ try { playwright = require('playwright'); } catch { playwright = require(process
   await new Promise((r) => fake.server.listen(0, '127.0.0.1', r));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-e2e-th-'));
   const config = loadConfig({ argv: [], env: { SUMUP_API_URL: `http://127.0.0.1:${fake.server.address().port}`, SUMUP_API_KEY: 'sup_sk_test', SUMUP_MERCHANT_CODE: 'MTEST1' }, overrides: { data: dir, port: 0 } });
-  config.adminPassword = 'messe-admin-2026';
-  config.barPassword = 'messe-bar-2026';
+  config.adminPassword = 'test-admin-pw';
+  config.barPassword = 'test-bar-pw-1';
   const app = await createApp({ config, log: () => {} });
   const ev = await require('../server/seed').seedDemoEvent(app.repo);
   ev.settings.features.paid = true;
@@ -48,7 +48,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     watch(admin, 'admin');
     await admin.goto(`${base}/admin`);
     await admin.waitForURL(/\/login/);
-    await admin.fill('#password', 'messe-admin-2026');
+    await admin.fill('#password', 'test-admin-pw');
     await admin.click('button:has-text("Anmelden")');
     await admin.waitForURL(/\/admin/);
     await admin.click('nav >> text=🔑 Zugangsdaten');
@@ -102,7 +102,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     watch(bar, 'bar');
     await bar.goto(`${base}/bar`);
     await bar.waitForURL(/\/login/);
-    await bar.fill('#password', 'messe-bar-2026');
+    await bar.fill('#password', 'test-bar-pw-1');
     await bar.click('button:has-text("Anmelden")');
     await bar.waitForURL(/\/bar/);
     await bar.waitForSelector('#terminalHelpBtn:not(.hidden)');

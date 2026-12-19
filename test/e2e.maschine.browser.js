@@ -21,8 +21,8 @@ const GIN = [{ name: 'Gin', amountMl: 40, alcohol: 40, hand: false }, { name: 'T
   fs.mkdirSync(shots, { recursive: true });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-e2e-m-'));
   const config = loadConfig({ argv: [], env: { MACHINE_SIM_MS: '2500' }, overrides: { data: dir, port: 0 } });
-  config.adminPassword = 'messe-admin-2026';
-  config.barPassword = 'messe-bar-2026';
+  config.adminPassword = 'test-admin-pw';
+  config.barPassword = 'test-bar-pw-1';
   const app = await createApp({ config, log: () => {} });
   const ev = await require('../server/seed').seedDemoEvent(app.repo);
   ev.drinks.find((d) => d.name === 'Gartenfizz').recipe.items = GIN;
@@ -53,7 +53,7 @@ const GIN = [{ name: 'Gin', amountMl: 40, alcohol: 40, hand: false }, { name: 'T
     watch(admin, 'admin');
     await admin.goto(`${base}/admin`);
     await admin.waitForURL(/\/login/);
-    await admin.fill('#password', 'messe-admin-2026');
+    await admin.fill('#password', 'test-admin-pw');
     await admin.click('button:has-text("Anmelden")');
     await admin.waitForURL(/\/admin/);
     await admin.click('nav >> text=Maschine & Zutaten');

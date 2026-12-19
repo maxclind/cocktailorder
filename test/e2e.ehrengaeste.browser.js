@@ -11,7 +11,7 @@ const localStr = (ms) => { const d = new Date(ms); const p = (n) => String(n).pa
 (async () => {
   const shots = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'cb-shots')); fs.mkdirSync(shots, { recursive: true });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-d-'));
-  const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'messe-admin-2026', barPassword: 'messe-bar-2026', log: () => {} });
+  const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'test-admin-pw', barPassword: 'test-bar-pw-1', log: () => {} });
   const ev = await seedDemoEvent(app.repo);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
@@ -26,7 +26,7 @@ const localStr = (ms) => { const d = new Date(ms); const p = (n) => String(n).pa
     const staffCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const admin = await staffCtx.newPage(); watch(admin, 'admin');
     await admin.goto(`${base}/login?next=/admin`);
-    await admin.fill('#password', 'messe-admin-2026'); await admin.click('button:has-text("Anmelden")');
+    await admin.fill('#password', 'test-admin-pw'); await admin.click('button:has-text("Anmelden")');
     await admin.waitForURL(/\/admin/);
     await admin.click('nav >> text=Grunddaten'); await admin.check('[data-bind="settings.features.groups"]'); // Grundentscheidung einschalten
     await admin.click('nav >> text=Bevorzugte Gruppen');

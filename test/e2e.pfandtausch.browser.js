@@ -18,8 +18,8 @@ try { playwright = require('playwright'); } catch { playwright = require(process
   fs.mkdirSync(shots, { recursive: true });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-e2e-pt-'));
   const config = loadConfig({ argv: [], env: {}, overrides: { data: dir, port: 0 } });
-  config.adminPassword = 'messe-admin-2026';
-  config.barPassword = 'messe-bar-2026';
+  config.adminPassword = 'test-admin-pw';
+  config.barPassword = 'test-bar-pw-1';
   const app = await createApp({ config, log: () => {} });
   const ev = await require('../server/seed').seedDemoEvent(app.repo);
   const seller = ev.organizations[0];
@@ -66,7 +66,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     const bar = await (await browser.newContext({ viewport: { width: 1280, height: 860 } })).newPage();
     watch(bar, 'bar');
     await bar.goto(`${base}/login?next=/bar`);
-    await bar.fill('input[type=password]', 'messe-bar-2026');
+    await bar.fill('input[type=password]', 'test-bar-pw-1');
     await bar.press('input[type=password]', 'Enter');
     await bar.waitForSelector(`.order:has-text("${num}") >> text=Becher getauscht`);
     await bar.click(`.order:has-text("${num}") >> [data-pay=paid]`);
@@ -247,7 +247,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     const admin = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
     watch(admin, 'admin');
     await admin.goto(`${base}/login?next=/admin`);
-    await admin.fill('input[type=password]', 'messe-admin-2026');
+    await admin.fill('input[type=password]', 'test-admin-pw');
     await admin.press('input[type=password]', 'Enter');
     await admin.waitForSelector(`#depositOverview >> text=1 Becher zurück, Erstattung noch offen`);
     await admin.waitForSelector(`#depositOverview li:has-text("${numQ}")`);

@@ -10,7 +10,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
 (async () => {
   const shots = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'cb-shots')); fs.mkdirSync(shots, { recursive: true });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-d-'));
-  const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'messe-admin-2026', barPassword: 'messe-bar-2026', log: () => {} });
+  const app = await createApp({ dataDir: dir, port: 0, adminPassword: 'test-admin-pw', barPassword: 'test-bar-pw-1', log: () => {} });
   const ev = await seedDemoEvent(app.repo);
   ev.status = 'open'; ev.settings.mobileOrdering = false; ev.settings.workflow = 'full'; await app.repo.saveEvent(ev);
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
@@ -53,7 +53,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
 
     const bar = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage(); watch(bar, 'bar');
     await bar.goto(`${base}/login?next=/bar`);
-    await bar.fill('#password', 'messe-bar-2026'); await bar.click('button:has-text("Anmelden")');
+    await bar.fill('#password', 'test-bar-pw-1'); await bar.click('button:has-text("Anmelden")');
     await bar.waitForURL(/\/bar/);
     await bar.click('button:has-text("Abholbereit") >> nth=0');
     await phone.waitForSelector('.status-ready', { timeout: 15000 });

@@ -20,8 +20,8 @@ try { playwright = require('playwright'); } catch { playwright = require(process
   fs.mkdirSync(shots, { recursive: true });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-e2e-p-'));
   const config = loadConfig({ argv: [], env: {}, overrides: { data: dir, port: 0 } });
-  config.adminPassword = 'messe-admin-2026';
-  config.barPassword = 'messe-bar-2026';
+  config.adminPassword = 'test-admin-pw';
+  config.barPassword = 'test-bar-pw-1';
   const app = await createApp({ config, log: () => {} });
   const ev = await require('../server/seed').seedDemoEvent(app.repo);
   const seller = ev.organizations[0];
@@ -65,7 +65,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     const bar = await barCtx.newPage();
     watch(bar, 'bar');
     await bar.goto(`${base}/login?next=/bar`);
-    await bar.fill('input[type=password]', 'messe-bar-2026');
+    await bar.fill('input[type=password]', 'test-bar-pw-1');
     await bar.press('input[type=password]', 'Enter');
     await bar.waitForSelector(`.order:has-text("${num}") >> text=inkl. Pfand`);
     // Abholbereit, aber noch nicht bezahlt: „Ausgegeben“ gesperrt (1.16.4)
@@ -129,7 +129,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     const admin = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
     watch(admin, 'admin');
     await admin.goto(`${base}/login?next=/admin`);
-    await admin.fill('input[type=password]', 'messe-admin-2026');
+    await admin.fill('input[type=password]', 'test-admin-pw');
     await admin.press('input[type=password]', 'Enter');
     await admin.waitForSelector('nav');
     await admin.click('nav >> text=Auswertung');

@@ -19,8 +19,8 @@ try { playwright = require('playwright'); } catch { playwright = require(process
   fs.mkdirSync(shots, { recursive: true });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-e2e-f-'));
   const config = loadConfig({ argv: [], env: {}, overrides: { data: dir, port: 0 } });
-  config.adminPassword = 'messe-admin-2026';
-  config.barPassword = 'messe-bar-2026';
+  config.adminPassword = 'test-admin-pw';
+  config.barPassword = 'test-bar-pw-1';
   const app = await createApp({ config, log: () => {} });
   const ev = await require('../server/seed').seedDemoEvent(app.repo);
   ev.settings.maxItemsPerOrder = 3;
@@ -122,7 +122,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     const bar = await staffCtx.newPage();
     watch(bar, 'bar');
     await bar.goto(`${base}/login`);
-    await bar.fill('#password', 'messe-admin-2026');
+    await bar.fill('#password', 'test-admin-pw');
     await bar.click('button:has-text("Anmelden")');
     await bar.waitForURL(/\/(admin|bar)/);
     await bar.goto(`${base}/bar`);
