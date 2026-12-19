@@ -87,7 +87,7 @@ Die **Planung** ist ein eigenes Programm mit eigener Datenbank (`data/planung/pl
 
 ## Cocktailmaschine (vorbereitet)
 
-Schalter „Cocktailmaschine und Zutatenbestand“ in den Grunddaten: Warteschlange für eine CocktailBerry-Maschine (oder eine nachgebaute zum Üben), Größe und Stärke für Gäste, Bestand pro Zutat mit Hinweis „Flasche wechseln“, Rangliste auf dem Monitor. Siehe [docs/MASCHINE.md](docs/MASCHINE.md).
+Schalter „Cocktailmaschine und Zutatenbestand“ in den Grunddaten: Warteschlange für eine CocktailBerry-Maschine (oder eine nachgebaute zum Üben), Größe und Stärke für Gäste, Bestand pro Zutat mit Hinweis „Flasche wechseln“, Rangliste auf dem Monitor. Siehe [docs/MASCHINE.md](docs/MASCHINE.md) (dort auch die Anmeldung an der CocktailBerry-Schnittstelle).
 
 ## Hilfe und Änderungen
 
@@ -151,6 +151,10 @@ server/
 public/        Seiten, CSS und JavaScript ohne Build-Schritt
 data/          Laufzeitdaten (nicht im Repository): db.sqlite (bzw. db.json), backups/, media/
 ```
+
+## Sicherheit
+
+Sicherheitslücken bitte privat melden, nicht als öffentliches Issue: siehe [SECURITY.md](SECURITY.md).
 
 ## Lizenz
 

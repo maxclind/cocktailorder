@@ -62,12 +62,12 @@ Die Übergabe ließ einige Produktdetails offen bzw. endete nach Abschnitt 4.4. 
 | Spendenquittungen | Die App sammelt keine Adressen. Wer eine Zuwendungsbestätigung möchte, wendet sich an den Verein (ggf. im Text erwähnen). |
 
 ## Cocktailmaschine (Version 1.12.0, von Max freigegeben, Anschlussweg offen)
-- Weg (Addon oder direkte Schnittstelle) bleibt offen, bis der CocktailBerry-Entwickler antwortet. Beide sind vorbereitet, dazu ein Simulator zum Üben.
+- Weg (Addon oder direkte Schnittstelle) ist noch offen. Der CocktailBerry-Entwickler hat am 19.12.2026 geantwortet: API stabil gehalten, Auslösen bei Glas nativ mit Waage oder über ein Addon. Beide Wege sind vorbereitet, dazu ein Simulator zum Üben.
 - Verfügbarkeit nach Gesamtbestand pro Zutat (Max 2026-12-11), nicht nach der Maschinenflasche. Die Maschinenflasche erzeugt nur „Flasche wechseln“.
 - Zutaten ohne Menge zählen als Portion. Größe 0 ml = Rezeptmenge. Alkoholfaktor nur auf alkoholische Zutaten, danach auf die Zielmenge skaliert.
 - Immer nur ein Auftrag bei der Maschine; Zeitüberschreitung 10 Minuten.
 - Nur eine Stelle kassiert (App oder Maschine), die Prüfung erzwingt das.
-- Anmeldung an der CocktailBerry-Schnittstelle (Header `x-master-key`) ist geraten und noch zu prüfen.
+- Anmeldung an der CocktailBerry-Schnittstelle: laut Quellcode (19.12.2026) genügt `x-master-key` oder `x-maker-key`, ein Header `x-api-key` kommt dort nicht vor. An einer echten Maschine noch nicht geprüft, Einzelheiten in docs/MASCHINE.md.
 
 ## CocktailBerry (Version 1.8.0)
 

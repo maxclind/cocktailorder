@@ -1,6 +1,6 @@
 # Cocktailmaschine (CocktailBerry) anbinden
 
-Stand 1.12.0. Die App ist so vorbereitet, dass eine CocktailBerry-Maschine auf zwei Wegen angeschlossen werden kann. Welcher Weg es wird, entscheiden wir nach Rückmeldung des CocktailBerry-Entwicklers. Bis dahin lässt sich alles mit der **nachgebauten Maschine** üben.
+Die App ist so vorbereitet, dass eine CocktailBerry-Maschine auf zwei Wegen angeschlossen werden kann (Stand der Maschinen-Anbindung: 1.12.0). Welcher Weg es wird, ist noch offen. Die Rückmeldung des CocktailBerry-Entwicklers (19.12.2026) hält die API über Versionen stabil, sieht in ihr „am meisten Freiheiten“ und hält beide Wege für möglich. Bis eine echte Maschine steht, lässt sich alles mit der **nachgebauten Maschine** üben.
 
 Einschalten: Administration → Grunddaten → „Cocktailmaschine und Zutatenbestand“, dann Bereich „Maschine & Zutaten“.
 
@@ -61,4 +61,12 @@ CocktailBerry kann selbst kassieren (NFC-Guthaben, SumUp). „Wer kassiert?“ l
 | `MACHINE_TOKEN` | Schlüssel für Addon und Webhook (mindestens 16 Zeichen, zufällig). Nie in die Datenbank. |
 | `MACHINE_SIM_MS` | Dauer eines Drinks in der nachgebauten Maschine (Standard 8000). |
 | `COCKTAILBERRY_PASSWORD` | Passwort der CocktailBerry-Schnittstelle bei direkter Anbindung. |
-| `COCKTAILBERRY_AUTH_HEADER` | Header, in dem das Passwort mitgeht (Standard `x-master-key`, noch zu bestätigen). |
+| `COCKTAILBERRY_AUTH_HEADER` | Header, in dem das Passwort mitgeht (Standard `x-master-key`, siehe unten). |
+
+## Anmeldung an der CocktailBerry-Schnittstelle (Stand 19.12.2026)
+
+Gelesen in `src/api/middleware.py` und `src/api/routers/cocktails.py` von CocktailBerry (Zweig `master`, noch nicht an einer laufenden Maschine geprüft):
+
+- `POST /api/cocktails/prepare/{id}` ist „Maker-geschützt“. Ist in CocktailBerry kein Maker-Passwort gesetzt oder der Bereich nicht gesperrt, braucht der Aufruf keine Anmeldung.
+- Sonst genügt der Header `x-maker-key` (Maker-Passwort) **oder** `x-master-key` (Master-Passwort; es ersetzt das Maker-Passwort). Der Standard `x-master-key` dieser App funktioniert deshalb.
+- Der CocktailBerry-Entwickler nannte in seiner Rückmeldung den Header `x-api-key`. Im Quellcode kommt er nicht vor. Vor dem ersten Test an einer echten Maschine bei ihm nachfragen.

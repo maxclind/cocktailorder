@@ -22,8 +22,8 @@ try { playwright = require('playwright'); } catch { playwright = require(process
   fs.mkdirSync(shots, { recursive: true });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-e2e-k-'));
   const config = loadConfig({ argv: [], env: {}, overrides: { data: path.join(dir, 'veranstaltung'), port: 0 } });
-  config.adminPassword = 'messe-admin-2026';
-  config.barPassword = 'messe-bar-2026';
+  config.adminPassword = 'test-admin-pw';
+  config.barPassword = 'test-bar-pw-1';
   const app = await createApp({ config, log: () => {} });
   const ev = await require('../server/seed').seedDemoEvent(app.repo);
   ev.settings.features = { ...(ev.settings.features || {}), paid: true };
@@ -51,7 +51,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
     const admin = watch(await ctx.newPage());
     await admin.goto(`${base}/login?next=/admin`);
-    await admin.fill('input[type=password]', 'messe-admin-2026');
+    await admin.fill('input[type=password]', 'test-admin-pw');
     await admin.press('input[type=password]', 'Enter');
     await admin.waitForSelector('nav');
     assert.equal(await admin.locator('a[href="/planung"]').count(), 0, 'Administration verlinkt keine Planung');

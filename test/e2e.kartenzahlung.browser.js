@@ -19,8 +19,8 @@ try { playwright = require('playwright'); } catch { playwright = require(process
   fs.mkdirSync(shots, { recursive: true });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-e2e-k-'));
   const config = loadConfig({ argv: [], env: {}, overrides: { data: dir, port: 0 } });
-  config.adminPassword = 'messe-admin-2026';
-  config.barPassword = 'messe-bar-2026';
+  config.adminPassword = 'test-admin-pw';
+  config.barPassword = 'test-bar-pw-1';
   const app = await createApp({ config, log: () => {} });
   const ev = await require('../server/seed').seedDemoEvent(app.repo);
   const seller = ev.organizations[0];
@@ -77,7 +77,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     const bar = await staffCtx.newPage();
     watch(bar, 'bar');
     await bar.goto(`${base}/login`);
-    await bar.fill('#password', 'messe-bar-2026');
+    await bar.fill('#password', 'test-bar-pw-1');
     await bar.click('button:has-text("Anmelden")');
     await bar.waitForURL(/\/bar/);
     await bar.waitForSelector('.order >> text=Netzwerk-Mule');
@@ -113,7 +113,7 @@ try { playwright = require('playwright'); } catch { playwright = require(process
     const adm = await staffCtx.newPage();
     watch(adm, 'admin');
     await adm.goto(`${base}/login`);
-    await adm.fill('#password', 'messe-admin-2026');
+    await adm.fill('#password', 'test-admin-pw');
     await adm.click('button:has-text("Anmelden")');
     await adm.goto(`${base}/admin`);
     await adm.click('nav >> text=Auswertung & Export');
